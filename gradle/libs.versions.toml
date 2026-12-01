@@ -23,12 +23,17 @@ ddPlist = "1.23"
 detekt = "1.23.8"
 googleFindbugs = "3.0.2"
 googleGson = "2.11.0"
-googleProtobuf = "3.21.9"
+googleProtobuf = "3.25.9"
 googleProtobufPlugin = "0.9.4"
 googleTruth = "1.4.2"
 graaljs = "24.2.0"
-grpc = "1.50.2"
+# 1.83.0 and later bundle Netty 4.2 in grpc-netty-shaded, which only dexes for minSdk 26 and up. The Android driver's
+# minSdk is 24, so stay on 1.82.x until that changes.
+grpc = "1.82.4"
 grpcKotlinStub = "1.4.1"
+# gRPC 1.82.4 brings Guava 33.5.0, which has a CVE that can't be exploited in Maestro but shows up in dependency scans.
+# Only the Android driver needs this: the CLI already resolves a newer Guava. Remove once gRPC brings this version or newer.
+guava = "33.7.2-android"
 imageComparison = "4.4.0"
 hiddenapibypass = "4.3"
 jackson = "2.18.12"
@@ -99,6 +104,7 @@ grpc-okhttp = { module = "io.grpc:grpc-okhttp", version.ref = "grpc" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
 grpc-protobuf-lite = { module = "io.grpc:grpc-protobuf-lite", version.ref = "grpc" }
 grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
 image-comparison = { module = "com.github.romankh3:image-comparison", version.ref = "imageComparison" }
 jackson-core-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
