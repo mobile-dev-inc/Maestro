@@ -1,6 +1,7 @@
 package maestro.android.chromedevtools
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.google.common.net.InetAddresses
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import dadb.AdbShellResponse
@@ -19,6 +20,7 @@ import maestro.android.awaitParked
 import maestro.android.socketListing
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.Buffer
+import okio.BufferedSink
 import okio.BufferedSource
 import okio.Pipe
 import okio.buffer
@@ -85,6 +87,28 @@ class DadbChromeDevToolsClientTest {
             deadWebSocket.release()
         }
 
+        assertThat(nodes).containsExactly(TreeNode(attributes = mutableMapOf("text" to "Hello WebView")))
+    }
+
+    // ── the devtools server's Host check ──
+
+    @Test
+    fun `the page websocket is opened with a localhost Host header, as WebView 148+ requires`() {
+        // The URL host is the socket name, used only to pick the adb socket. Sent as the Host header,
+        // WebView 148+ refuses the upgrade with a 500 and the WebView is never read.
+        val webSocket = WebSocketServerStream(HEALTHY_NODE_RESPONSE)
+        val streams = ArrayDeque<() -> AdbStream>(listOf(
+            { CannedHttpStream(httpResponse(webViewListing("/devtools/page/1"))) },
+            { webSocket },
+        ))
+        val dadb = FakeDadb(
+            onShell = { socketListing("webview_devtools_remote_111") },
+            onOpen = { streams.removeFirst()() },
+        )
+
+        val nodes = clientOver(dadb).use { it.getWebViewTreeNodes() }
+
+        assertThat(webSocket.hostHeader).isEqualTo("localhost:9222")
         assertThat(nodes).containsExactly(TreeNode(attributes = mutableMapOf("text" to "Hello WebView")))
     }
 
@@ -660,6 +684,9 @@ class DadbChromeDevToolsClientTest {
      * absorbed unparsed; only the handshake headers are read (for the key). [close] is recorded in
      * [closed]. When [keepAliveAfterResponse] is set the response stream is left open (no EOF), so a
      * graceful close() would park the reader until the read timeout and only cancel() tears it down.
+     *
+     * Like the DevTools server in WebView 148+, it refuses an upgrade whose `Host` is neither localhost
+     * nor an IP address (see [isSafeDevToolsHost]); the Host it received is kept in [hostHeader].
      */
     private class WebSocketServerStream(
         responsePayload: String,
@@ -669,6 +696,10 @@ class DadbChromeDevToolsClientTest {
         private val response = Pipe(1024L * 1024)
 
         val closed = CountDownLatch(1)
+
+        // The Host header of the upgrade request, once it has been read.
+        @Volatile
+        var hostHeader: String? = null
 
         override val source = response.source.buffer()
         override val sink = request.sink.buffer()
@@ -680,14 +711,13 @@ class DadbChromeDevToolsClientTest {
         init {
             Thread {
                 val reader = request.source.buffer()
-                var key = ""
-                while (true) {
-                    val line = reader.readUtf8LineStrict()
-                    if (line.isEmpty()) break
-                    if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
-                        key = line.substringAfter(':').trim()
-                    }
+                val upgrade = readUpgradeRequest(reader)
+                hostHeader = upgrade.host
+                if (!isSafeDevToolsHost(upgrade.host)) {
+                    response.sink.buffer().use { it.writeHostRejected(upgrade.host) }
+                    return@Thread
                 }
+                val key = upgrade.key
                 val accept = Base64.getEncoder().encodeToString(
                     MessageDigest.getInstance("SHA-1")
                         .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray())
@@ -742,14 +772,12 @@ class DadbChromeDevToolsClientTest {
         init {
             Thread {
                 val reader = request.source.buffer()
-                var key = ""
-                while (true) {
-                    val line = reader.readUtf8LineStrict()
-                    if (line.isEmpty()) break
-                    if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
-                        key = line.substringAfter(':').trim()
-                    }
+                val upgrade = readUpgradeRequest(reader)
+                if (!isSafeDevToolsHost(upgrade.host)) {
+                    response.sink.buffer().use { it.writeHostRejected(upgrade.host) }
+                    return@Thread
                 }
+                val key = upgrade.key
                 val accept = Base64.getEncoder().encodeToString(
                     MessageDigest.getInstance("SHA-1")
                         .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray())
@@ -810,4 +838,49 @@ class DadbChromeDevToolsClientTest {
         const val HEALTHY_NODE_RESPONSE =
             """{"id":1,"result":{"result":{"type":"string","value":"{\"attributes\":{\"text\":\"Hello WebView\"},\"children\":[]}"}}}"""
     }
+}
+
+private class UpgradeRequest(val key: String, val host: String?)
+
+// Reads a websocket upgrade request's headers, up to the blank line that ends them.
+private fun readUpgradeRequest(reader: BufferedSource): UpgradeRequest {
+    var key = ""
+    var host: String? = null
+    while (true) {
+        val line = reader.readUtf8LineStrict()
+        if (line.isEmpty()) break
+        val value = line.substringAfter(':').trim()
+        when {
+            line.startsWith("Sec-WebSocket-Key:", ignoreCase = true) -> key = value
+            line.startsWith("Host:", ignoreCase = true) -> host = value
+        }
+    }
+    return UpgradeRequest(key, host)
+}
+
+// The DevTools server's DNS-rebinding guard (Chromium's RequestIsSafeToServe), applied to websocket
+// upgrades from WebView 148: no Host, `localhost`, or an IPv4 / bracketed IPv6 literal, on any port.
+// Chromium also accepts `*.localhost` and a few other loopback names; the client never sends those.
+private fun isSafeDevToolsHost(host: String?): Boolean {
+    if (host == null) return true
+    val name = if (host.startsWith("[")) {
+        // Bracketed IPv6 literal: "[::1]" or "[::1]:9222".
+        host.substringBefore(']').removePrefix("[").takeIf { it.contains(':') } ?: return false
+    } else {
+        host.substringBefore(':')
+    }
+    // Strict literal parsing, no DNS: rejects "1..1", "999.1.1.1" and other non-addresses.
+    return name == "localhost" || InetAddresses.isInetAddress(name)
+}
+
+// The refusal WebView 148+ sends for an unsafe Host: a 500 instead of the 101, and no frames. Also
+// says so on stderr, since a test that hits it fails later and less clearly (e.g. "expected nodes
+// but was []").
+private fun BufferedSink.writeHostRejected(host: String?) {
+    System.err.println("Fake DevTools server refused the websocket upgrade: unsafe Host header '$host'")
+    val body = "Host header is specified and is not an IP address or localhost."
+    writeUtf8("HTTP/1.1 500 Internal Server Error\r\n")
+    writeUtf8("Content-Length: ${body.length}\r\n")
+    writeUtf8("\r\n")
+    writeUtf8(body)
 }

@@ -256,6 +256,9 @@ class DadbChromeDevToolsClient internal constructor(
         val ws = okhttp.newWebSocket(
             Request.Builder()
                 .url(url)
+                // The URL host is the socket name, which only selects the adb socket. Without this the
+                // upgrade carries `Host: webview_devtools_remote_<pid>`, which WebView 148+ rejects (500).
+                .header("Host", DEVTOOLS_HOST_HEADER)
                 .build(),
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -287,7 +290,7 @@ class DadbChromeDevToolsClient internal constructor(
     private fun getWebViewInfos(socketName: String): List<WebViewInfo> {
         val call = okhttp.newCall(Request.Builder()
             .url("http://$socketName/json")
-            .header("Host", "localhost:9222") // Expected by devtools server
+            .header("Host", DEVTOOLS_HOST_HEADER)
             .build())
 
         // Throws on failure; the caller's per-socket degradeTo owns the warn-and-skip.
@@ -339,6 +342,10 @@ class DadbChromeDevToolsClient internal constructor(
 
     companion object {
         private const val WEB_VIEW_SOCKET_PREFIX = "@webview_devtools_remote_"
+
+        // The DevTools server refuses any request whose Host is not localhost or an IP address (its
+        // DNS-rebinding guard): plain HTTP such as /json always, and WebSocket upgrades from WebView 148.
+        private const val DEVTOOLS_HOST_HEADER = "localhost:9222"
 
         // Pre-allocated so the StackOverflowError path builds no strings on the just-exhausted stack.
         private const val WEBVIEW_TOO_COMPLEX_MESSAGE =
