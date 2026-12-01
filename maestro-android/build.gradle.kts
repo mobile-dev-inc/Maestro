@@ -161,11 +161,6 @@ dependencies {
         implementation(libs.guava) { because("gRPC brings an older Guava; see the comment in libs.versions.toml") }
     }
 
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
-    implementation(libs.ktor.server.content.negotiation)
-    implementation(libs.ktor.serial.gson)
-
     implementation(libs.commons.lang3)
     implementation(libs.hiddenapibypass)
 

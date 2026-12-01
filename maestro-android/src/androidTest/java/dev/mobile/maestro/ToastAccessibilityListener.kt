@@ -6,7 +6,6 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
-import kotlin.reflect.jvm.jvmName
 
 object ToastAccessibilityListener : UiAutomation.OnAccessibilityEventListener {
 
@@ -19,7 +18,7 @@ object ToastAccessibilityListener : UiAutomation.OnAccessibilityEventListener {
     override fun onAccessibilityEvent(accessibilityEvent: AccessibilityEvent) {
         if (
             accessibilityEvent.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
-            accessibilityEvent.className.toString().contains(Toast::class.jvmName)
+            accessibilityEvent.className.toString().contains(Toast::class.java.name)
         ) {
             recentToastTimeMillis = System.currentTimeMillis()
             // Constructor for AccessibilityNodeInfo is only available on Android API 30+
@@ -30,7 +29,7 @@ object ToastAccessibilityListener : UiAutomation.OnAccessibilityEventListener {
             }
             toastNode = nodeInfo.apply {
                 text = accessibilityEvent.text.firstOrNull()?.toString() ?: ""
-                className = Toast::class.jvmName
+                className = Toast::class.java.name
                 isVisibleToUser = true
                 viewIdResourceName = ""
                 packageName = ""
