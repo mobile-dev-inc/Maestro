@@ -96,7 +96,6 @@ class XCTestIOSDevice(
         duration: Double,
     ) {
         execute {
-            // TODO(as): remove this list of apps from here once tested on cloud, we are not using this appIds now on server.
             client.swipeV2(
                 installedApps = emptySet(),
                 startX = xStart,
@@ -110,7 +109,6 @@ class XCTestIOSDevice(
 
     override fun input(text: String) {
        execute {
-           // TODO(as): remove this list of apps from here once tested on cloud, we are not using this appIds now on server.
            client.inputText(
                text = text,
                appIds = emptySet(),
@@ -218,7 +216,6 @@ class XCTestIOSDevice(
     }
 
     override fun eraseText(charactersToErase: Int) {
-        // TODO(as): remove this list of apps from here once tested on cloud, we are not using this appIds now on server.
         execute { client.eraseText(charactersToErase, appIds = emptySet()) }
     }
 
