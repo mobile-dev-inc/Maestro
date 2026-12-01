@@ -227,6 +227,94 @@ class DadbChromeDevToolsClientTest {
     }
 
     @Test
+    fun `when no process name can be resolved at all, every socket is kept`() {
+        // An unreadable /proc (or a failed lookup) says nothing about ownership. Dropping every socket
+        // would switch WebView capture off for the session, so fall back to querying them all.
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = emptyMap(),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+
+        assertThat(sockets).containsExactly("webview_devtools_remote_111", "webview_devtools_remote_222")
+    }
+
+    @Test
+    fun `a socket whose name carries no pid is kept, as its owner cannot be told`() {
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_unknown"),
+                processes = mapOf(111 to "com.other.app"),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val warnings = capturingWarnings {
+            val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+            assertThat(sockets).containsExactly("webview_devtools_remote_unknown")
+        }
+
+        assertThat(warnings).isEmpty()
+    }
+
+    @Test
+    fun `process names are looked up once per process, not on every fetch`() {
+        // Hierarchy fetches repeat many times a second; a second shell call on each would double the
+        // adb traffic for nothing, as a live process keeps its name.
+        var sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222")
+        val lookups = mutableListOf<Set<Int>>()
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = { sockets },
+                processes = mapOf(111 to "com.example.app", 222 to "com.other.app", 333 to "com.example.app:web"),
+                lookups = lookups,
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb).use { client ->
+            repeat(3) {
+                assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+            }
+            sockets = sockets + "webview_devtools_remote_333"
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app")))
+                .containsExactly("webview_devtools_remote_111", "webview_devtools_remote_333")
+        }
+
+        assertThat(lookups).containsExactly(setOf(111, 222), setOf(333)).inOrder()
+    }
+
+    @Test
+    fun `a pid that leaves and returns is looked up again`() {
+        // The kernel can reuse a pid for an unrelated process; once its socket has gone, a cached name
+        // must not outlive it.
+        var sockets = listOf("webview_devtools_remote_111")
+        val lookups = mutableListOf<Set<Int>>()
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = { sockets },
+                processes = mapOf(111 to "com.example.app"),
+                lookups = lookups,
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb).use { client ->
+            client.discoverWebViewSockets(setOf("com.example.app"))
+            sockets = emptyList()
+            client.discoverWebViewSockets(setOf("com.example.app"))
+            sockets = listOf("webview_devtools_remote_111")
+            client.discoverWebViewSockets(setOf("com.example.app"))
+        }
+
+        assertThat(lookups).containsExactly(setOf(111), setOf(111)).inOrder()
+    }
+
+    @Test
     fun `with no known owner every socket is queried, as before`() {
         val dadb = FakeDadb(
             onShell = shellWith(
@@ -804,11 +892,24 @@ class DadbChromeDevToolsClientTest {
     // Answers socket discovery (`cat /proc/net/unix`) with [sockets], and the owner lookup with each
     // pid's /proc/<pid>/cmdline: the process name, NUL-terminated. Pids missing from [processes] read
     // as empty, like a process that has exited.
-    private fun shellWith(sockets: List<String>, processes: Map<Int, String>): (String) -> AdbShellResponse = { command ->
+    // Each owner lookup's pids are appended to [lookups].
+    private fun shellWith(
+        sockets: List<String>,
+        processes: Map<Int, String>,
+        lookups: MutableList<Set<Int>> = mutableListOf(),
+    ): (String) -> AdbShellResponse = shellWith({ sockets }, processes, lookups)
+
+    // As above, with the socket listing re-read on every discovery, so a test can change it between fetches.
+    private fun shellWith(
+        sockets: () -> List<String>,
+        processes: Map<Int, String>,
+        lookups: MutableList<Set<Int>>,
+    ): (String) -> AdbShellResponse = { command ->
         when {
-            command.contains("/proc/net/unix") -> socketListing(*sockets.toTypedArray())
+            command.contains("/proc/net/unix") -> socketListing(*sockets().toTypedArray())
             command.contains("cmdline") -> {
                 val pids = command.substringAfter("for p in ").substringBefore(";").trim().split(" ").map { it.toInt() }
+                synchronized(lookups) { lookups += pids.toSet() }
                 AdbShellResponse(
                     pids.joinToString("") { pid -> "pid:$pid\n${processes[pid]?.let { "$it\u0000" } ?: ""}\n" },
                     "",

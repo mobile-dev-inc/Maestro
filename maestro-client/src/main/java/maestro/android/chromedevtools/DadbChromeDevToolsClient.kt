@@ -121,6 +121,9 @@ class DadbChromeDevToolsClient internal constructor(
     // Package sets already warned about by socketsOwnedBy, so the warning is not repeated every fetch.
     private val warnedUnownedPackages: MutableSet<Set<String>> = ConcurrentHashMap.newKeySet()
 
+    // pid -> process name of the WebView devtools sockets last discovered; see processNamesOf.
+    private val processNameCache = ConcurrentHashMap<Int, String>()
+
     private val okhttp = HttpClient.build("DadbChromeDevToolsClient").newBuilder()
         .socketFactory(AdbSocketFactory.bounded(adbIoExecutor) { host, _ -> connection.open("localabstract:$host") })
         .dns(DummyDns())
@@ -348,6 +351,8 @@ class DadbChromeDevToolsClient internal constructor(
     // otherwise only those owned by one of the packages.
     internal fun discoverWebViewSockets(ownerPackages: Set<String>): Set<String> {
         val discovered = getWebViewSocketNames()
+        // No sockets means no live pid is cached any more; see processNamesOf.
+        if (discovered.isEmpty()) processNameCache.clear()
         if (ownerPackages.isEmpty() || discovered.isEmpty()) return discovered
         return socketsOwnedBy(discovered, ownerPackages)
     }
@@ -364,18 +369,26 @@ class DadbChromeDevToolsClient internal constructor(
     // process shared with another package through sharedUserId, is not recognised, so its WebView is not
     // inspected; that miss is logged at warn. A package whose name extends another with a dot
     // (`com.example.two` under `com.example`) is queried too, which only costs one extra socket. Both are
-    // preferred to querying every app's sockets. A socket whose process is gone resolves to nothing and
-    // is dropped; it could not have answered.
+    // preferred to querying every app's sockets.
+    //
+    // Where the owner cannot be determined at all, the socket is kept, as before this filter: a socket
+    // name without a pid suffix, or every socket when the lookup resolves no process name (an unreadable
+    // /proc, say). A socket whose process alone is missing while others resolve has exited, and is
+    // dropped; it could not have answered.
     private fun socketsOwnedBy(socketNames: Set<String>, packages: Set<String>): Set<String> {
         val pidBySocket = socketNames.mapNotNull { name ->
             name.removePrefix(WEB_VIEW_SOCKET_NAME_PREFIX).toIntOrNull()?.let { name to it }
         }.toMap()
-        if (pidBySocket.isEmpty()) return emptySet()
-        val processNames = getProcessNames(pidBySocket.values.toSet())
+        val unattributable = socketNames - pidBySocket.keys
+        val processNames = processNamesOf(pidBySocket.values.toSet())
+        if (pidBySocket.isNotEmpty() && processNames.isEmpty()) {
+            logger.debug("Could not resolve the processes behind {}; querying every WebView devtools socket", socketNames)
+            return socketNames
+        }
         val owned = pidBySocket.filterValues { pid ->
             val process = processNames[pid] ?: return@filterValues false
             packages.any { process == it || process.startsWith("$it:") || process.startsWith("$it.") }
-        }.keys
+        }.keys + unattributable
         if (owned.isEmpty()) {
             // A WebView of these packages is on screen, yet none of its processes has a devtools socket:
             // most likely a process name the filter does not recognise. Without this line the capture
@@ -393,6 +406,17 @@ class DadbChromeDevToolsClient internal constructor(
             logger.debug("Skipping WebView devtools sockets not owned by {}: {}", packages, socketNames - owned)
         }
         return owned
+    }
+
+    // pid -> process name for [pids], looking up only pids not already cached, so a screen that keeps
+    // the same WebView processes costs no shell call beyond discovery. A pid's name is fixed while its
+    // process lives, and its socket goes with it; evicting every pid no longer discovered means a pid
+    // the kernel reuses later is looked up afresh. Unresolved pids are not cached.
+    private fun processNamesOf(pids: Set<Int>): Map<Int, String> {
+        processNameCache.keys.retainAll(pids)
+        val unknown = pids - processNameCache.keys
+        if (unknown.isNotEmpty()) processNameCache.putAll(getProcessNames(unknown))
+        return pids.mapNotNull { pid -> processNameCache[pid]?.let { pid to it } }.toMap()
     }
 
     // pid -> process name, from /proc/<pid>/cmdline (the process name, NUL-terminated). Pids only

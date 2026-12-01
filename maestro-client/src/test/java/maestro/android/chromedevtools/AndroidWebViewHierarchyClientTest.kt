@@ -60,9 +60,32 @@ class AndroidWebViewHierarchyClientTest {
             children = listOf(TreeNode(attributes = mutableMapOf("class" to "android.webkit.WebView")))
         )
 
-        client.augmentHierarchy(base, chromeDevToolsEnabled = true, webViewPackages = setOf("com.example.app"))
+        client.augmentHierarchy(base, chromeDevToolsEnabled = true, webViewPackages = { setOf("com.example.app") })
 
         assertThat(received).containsExactly("com.example.app")
+    }
+
+    @Test
+    fun augmentHierarchy_looksUpTheWebViewOwnersOnlyWhenItCaptures() {
+        // Finding the owners walks the whole hierarchy XML; without devtools mode or a WebView on screen
+        // that walk would be wasted on every fetch.
+        var lookups = 0
+        val owners = { lookups++; setOf("com.example.app") }
+        val client = AndroidWebViewHierarchyClient(object : ChromeDevToolsClient {
+            override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> = emptyList()
+            override fun close() {}
+        })
+        val withWebView = TreeNode(
+            children = listOf(TreeNode(attributes = mutableMapOf("class" to "android.webkit.WebView")))
+        )
+        val withoutWebView = TreeNode(children = listOf(TreeNode(attributes = mutableMapOf("class" to "android.widget.TextView"))))
+
+        client.augmentHierarchy(withWebView, chromeDevToolsEnabled = false, webViewPackages = owners)
+        client.augmentHierarchy(withoutWebView, chromeDevToolsEnabled = true, webViewPackages = owners)
+        assertThat(lookups).isEqualTo(0)
+
+        client.augmentHierarchy(withWebView, chromeDevToolsEnabled = true, webViewPackages = owners)
+        assertThat(lookups).isEqualTo(1)
     }
 
     @Test

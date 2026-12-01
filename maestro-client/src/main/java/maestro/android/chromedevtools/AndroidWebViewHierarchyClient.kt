@@ -27,16 +27,17 @@ class AndroidWebViewHierarchyClient(
         Thread(r, "webview-hierarchy-augment").apply { isDaemon = true }
     }
 
-    // [webViewPackages]: the packages owning the on-screen WebViews (see ChromeDevToolsClient).
+    // [webViewPackages]: the packages owning the on-screen WebViews (see ChromeDevToolsClient). A
+    // supplier, so finding them costs nothing unless a WebView capture actually runs.
     fun augmentHierarchy(
         baseHierarchy: TreeNode,
         chromeDevToolsEnabled: Boolean,
-        webViewPackages: Set<String> = emptySet(),
+        webViewPackages: () -> Set<String> = { emptySet() },
     ): TreeNode {
         if (!chromeDevToolsEnabled) return baseHierarchy
         if (!hasWebView(baseHierarchy)) return baseHierarchy
         // TODO: Adapt to handle chrome in the same way
-        val webViewHierarchy = fetchWebViewNodes(webViewPackages) ?: return baseHierarchy
+        val webViewHierarchy = fetchWebViewNodes(webViewPackages()) ?: return baseHierarchy
         val merged = mergeHierarchies(baseHierarchy, webViewHierarchy)
         return merged
     }
