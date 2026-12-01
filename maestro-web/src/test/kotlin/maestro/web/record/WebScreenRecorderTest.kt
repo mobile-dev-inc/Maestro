@@ -14,8 +14,8 @@ import org.openqa.selenium.WebDriver
 import org.openqa.selenium.devtools.DevTools
 import org.openqa.selenium.devtools.Event
 import org.openqa.selenium.devtools.HasDevTools
-import org.openqa.selenium.devtools.v155.page.model.ScreencastFrame
-import org.openqa.selenium.devtools.v155.page.model.ScreencastFrameMetadata
+import org.openqa.selenium.devtools.v158.page.model.ScreencastFrame
+import org.openqa.selenium.devtools.v158.page.model.ScreencastFrameMetadata
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -187,7 +187,7 @@ class WebScreenRecorderTest {
 
     private fun screencastFrame() = ScreencastFrame(
         Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3)),
-        ScreencastFrameMetadata(0, 1, 64, 64, 0, 0, Optional.empty()),
+        ScreencastFrameMetadata(0, 1, 64, 64, 0, 0, Optional.empty(), Optional.empty()),
         1,
     )
 
