@@ -31,7 +31,7 @@ object Analytics : AutoCloseable {
     private val analyticsStatePath: Path = EnvUtils.xdgStateHome().resolve("analytics.json")
     private val analyticsStateManager = AnalyticsStateManager(analyticsStatePath)
 
-    // Simple executor for analytics events - following ErrorReporter pattern
+    // Simple executor for analytics events
     private val executor = Executors.newCachedThreadPool {
         Executors.defaultThreadFactory().newThread(it).apply { isDaemon = true }
     }

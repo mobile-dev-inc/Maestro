@@ -44,7 +44,6 @@ import maestro.cli.insights.TestAnalysisManager
 import maestro.cli.mcp.claimMcpStdout
 import maestro.cli.update.Updates
 import maestro.cli.util.ChangeLogUtils
-import maestro.cli.util.ErrorReporter
 import maestro.cli.view.box
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
@@ -172,8 +171,6 @@ fun main(args: Array<String>) {
                 DisableAnsiMixin.executionStrategy(parseResult)
             }
             .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
-
-                runCatching { ErrorReporter.report(ex, cmdParseResult) }
 
                 // make errors red
                 println()
