@@ -104,6 +104,7 @@ class AndroidDriver(
 
     private var isLocationMocked = false
     private var chromeDevToolsEnabled = false
+    private val accessibilityServiceSwitch = AndroidAccessibilityServiceSwitch { shell(it) }
 
     override fun name(): String {
         return connection.name()
@@ -119,6 +120,10 @@ class AndroidDriver(
             instrumentationSession?.close()
             return
         }
+
+        // Only once instrumentation is up: starting it restarts the driver app's process, which
+        // would kill a service bound earlier, and Android does not rebind a service that died.
+        accessibilityServiceSwitch.enable()
     }
 
     private fun startInstrumentationSession(port: Int) {
@@ -176,6 +181,7 @@ class AndroidDriver(
                 connection.execute("disableLocationUpdates") { it.disableLocationUpdates(emptyRequest { }) }.orThrow()
                 isLocationMocked = false
             }
+            accessibilityServiceSwitch.restore()
 
             LOGGER.info("[Start] Uninstall driver from device")
             if (reinstallDriver) {
