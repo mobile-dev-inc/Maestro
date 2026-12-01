@@ -27,12 +27,10 @@ googleProtobuf = "3.25.9"
 googleProtobufPlugin = "0.9.4"
 googleTruth = "1.4.2"
 graaljs = "24.2.0"
-# 1.83.0 and later bundle Netty 4.2 in grpc-netty-shaded, which only dexes for minSdk 26 and up. The Android driver's
-# minSdk is 24, so stay on 1.82.x until that changes.
+# 1.83+ bundles Netty 4.2, which doesn't dex for the Android driver's minSdk 24.
 grpc = "1.82.4"
 grpcKotlinStub = "1.4.1"
-# gRPC 1.82.4 brings Guava 33.5.0, which has a CVE that can't be exploited in Maestro but shows up in dependency scans.
-# Only the Android driver needs this: the CLI already resolves a newer Guava. Remove once gRPC brings this version or newer.
+# Overrides the older Guava gRPC brings into the Android driver; its CVE is inert but shows in scans. Remove once gRPC brings this version.
 guava = "33.7.2-android"
 imageComparison = "4.4.0"
 hiddenapibypass = "4.3"
@@ -51,8 +49,7 @@ micrometerObservation = "1.15.12"
 micrometerCore = "1.15.12"
 mockk = "1.12.0"
 mordant = "3.0.2"
-# Ktor 2.3.13 (Netty 4.1.111) and grpc-netty 1.82.4 (Netty 4.1.133) bring Netty versions with CVEs that can't be
-# exploited in Maestro but show up in dependency scans. Remove once both bring this version or newer.
+# Overrides the older Netty that Ktor and grpc-netty bring; their CVEs are inert but show in scans. Remove once both bring this version.
 netty = "4.1.141.Final"
 picocli = "4.6.3"
 posthog = "2.22.1"
