@@ -29,6 +29,7 @@ import okio.use
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -117,6 +118,9 @@ class DadbChromeDevToolsClient internal constructor(
     // down in close().
     private val adbIoExecutor = newAdbIoExecutor()
 
+    // Package sets already warned about by socketsOwnedBy, so the warning is not repeated every fetch.
+    private val warnedUnownedPackages: MutableSet<Set<String>> = ConcurrentHashMap.newKeySet()
+
     private val okhttp = HttpClient.build("DadbChromeDevToolsClient").newBuilder()
         .socketFactory(AdbSocketFactory.bounded(adbIoExecutor) { host, _ -> connection.open("localabstract:$host") })
         .dns(DummyDns())
@@ -136,8 +140,8 @@ class DadbChromeDevToolsClient internal constructor(
         adbIoExecutor.shutdown()
     }
 
-    override fun getWebViewTreeNodes(): List<TreeNode> {
-        return getWebViewInfos()
+    override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> {
+        return getWebViewInfos(ownerPackages)
             .filter { it.visible }
             .mapNotNull { info ->
                 degradeTo(null, "Failed to retrieve WebView hierarchy from chrome devtools: ${info.socketName} ${info.webSocketDebuggerUrl}") {
@@ -240,9 +244,9 @@ class DadbChromeDevToolsClient internal constructor(
         }
     }
 
-    fun getWebViewInfos(): List<WebViewInfo> {
+    fun getWebViewInfos(ownerPackages: Set<String> = emptySet()): List<WebViewInfo> {
         val socketNames = degradeTo(emptySet(), "Failed to discover WebView devtools sockets. Skipping WebView capture.") {
-            getWebViewSocketNames()
+            discoverWebViewSockets(ownerPackages)
         }
         return socketNames.flatMap { socketName ->
             degradeTo(emptyList(), "Failed to list WebViews on $socketName. Skipping this socket.") {
@@ -340,8 +344,83 @@ class DadbChromeDevToolsClient internal constructor(
         }.toSet()
     }
 
+    // The devtools sockets to query: all of them when [ownerPackages] is empty (owners unknown),
+    // otherwise only those owned by one of the packages.
+    internal fun discoverWebViewSockets(ownerPackages: Set<String>): Set<String> {
+        val discovered = getWebViewSocketNames()
+        if (ownerPackages.isEmpty() || discovered.isEmpty()) return discovered
+        return socketsOwnedBy(discovered, ownerPackages)
+    }
+
+    // Every app with a debuggable WebView listens on `webview_devtools_remote_<pid>`, including apps in
+    // the background. Querying one whose process the cached-app freezer has stopped never answers, and
+    // the sockets are queried in turn, so that one socket uses up the whole augmentation budget and the
+    // app under test's WebView is never read. Each socket also costs an adb stream OPEN, the operation
+    // that intermittently wedges the transport on API 36 (#3419). So keep only the sockets owned by a
+    // process of a package whose WebView is on screen: the package's main process (`com.example`), its
+    // private processes (`com.example:web`) and global processes named under it (`com.example.web`).
+    //
+    // Trade-offs: a global process named outside the package (`android:process="other.name"`), or a
+    // process shared with another package through sharedUserId, is not recognised, so its WebView is not
+    // inspected; that miss is logged at warn. A package whose name extends another with a dot
+    // (`com.example.two` under `com.example`) is queried too, which only costs one extra socket. Both are
+    // preferred to querying every app's sockets. A socket whose process is gone resolves to nothing and
+    // is dropped; it could not have answered.
+    private fun socketsOwnedBy(socketNames: Set<String>, packages: Set<String>): Set<String> {
+        val pidBySocket = socketNames.mapNotNull { name ->
+            name.removePrefix(WEB_VIEW_SOCKET_NAME_PREFIX).toIntOrNull()?.let { name to it }
+        }.toMap()
+        if (pidBySocket.isEmpty()) return emptySet()
+        val processNames = getProcessNames(pidBySocket.values.toSet())
+        val owned = pidBySocket.filterValues { pid ->
+            val process = processNames[pid] ?: return@filterValues false
+            packages.any { process == it || process.startsWith("$it:") || process.startsWith("$it.") }
+        }.keys
+        if (owned.isEmpty()) {
+            // A WebView of these packages is on screen, yet none of its processes has a devtools socket:
+            // most likely a process name the filter does not recognise. Without this line the capture
+            // silently falls back to the native hierarchy. Warned once per package set, as hierarchy
+            // fetches repeat many times a second.
+            if (warnedUnownedPackages.add(packages)) {
+                logger.warn(
+                    "A WebView of {} is on screen, but no devtools socket belongs to a process of that package; " +
+                        "its content will not be inspected. Skipped sockets and their processes: {}",
+                    packages,
+                    pidBySocket.mapValues { (_, pid) -> processNames[pid] ?: "exited" },
+                )
+            }
+        } else if (owned.size < socketNames.size) {
+            logger.debug("Skipping WebView devtools sockets not owned by {}: {}", packages, socketNames - owned)
+        }
+        return owned
+    }
+
+    // pid -> process name, from /proc/<pid>/cmdline (the process name, NUL-terminated). Pids only
+    // reach the command as Ints, so nothing from the device is interpolated into it.
+    private fun getProcessNames(pids: Set<Int>): Map<Int, String> {
+        val command = "for p in ${pids.joinToString(" ")}; do echo \"$PID_MARKER\$p\"; cat /proc/\$p/cmdline 2>/dev/null; echo; done"
+        val response = boundedAdbCall(adbIoExecutor, stepTimeoutMillis, "WebView socket owner lookup") {
+            connection.shell(command)
+        }
+        val names = mutableMapOf<Int, String>()
+        var pid: Int? = null
+        response.output.lines().forEach { line ->
+            if (line.startsWith(PID_MARKER)) {
+                pid = line.removePrefix(PID_MARKER).trim().toIntOrNull()
+            } else {
+                val name = line.substringBefore('\u0000').trim()
+                val owner = pid
+                if (owner != null && name.isNotEmpty()) names.putIfAbsent(owner, name)
+                pid = null
+            }
+        }
+        return names
+    }
+
     companion object {
         private const val WEB_VIEW_SOCKET_PREFIX = "@webview_devtools_remote_"
+        private const val WEB_VIEW_SOCKET_NAME_PREFIX = "webview_devtools_remote_"
+        private const val PID_MARKER = "pid:"
 
         // The DevTools server refuses any request whose Host is not localhost or an IP address (its
         // DNS-rebinding guard): plain HTTP such as /json always, and WebSocket upgrades from WebView 148.

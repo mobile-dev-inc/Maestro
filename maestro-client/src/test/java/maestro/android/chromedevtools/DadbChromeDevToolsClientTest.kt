@@ -112,6 +112,135 @@ class DadbChromeDevToolsClientTest {
         assertThat(nodes).containsExactly(TreeNode(attributes = mutableMapOf("text" to "Hello WebView")))
     }
 
+    // ── only the on-screen app's sockets are queried ──
+
+    @Test
+    fun `a frozen socket of another app does not block the on-screen app's webview`() {
+        // Another app's process loaded a WebView and was then frozen in the background: its socket is
+        // listed (first) but never answers. Queried in turn, it used up the whole augmentation budget
+        // and the on-screen app's WebView was never read.
+        val frozen = NeverRespondingStream()
+        val opened = mutableListOf<String>()
+        val streams = ArrayDeque<() -> AdbStream>(listOf(
+            { CannedHttpStream(httpResponse(webViewListing("/devtools/page/2"))) },
+            { WebSocketServerStream(HEALTHY_NODE_RESPONSE) },
+        ))
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = mapOf(111 to "com.other.app", 222 to "com.example.app"),
+            ),
+            onOpen = { destination ->
+                synchronized(opened) { opened += destination }
+                if (destination == "localabstract:webview_devtools_remote_111") frozen
+                else streams.removeFirst()()
+            },
+        )
+
+        val nodes = try {
+            // A generous step bound, so only skipping the frozen socket can finish in time.
+            clientOver(dadb, stepTimeoutMillis = 30_000).use { client ->
+                assertTimeoutPreemptively<List<TreeNode>>(Duration.ofSeconds(5)) {
+                    client.getWebViewTreeNodes(setOf("com.example.app"))
+                }
+            }
+        } finally {
+            frozen.release()
+        }
+
+        assertThat(nodes).containsExactly(TreeNode(attributes = mutableMapOf("text" to "Hello WebView")))
+        assertThat(opened).doesNotContain("localabstract:webview_devtools_remote_111")
+    }
+
+    @Test
+    fun `sockets of other apps are not opened, but every process of the owning package is`() {
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf(
+                    "webview_devtools_remote_111", // the app's main process
+                    "webview_devtools_remote_222", // one of its private processes
+                    "webview_devtools_remote_666", // a global process named under the package
+                    "webview_devtools_remote_333", // another app
+                    "webview_devtools_remote_444", // a package whose name merely starts the same
+                    "webview_devtools_remote_555", // a process that has since exited
+                ),
+                processes = mapOf(
+                    111 to "com.example.app",
+                    222 to "com.example.app:web",
+                    666 to "com.example.app.web",
+                    333 to "com.other.app",
+                    444 to "com.example.apptwo",
+                ),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb).use { client ->
+            client.discoverWebViewSockets(setOf("com.example.app"))
+        }
+
+        assertThat(sockets).containsExactly(
+            "webview_devtools_remote_111",
+            "webview_devtools_remote_222",
+            "webview_devtools_remote_666",
+        )
+    }
+
+    @Test
+    fun `an on-screen WebView with no socket of its package is warned about once`() {
+        // A process named outside its package is not recognised. Its WebView then silently falls back
+        // to the native hierarchy, so the miss must be visible in the log, once rather than per fetch.
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "shared.process"),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val warnings = capturingWarnings {
+            clientOver(dadb).use { client ->
+                repeat(3) { assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).isEmpty() }
+            }
+        }
+
+        assertThat(warnings).hasSize(1)
+        assertThat(warnings.single()).contains("com.example.app")
+        assertThat(warnings.single()).contains("shared.process")
+    }
+
+    @Test
+    fun `skipping other apps' sockets is not warned about`() {
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = mapOf(111 to "com.other.app", 222 to "com.example.app"),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val warnings = capturingWarnings {
+            clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+        }
+
+        assertThat(warnings).isEmpty()
+    }
+
+    @Test
+    fun `with no known owner every socket is queried, as before`() {
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = emptyMap(),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(emptySet()) }
+
+        assertThat(sockets).containsExactly("webview_devtools_remote_111", "webview_devtools_remote_222")
+    }
+
     // ── an interrupt is a cancellation, not a bad webview ──
 
     @Test
@@ -643,6 +772,53 @@ class DadbChromeDevToolsClientTest {
     }
 
     // ── fixtures ──
+
+    // WARN-and-above messages the client logs (through the `maestro.Maestro` logger) while [block] runs.
+    private fun capturingWarnings(block: () -> Unit): List<String> {
+        val messages = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val appender = object : org.apache.logging.log4j.core.appender.AbstractAppender(
+            "capture-warnings", null, null, true, org.apache.logging.log4j.core.config.Property.EMPTY_ARRAY,
+        ) {
+            override fun append(event: org.apache.logging.log4j.core.LogEvent) {
+                if (event.level.isMoreSpecificThan(org.apache.logging.log4j.Level.WARN)) {
+                    messages += event.message.formattedMessage
+                }
+            }
+        }
+        val logger = org.apache.logging.log4j.LogManager.getLogger("maestro.Maestro") as org.apache.logging.log4j.core.Logger
+        // Without a test config Log4j2 logs at ERROR only, which would drop the warning before the appender.
+        val previousLevel = logger.level
+        appender.start()
+        logger.addAppender(appender)
+        logger.level = org.apache.logging.log4j.Level.WARN
+        try {
+            block()
+        } finally {
+            logger.level = previousLevel
+            logger.removeAppender(appender)
+            appender.stop()
+        }
+        return messages.toList()
+    }
+
+    // Answers socket discovery (`cat /proc/net/unix`) with [sockets], and the owner lookup with each
+    // pid's /proc/<pid>/cmdline: the process name, NUL-terminated. Pids missing from [processes] read
+    // as empty, like a process that has exited.
+    private fun shellWith(sockets: List<String>, processes: Map<Int, String>): (String) -> AdbShellResponse = { command ->
+        when {
+            command.contains("/proc/net/unix") -> socketListing(*sockets.toTypedArray())
+            command.contains("cmdline") -> {
+                val pids = command.substringAfter("for p in ").substringBefore(";").trim().split(" ").map { it.toInt() }
+                AdbShellResponse(
+                    pids.joinToString("") { pid -> "pid:$pid\n${processes[pid]?.let { "$it\u0000" } ?: ""}\n" },
+                    "",
+                    0,
+                )
+            }
+            else -> error("unexpected shell command: $command")
+        }
+    }
+
 
     // The internal constructor shrinks the per-step bound so degrade paths do not wait out the
     // production 5s deadlines; tests parking a caller ON that bound pass a generous one instead.

@@ -16,7 +16,7 @@ class AndroidWebViewHierarchyClientTest {
     // Simulates a dead WebView devtools endpoint: the fetch never returns.
     private class HangingDevToolsClient : ChromeDevToolsClient {
         val started = CountDownLatch(1)
-        override fun getWebViewTreeNodes(): List<TreeNode> {
+        override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> {
             started.countDown()
             Thread.sleep(Long.MAX_VALUE)
             return emptyList()
@@ -46,11 +46,31 @@ class AndroidWebViewHierarchyClientTest {
     }
 
     @Test
+    fun augmentHierarchy_passesTheWebViewOwnersToTheFetch() {
+        // The owners are what keeps another app's devtools socket out of the capture.
+        var received: Set<String>? = null
+        val client = AndroidWebViewHierarchyClient(object : ChromeDevToolsClient {
+            override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> {
+                received = ownerPackages
+                return emptyList()
+            }
+            override fun close() {}
+        })
+        val base = TreeNode(
+            children = listOf(TreeNode(attributes = mutableMapOf("class" to "android.webkit.WebView")))
+        )
+
+        client.augmentHierarchy(base, chromeDevToolsEnabled = true, webViewPackages = setOf("com.example.app"))
+
+        assertThat(received).containsExactly("com.example.app")
+    }
+
+    @Test
     fun augmentHierarchy_propagatesFetchFailures() {
         // A real device death must propagate (→ INFRA_ERROR + retry), not degrade to base.
         val boom = IllegalStateException("device server died")
         val client = AndroidWebViewHierarchyClient(object : ChromeDevToolsClient {
-            override fun getWebViewTreeNodes(): List<TreeNode> = throw boom
+            override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> = throw boom
             override fun close() {}
         })
         val base = TreeNode(
@@ -71,7 +91,7 @@ class AndroidWebViewHierarchyClientTest {
         val calls = AtomicInteger(0)
         val client = AndroidWebViewHierarchyClient(
             object : ChromeDevToolsClient {
-                override fun getWebViewTreeNodes(): List<TreeNode> {
+                override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> {
                     // First fetch wedges and IGNORES interruption, like the real dadb socket read —
                     // cancel(true) can't free its thread. Later fetches return immediately.
                     if (calls.getAndIncrement() == 0) {
@@ -102,7 +122,7 @@ class AndroidWebViewHierarchyClientTest {
         val fetchStarted = CountDownLatch(1)
 
         val devTools = object : ChromeDevToolsClient {
-            override fun getWebViewTreeNodes(): List<TreeNode> {
+            override fun getWebViewTreeNodes(ownerPackages: Set<String>): List<TreeNode> {
                 fetchStarted.countDown()
                 try {
                     Thread.sleep(Long.MAX_VALUE)          // in-flight work, interrupted by shutdownNow()
