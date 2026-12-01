@@ -71,6 +71,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.util.Timer
 import java.util.TimerTask
 import kotlin.system.measureTimeMillis
@@ -98,7 +100,12 @@ class MaestroDriverService {
 
         println("Server running on port [ $port ]")
 
-        NettyServerBuilder.forPort(port)
+        // Bind loopback only: the host reaches this port through adb (`tcp:<port>`),
+        // which connects to it from the device itself, so nothing on the device's
+        // network needs to. 127.0.0.1 rather than getLoopbackAddress(), which is ::1
+        // on Android, because adbd dials IPv4 loopback first.
+        val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        NettyServerBuilder.forAddress(InetSocketAddress(loopback, port))
             .addService(Service(uiDevice, uiAutomation))
             .permitKeepAliveTime(30, TimeUnit.SECONDS) // If a client pings more than once every 30 seconds, terminate the connection
             .permitKeepAliveWithoutCalls(true) // Allow pings even when there are no active streams.
