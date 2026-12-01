@@ -6,7 +6,6 @@ import hierarchy.ViewHierarchy
 import ios.IOSDeviceErrors
 import device.IOSScreenRecording
 import xcuitest.api.DeviceInfo
-import maestro.utils.DepthTracker
 import maestro.utils.network.XCUITestServerError
 import okio.Sink
 import okio.buffer
@@ -36,9 +35,7 @@ class XCTestIOSDevice(
     override fun viewHierarchy(excludeKeyboardElements: Boolean): ViewHierarchy {
         return execute {
             // TODO(as): remove this list of apps from here once tested on cloud, we are not using this appIds now on server.
-            val viewHierarchy = client.viewHierarchy(installedApps = emptySet(), excludeKeyboardElements)
-            DepthTracker.trackDepth(viewHierarchy.depth)
-            viewHierarchy
+            client.viewHierarchy(installedApps = emptySet(), excludeKeyboardElements)
         }
     }
 
