@@ -4161,6 +4161,64 @@ class IntegrationTest {
     }
 
     @Test
+    fun `Case 161 - CSS lookup asks the browser no more often on a deeply nested page`() {
+        // A CSS selector is answered by the browser, a round trip each time. The answer is the
+        // same for every node of one hierarchy snapshot, so the number of round trips must not
+        // grow with the page: it used to be one per node per nesting level, which made a single
+        // tap take minutes on an ordinary table.
+        val commands = readCommands("161_css_lookup_in_nested_page")
+
+        fun FakeLayoutElement.pickerAndCell() {
+            element {
+                text = "Account picker"
+                bounds = Bounds(0, 0, 100, 100)
+                matchesCssFilter = ".picker"
+            }
+            element {
+                text = "Row"
+                bounds = Bounds(0, 100, 100, 200)
+
+                element {
+                    text = "Cell"
+                    bounds = Bounds(0, 100, 50, 200)
+                    matchesCssFilter = ".cell"
+                }
+            }
+        }
+
+        fun FakeLayoutElement.nest(depth: Int, index: Int) {
+            element {
+                text = "Level $depth of branch $index"
+                bounds = Bounds(0, 200 + index, 100, 201 + index)
+                if (depth > 1) nest(depth - 1, index)
+            }
+        }
+
+        val smallPage = driver { pickerAndCell() }
+        val nestedPage = driver {
+            pickerAndCell()
+            repeat(20) { index -> nest(depth = 10, index = index) }
+        }
+
+        // When
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.addInstalledApp("http://example.com")
+            Maestro(driver).use {
+                runBlocking {
+                    orchestra(it).runFlow(commands)
+                }
+            }
+        }
+
+        // Then
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.assertEventCount(Event.Tap(Point(50, 50)), expectedCount = 1)
+            driver.assertEventCount(Event.Tap(Point(50, 150)), expectedCount = 1)
+        }
+        assertThat(nestedPage.onDeviceQueryCount).isEqualTo(smallPage.onDeviceQueryCount)
+    }
+
+    @Test
     fun `Case 126 - Set orientation`() {
         // Given
         val commands = readCommands("126_set_orientation")

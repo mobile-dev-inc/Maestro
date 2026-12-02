@@ -67,6 +67,11 @@ open class FakeDriver : Driver {
     // Test seam: when set, launchApp() throws this — used to simulate a device death during setup.
     var launchError: Throwable? = null
 
+    // How many on-device queries (e.g. CSS selectors) were asked. On a real web driver each one is
+    // a round trip to the browser.
+    var onDeviceQueryCount: Int = 0
+        private set
+
     override fun name(): String {
         return "Fake Device"
     }
@@ -433,6 +438,7 @@ open class FakeDriver : Driver {
     }
 
     override fun queryOnDeviceElements(query: OnDeviceElementQuery): List<TreeNode> {
+        onDeviceQueryCount++
         if (query is OnDeviceElementQuery.Css) {
             return searchCssRecursive(layout, query.css)
         } else {

@@ -296,12 +296,18 @@ object Filters {
         }
     }
 
+    /**
+     * Matches the elements a CSS selector selects in the browser. Asks the browser on every call;
+     * a selector that is evaluated against a whole hierarchy should share an [OnDeviceQueries]
+     * instead (see the overload below).
+     */
     fun css(maestro: Maestro, cssSelector: String): ElementFilter {
+        return css(OnDeviceQueries(maestro), cssSelector)
+    }
+
+    fun css(queries: OnDeviceQueries, cssSelector: String): ElementFilter {
         return { nodes ->
-            val matchingNodes = runBlocking { maestro.findElementsByOnDeviceQuery(
-                timeoutMs = 5000,
-                query = OnDeviceElementQuery.Css(css = cssSelector),
-            ) }?.elements?.map { it.treeNode } ?: emptyList()
+            val matchingNodes = queries.elements(OnDeviceElementQuery.Css(css = cssSelector))
 
             // The on-device CSS query traverses only the matched element (no descendants),
             // whereas `nodes` come from the full hierarchy traversal and therefore carry their
@@ -312,6 +318,54 @@ object Filters {
             nodes.filter { node ->
                 node.copy(children = emptyList()) in matchingKeys
             }
+        }
+    }
+
+    /**
+     * Answers on-device queries (CSS selectors), asking the device once per query for each
+     * evaluation of a selector against a view hierarchy.
+     *
+     * An on-device query is a round trip to the device, and its answer does not depend on which
+     * nodes a filter is handed. But [deepestMatchingElement] and [containsDescendants] apply their
+     * filter to one node at a time, so without this a single lookup asks the same question once
+     * per node per nesting level: minutes for one tap on an ordinary web page.
+     *
+     * Wrap each evaluation in [evaluating]. Answers are reused inside it and dropped when it
+     * returns, so the next poll of the hierarchy asks again and sees the page as it is then.
+     * Outside [evaluating], every call asks the device.
+     *
+     * Not thread-safe: a selector is evaluated by one coroutine at a time.
+     */
+    class OnDeviceQueries(private val maestro: Maestro) {
+
+        private var answers: MutableMap<OnDeviceElementQuery, List<TreeNode>>? = null
+
+        fun <T> evaluating(block: () -> T): T {
+            if (answers != null) return block() // Already inside an evaluation: keep its answers.
+
+            answers = mutableMapOf()
+            try {
+                return block()
+            } finally {
+                answers = null
+            }
+        }
+
+        fun elements(query: OnDeviceElementQuery): List<TreeNode> {
+            return answers?.getOrPut(query) { ask(query) } ?: ask(query)
+        }
+
+        private fun ask(query: OnDeviceElementQuery): List<TreeNode> {
+            return runBlocking {
+                maestro.findElementsByOnDeviceQuery(
+                    timeoutMs = ON_DEVICE_QUERY_TIMEOUT_MS,
+                    query = query,
+                )
+            }?.elements?.map { it.treeNode } ?: emptyList()
+        }
+
+        private companion object {
+            const val ON_DEVICE_QUERY_TIMEOUT_MS = 5000L
         }
     }
 
