@@ -22,13 +22,14 @@ internal class AndroidAccessibilityServiceSwitch(private val shell: (String) -> 
 
     fun enable() {
         try {
-            val previous = Saved(
+            // Saved before the first write, so a failure part-way still leaves restore() able to undo
+            // whatever was written.
+            saved = Saved(
                 enabledServices = withoutMaestro(read(ENABLED_SERVICES)),
                 accessibilityEnabled = read(ACCESSIBILITY_ENABLED),
             )
             shell("settings put secure $ENABLED_SERVICES $SERVICE")
             shell("settings put secure $ACCESSIBILITY_ENABLED 1")
-            saved = previous
         } catch (e: Exception) {
             // Not fatal: everything but web content in Chrome 158+ still works without it.
             LOGGER.warn("Could not enable Maestro's accessibility service; Chrome 158+ page content will not be visible", e)

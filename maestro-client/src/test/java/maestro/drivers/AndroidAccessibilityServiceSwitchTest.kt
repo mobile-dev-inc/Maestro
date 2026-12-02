@@ -90,6 +90,26 @@ class AndroidAccessibilityServiceSwitchTest {
     }
 
     @Test
+    fun `a failure part-way through enabling still restores the user's services`() {
+        val talkBack = "com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService"
+        val settings = FakeSettings(
+            "enabled_accessibility_services" to talkBack,
+            "accessibility_enabled" to "1",
+        )
+        // The first write lands, then adb drops before the second.
+        val switch = AndroidAccessibilityServiceSwitch { command ->
+            if (command.startsWith("settings put secure accessibility_enabled")) error("adb went away")
+            settings.shell(command)
+        }
+
+        switch.enable()
+        assertThat(settings.values["enabled_accessibility_services"]).isEqualTo(SERVICE)
+
+        switch.restore()
+        assertThat(settings.values["enabled_accessibility_services"]).isEqualTo(talkBack)
+    }
+
+    @Test
     fun `withoutMaestro strips both forms of the component name`() {
         assertThat(AndroidAccessibilityServiceSwitch.withoutMaestro("dev.mobile.maestro/.accessibility.MaestroAccessibilityService"))
             .isNull()

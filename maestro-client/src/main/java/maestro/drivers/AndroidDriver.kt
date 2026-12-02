@@ -174,14 +174,19 @@ class AndroidDriver(
 
     override fun close() {
         try {
-            if (proxySet) {
-                resetProxy()
+            try {
+                if (proxySet) {
+                    resetProxy()
+                }
+                if (isLocationMocked) {
+                    connection.execute("disableLocationUpdates") { it.disableLocationUpdates(emptyRequest { }) }.orThrow()
+                    isLocationMocked = false
+                }
+            } finally {
+                // Over adb shell, so it can still succeed when the gRPC channel above has died.
+                // Before the uninstall below, which would remove the service the settings name.
+                accessibilityServiceSwitch.restore()
             }
-            if (isLocationMocked) {
-                connection.execute("disableLocationUpdates") { it.disableLocationUpdates(emptyRequest { }) }.orThrow()
-                isLocationMocked = false
-            }
-            accessibilityServiceSwitch.restore()
 
             LOGGER.info("[Start] Uninstall driver from device")
             if (reinstallDriver) {
