@@ -853,6 +853,22 @@ class Orchestra(
         return true
     }
 
+    /**
+     * The previous command can return while the screen is still laying out (a sheet that adds content after it
+     * appears), so a match that's on screen in one hierarchy may be pushed off screen a moment later. When
+     * [firstLook] is on screen, find the element once more and go by that second look. It throws
+     * [MaestroException.ElementNotFound] if the element is gone, e.g. iOS drops rows that moved off screen.
+     */
+    private suspend fun lookAgainIfOnScreen(
+        command: ScrollUntilVisibleCommand,
+        firstLook: UiElement,
+        deviceInfo: DeviceInfo,
+    ): UiElement {
+        if (firstLook.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid) <= 0) return firstLook
+        logger.info("First look found the element on screen at ${firstLook.bounds}, looking again")
+        return findElement(command.selector, command.optional, 500).element
+    }
+
     private suspend fun scrollUntilVisible(command: ScrollUntilVisibleCommand): Boolean {
         val endTime = System.currentTimeMillis() + command.timeout.toLong()
         val direction = command.direction.toSwipeDirection()
@@ -865,14 +881,9 @@ class Orchestra(
         do {
             yield()
             try {
-                var element = findElement(command.selector, command.optional, 500).element
-                // The previous command can return while the screen is still laying out (a sheet that adds content
-                // after it appears), so before our first swipe, confirm an on-screen match with a second look.
-                // Our own swipes already wait for the app to settle.
-                if (!swiped && element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid) > 0) {
-                    logger.info("First look found the element on screen at ${element.bounds}, looking again")
-                    element = findElement(command.selector, command.optional, 500).element
-                }
+                val firstLook = findElement(command.selector, command.optional, 500).element
+                // Our own swipes already wait for the app to settle, so only the look before the first swipe needs it.
+                val element = if (swiped) firstLook else lookAgainIfOnScreen(command, firstLook, deviceInfo)
                 val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
 
                 logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
