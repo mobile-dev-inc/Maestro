@@ -315,6 +315,134 @@ class DadbChromeDevToolsClientTest {
     }
 
     @Test
+    fun `a WebView in a process named outside its package is found by uid`() {
+        // The case name matching cannot see: `android:process="org.example.webworker"`. The process
+        // runs under its package's uid, so it is still the package's socket; another app's is not.
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = mapOf(111 to "org.example.webworker", 222 to "com.other.app"),
+                uids = mapOf(111 to 10123, 222 to 10200),
+                packageUids = mapOf("com.example.app" to 10123, "com.other.app" to 10200),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val warnings = capturingWarnings {
+            val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+            assertThat(sockets).containsExactly("webview_devtools_remote_111")
+        }
+
+        assertThat(warnings).isEmpty()
+    }
+
+    @Test
+    fun `a package's process in a work profile is found by its app id`() {
+        // uid = userId * 100000 + appId: the same app in user 10 runs as 1010123, while pm reports 10123.
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "org.example.webworker"),
+                uids = mapOf(111 to 1010123),
+                packageUids = mapOf("com.example.app" to 10123),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+
+        assertThat(sockets).containsExactly("webview_devtools_remote_111")
+    }
+
+    @Test
+    fun `only pm's exact package line gives a package its uid`() {
+        // `pm list packages -U com.example.app` also lists `com.example.app.two`; taking its uid would
+        // claim that app's sockets for this package.
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "org.example.other"),
+                uids = mapOf(111 to 10500),
+                packageUids = mapOf("com.example.app.two" to 10500),
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app")) }
+
+        assertThat(sockets).isEmpty()
+    }
+
+    @Test
+    fun `each package's uid is looked up once, whether pm lists it or not`() {
+        val pmLookups = mutableListOf<List<String>>()
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "org.example.webworker"),
+                uids = mapOf(111 to 10123),
+                packageUids = mapOf("com.example.app" to 10123),
+                pmLookups = pmLookups,
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb).use { client ->
+            repeat(3) { client.discoverWebViewSockets(setOf("com.example.app", "com.not.installed")) }
+        }
+
+        assertThat(pmLookups).hasSize(1)
+        assertThat(pmLookups.single()).containsExactly("com.example.app", "com.not.installed")
+    }
+
+    @Test
+    fun `a timed-out package uid lookup falls back to process names and is retried`() {
+        // A slow pm must cost only the uid match for that fetch, not the capture, and must not leave the
+        // package marked as having no uid.
+        // Counted on arrival: the stalled call stays asleep on an abandoned worker past the test's end.
+        val pmCalls = java.util.concurrent.atomic.AtomicInteger()
+        val answer = shellWith(
+            sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+            processes = mapOf(111 to "com.example.app", 222 to "org.example.webworker"),
+            uids = mapOf(111 to 10123, 222 to 10123),
+            packageUids = mapOf("com.example.app" to 10123),
+        )
+        val dadb = FakeDadb(
+            onShell = { command ->
+                if (command.contains("pm list packages") && pmCalls.incrementAndGet() == 1) Thread.sleep(2_000)
+                answer(command)
+            },
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb, stepTimeoutMillis = 300).use { client ->
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app")))
+                .containsExactly("webview_devtools_remote_111", "webview_devtools_remote_222")
+        }
+
+        assertThat(pmCalls.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `a malformed package name never reaches the shell`() {
+        // Package names come from the device's hierarchy and are interpolated into the pm command.
+        val pmLookups = mutableListOf<List<String>>()
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "com.example.app"),
+                pmLookups = pmLookups,
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb).use { client -> client.discoverWebViewSockets(setOf("com.example.app; reboot")) }
+
+        assertThat(pmLookups).isEmpty()
+    }
+
+    @Test
     fun `with no known owner every socket is queried, as before`() {
         val dadb = FakeDadb(
             onShell = shellWith(
@@ -889,29 +1017,48 @@ class DadbChromeDevToolsClientTest {
         return messages.toList()
     }
 
-    // Answers socket discovery (`cat /proc/net/unix`) with [sockets], and the owner lookup with each
-    // pid's /proc/<pid>/cmdline: the process name, NUL-terminated. Pids missing from [processes] read
-    // as empty, like a process that has exited.
-    // Each owner lookup's pids are appended to [lookups].
+    // Answers socket discovery (`cat /proc/net/unix`) with [sockets]; the owner lookup with each pid's
+    // uid ([uids], blank when absent) and /proc/<pid>/cmdline, the process name NUL-terminated (pids
+    // missing from [processes] read as empty, like a process that has exited); and `pm list packages -U`
+    // from [packageUids], with pm's substring matching. Each lookup's pids are appended to [lookups],
+    // each package uid lookup's names to [pmLookups].
     private fun shellWith(
         sockets: List<String>,
         processes: Map<Int, String>,
         lookups: MutableList<Set<Int>> = mutableListOf(),
-    ): (String) -> AdbShellResponse = shellWith({ sockets }, processes, lookups)
+        uids: Map<Int, Int> = emptyMap(),
+        packageUids: Map<String, Int> = emptyMap(),
+        pmLookups: MutableList<List<String>> = mutableListOf(),
+    ): (String) -> AdbShellResponse = shellWith({ sockets }, processes, lookups, uids, packageUids, pmLookups)
 
     // As above, with the socket listing re-read on every discovery, so a test can change it between fetches.
     private fun shellWith(
         sockets: () -> List<String>,
         processes: Map<Int, String>,
         lookups: MutableList<Set<Int>>,
+        uids: Map<Int, Int> = emptyMap(),
+        packageUids: Map<String, Int> = emptyMap(),
+        pmLookups: MutableList<List<String>> = mutableListOf(),
     ): (String) -> AdbShellResponse = { command ->
+        val loopArgs = { command.substringAfter("for p in ").substringBefore(";").trim().split(" ") }
         when {
             command.contains("/proc/net/unix") -> socketListing(*sockets().toTypedArray())
+            command.contains("pm list packages -U") -> {
+                val names = loopArgs()
+                synchronized(pmLookups) { pmLookups += names }
+                AdbShellResponse(
+                    names.joinToString("") { name ->
+                        packageUids.filterKeys { it.contains(name) }.entries.joinToString("") { (pkg, uid) -> "package:$pkg uid:$uid\n" }
+                    },
+                    "",
+                    0,
+                )
+            }
             command.contains("cmdline") -> {
-                val pids = command.substringAfter("for p in ").substringBefore(";").trim().split(" ").map { it.toInt() }
+                val pids = loopArgs().map { it.toInt() }
                 synchronized(lookups) { lookups += pids.toSet() }
                 AdbShellResponse(
-                    pids.joinToString("") { pid -> "pid:$pid\n${processes[pid]?.let { "$it\u0000" } ?: ""}\n" },
+                    pids.joinToString("") { pid -> "pid:$pid uid:${uids[pid] ?: ""}\n${processes[pid]?.let { "$it\u0000" } ?: ""}\n" },
                     "",
                     0,
                 )
