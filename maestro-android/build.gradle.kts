@@ -157,6 +157,9 @@ dependencies {
     implementation(libs.grpc.protobuf.lite)
     implementation(libs.grpc.okhttp)
     implementation(libs.google.protobuf.kotlin.lite)
+    constraints {
+        implementation(libs.guava) { because("gRPC brings an older Guava; see the comment in libs.versions.toml") }
+    }
 
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
