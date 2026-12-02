@@ -860,11 +860,19 @@ class Orchestra(
 
         var retryCenterCount = 0
         val maxRetryCenterCount = 4 // for when the list is no longer scrollable (last element) but the element is visible
+        var swiped = false
 
         do {
             yield()
             try {
-                val element = findElement(command.selector, command.optional, 500).element
+                var element = findElement(command.selector, command.optional, 500).element
+                // The previous command can return while the screen is still laying out (a sheet that adds content
+                // after it appears), so before our first swipe, confirm an on-screen match with a second look.
+                // Our own swipes already wait for the app to settle.
+                if (!swiped && element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid) > 0) {
+                    logger.info("First look found the element on screen at ${element.bounds}, looking again")
+                    element = findElement(command.selector, command.optional, 500).element
+                }
                 val visibility = element.getVisiblePercentage(deviceInfo.widthGrid, deviceInfo.heightGrid)
 
                 logger.info("Scrolling try count: $retryCenterCount, DeviceWidth: ${deviceInfo.widthGrid}, DeviceWidth: ${deviceInfo.heightGrid}")
@@ -884,6 +892,7 @@ class Orchestra(
             } catch (ignored: MaestroException.ElementNotFound) {
                 logger.warn("Error: $ignored")
             }
+            swiped = true
             maestro.swipeFromCenter(
                 direction,
                 durationMs = command.scrollDuration.toLong(),

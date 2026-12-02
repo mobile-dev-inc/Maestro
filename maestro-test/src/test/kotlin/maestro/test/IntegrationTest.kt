@@ -5410,6 +5410,48 @@ class IntegrationTest {
     }
 
     @Test
+    fun `Case 161 - scrollUntilVisible does not trust a first look at a screen that is still laying out`() {
+        // A sheet can appear with a provisional layout and add content a moment later (on a slow
+        // device the gap is long enough to see). If scrollUntilVisible reads the hierarchy in that
+        // gap, the target looks visible, the command returns without scrolling, and once the new
+        // content lands the target is below the fold.
+        val root = FakeLayoutElement()
+        val target = root.element {
+            text = "Target"
+            // On screen (heightGrid = 960) in the provisional layout.
+            bounds = Bounds(20, 850, 200, 890)
+        }
+
+        // After the first observation, late content pushes the target 300 down, off screen.
+        val driver = LateLayoutFakeDriver(root, target, shiftAfterObservations = 1, shiftPx = 300)
+        driver.open()
+
+        Maestro(driver).use { maestro ->
+            runBlocking {
+                orchestra(maestro).runFlow(
+                    listOf(
+                        MaestroCommand(
+                            scrollUntilVisible = ScrollUntilVisibleCommand(
+                                selector = ElementSelector(textRegex = "Target"),
+                                direction = ScrollDirection.DOWN,
+                                timeout = "10000",
+                                visibilityPercentage = 100,
+                                centerElement = false,
+                            )
+                        ),
+                    )
+                )
+            }
+        }
+
+        assertWithMessage("scrollUntilVisible returned on the provisional layout without scrolling")
+            .that(driver.swipeCount).isGreaterThan(0)
+        val bounds = checkNotNull(target.bounds) { "Target element lost its bounds" }
+        assertWithMessage("target ended at $bounds, outside the screen")
+            .that(bounds.bottom).isAtMost(960)
+    }
+
+    @Test
     fun `Case 149 - childOf selector polls fresh hierarchy for deferred child`() {
         val commands = readCommands("149_child_of_selector_deferred")
 
@@ -5741,5 +5783,41 @@ private class StaticNullSettleFakeDriver(
     override fun tap(point: Point) {
         lastTapPoint = point
         super.tap(point)
+    }
+}
+
+/**
+ * Fake driver for a screen that is still laying out when a command first reads it: after
+ * [shiftAfterObservations] hierarchy fetches, [target] moves down by [shiftPx], as if a section
+ * loaded above it. Swipes scroll content as in [FakeDriver].
+ */
+private class LateLayoutFakeDriver(
+    root: FakeLayoutElement,
+    private val target: FakeLayoutElement,
+    private val shiftAfterObservations: Int,
+    private val shiftPx: Int,
+) : FakeDriver() {
+
+    private var observations = 0
+
+    var swipeCount = 0
+        private set
+
+    init {
+        setLayout(root)
+    }
+
+    override fun contentDescriptor(excludeKeyboardElements: Boolean): maestro.TreeNode {
+        val tree = super.contentDescriptor(excludeKeyboardElements)
+        observations++
+        if (observations == shiftAfterObservations) {
+            target.bounds = target.bounds?.translate(y = shiftPx)
+        }
+        return tree
+    }
+
+    override fun swipe(elementPoint: Point, direction: SwipeDirection, durationMs: Long) {
+        swipeCount++
+        super.swipe(elementPoint, direction, durationMs)
     }
 }
