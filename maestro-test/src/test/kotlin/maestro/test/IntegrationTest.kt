@@ -4162,10 +4162,8 @@ class IntegrationTest {
 
     @Test
     fun `Case 161 - CSS lookup asks the browser no more often on a deeply nested page`() {
-        // A CSS selector is answered by the browser, a round trip each time. The answer is the
-        // same for every node of one hierarchy snapshot, so the number of round trips must not
-        // grow with the page: it used to be one per node per nesting level, which made a single
-        // tap take minutes on an ordinary table.
+        // Each CSS query is a browser round trip, so their number must not grow with the page.
+        // It used to be one per node per nesting level.
         val commands = readCommands("161_css_lookup_in_nested_page")
 
         fun FakeLayoutElement.pickerAndCell() {

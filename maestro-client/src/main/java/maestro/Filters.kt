@@ -296,11 +296,7 @@ object Filters {
         }
     }
 
-    /**
-     * Matches the elements a CSS selector selects in the browser. Asks the browser on every call;
-     * a selector that is evaluated against a whole hierarchy should share an [OnDeviceQueries]
-     * instead (see the overload below).
-     */
+    /** Asks the browser on every call. Prefer the [OnDeviceQueries] overload. */
     fun css(maestro: Maestro, cssSelector: String): ElementFilter {
         return css(OnDeviceQueries(maestro), cssSelector)
     }
@@ -322,26 +318,18 @@ object Filters {
     }
 
     /**
-     * Answers on-device queries (CSS selectors), asking the device once per query for each
-     * evaluation of a selector against a view hierarchy.
+     * Asks the device each on-device query (CSS selector) once per [evaluating] block.
      *
-     * An on-device query is a round trip to the device, and its answer does not depend on which
-     * nodes a filter is handed. But [deepestMatchingElement] and [containsDescendants] apply their
-     * filter to one node at a time, so without this a single lookup asks the same question once
-     * per node per nesting level: minutes for one tap on an ordinary web page.
-     *
-     * Wrap each evaluation in [evaluating]. Answers are reused inside it and dropped when it
-     * returns, so the next poll of the hierarchy asks again and sees the page as it is then.
-     * Outside [evaluating], every call asks the device.
-     *
-     * Not thread-safe: a selector is evaluated by one coroutine at a time.
+     * [deepestMatchingElement] and [containsDescendants] call their filter once per node, and
+     * each call would otherwise be a round trip to the device. Answers are dropped when the
+     * block returns, so the next poll sees a fresh page. Not thread-safe.
      */
     class OnDeviceQueries(private val maestro: Maestro) {
 
         private var answers: MutableMap<OnDeviceElementQuery, List<TreeNode>>? = null
 
         fun <T> evaluating(block: () -> T): T {
-            if (answers != null) return block() // Already inside an evaluation: keep its answers.
+            if (answers != null) return block() // Nested call: keep the outer answers.
 
             answers = mutableMapOf()
             try {

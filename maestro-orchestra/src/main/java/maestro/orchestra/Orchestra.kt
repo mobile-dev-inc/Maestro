@@ -1624,8 +1624,7 @@ class Orchestra(
     private fun buildFilter(
         selector: ElementSelector,
     ): FilterWithDescription {
-        // One set of answers for the whole selector, nested selectors included, so that each
-        // evaluation against a hierarchy asks the device once per on-device query.
+        // Shared with nested selectors: one device query per CSS selector per evaluation.
         val onDeviceQueries = Filters.OnDeviceQueries(maestro)
         val built = buildFilter(selector, onDeviceQueries)
         return built.copy(

@@ -67,8 +67,7 @@ open class FakeDriver : Driver {
     // Test seam: when set, launchApp() throws this — used to simulate a device death during setup.
     var launchError: Throwable? = null
 
-    // How many on-device queries (e.g. CSS selectors) were asked. On a real web driver each one is
-    // a round trip to the browser.
+    // Number of on-device queries asked. On a real web driver each is a browser round trip.
     var onDeviceQueryCount: Int = 0
         private set
 
