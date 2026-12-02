@@ -10,7 +10,8 @@ import android.view.accessibility.AccessibilityEvent
  * service is enabled. The UiAutomation connection Maestro reads the hierarchy through does not
  * count, so without this service a page opened in Chrome shows no content to Maestro.
  *
- * The host enables this service for the duration of a run (see `AndroidDriver`). Its config
+ * The host enables this service once a run reaches Chrome, until the run ends (see
+ * `AndroidAccessibilityServiceSwitch`). Its config
  * requests no events, so Chrome does not mistake it for a password manager and limit the
  * tree to form controls.
  */
