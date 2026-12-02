@@ -9,7 +9,7 @@
   </style>
 </head>
 <body>
-  <button class="picker" onclick="pick()">Account picker</button>
+  <button class="menu" onclick="tapped()">Open menu</button>
   <p id="status">Waiting for a tap</p>
   <table id="rows"></table>
   <script>
@@ -27,10 +27,10 @@
     // The tap has 30 seconds from page load. Finding the button takes a couple of seconds
     // when the browser is asked once, and minutes when it is asked once per element.
     var loadedAt = Date.now();
-    function pick() {
+    function tapped() {
       var seconds = (Date.now() - loadedAt) / 1000;
       document.getElementById('status').textContent =
-        seconds <= 30 ? 'Picked in time' : 'Picked too late';
+        seconds <= 30 ? 'Tapped in time' : 'Tapped too late';
     }
   </script>
 </body>

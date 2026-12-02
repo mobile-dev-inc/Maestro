@@ -4166,11 +4166,11 @@ class IntegrationTest {
         // It used to be one per node per nesting level.
         val commands = readCommands("161_css_lookup_in_nested_page")
 
-        fun FakeLayoutElement.pickerAndCell() {
+        fun FakeLayoutElement.menuAndCell() {
             element {
-                text = "Account picker"
+                text = "Open menu"
                 bounds = Bounds(0, 0, 100, 100)
-                matchesCssFilter = ".picker"
+                matchesCssFilter = ".menu"
             }
             element {
                 text = "Row"
@@ -4192,9 +4192,9 @@ class IntegrationTest {
             }
         }
 
-        val smallPage = driver { pickerAndCell() }
+        val smallPage = driver { menuAndCell() }
         val nestedPage = driver {
-            pickerAndCell()
+            menuAndCell()
             repeat(20) { index -> nest(depth = 10, index = index) }
         }
 
@@ -4213,7 +4213,9 @@ class IntegrationTest {
             driver.assertEventCount(Event.Tap(Point(50, 50)), expectedCount = 1)
             driver.assertEventCount(Event.Tap(Point(50, 150)), expectedCount = 1)
         }
-        assertThat(nestedPage.onDeviceQueryCount).isEqualTo(smallPage.onDeviceQueryCount)
+        // One query per CSS selector per lookup: two commands, one CSS selector each.
+        assertThat(smallPage.onDeviceQueryCount).isEqualTo(2)
+        assertThat(nestedPage.onDeviceQueryCount).isEqualTo(2)
     }
 
     @Test

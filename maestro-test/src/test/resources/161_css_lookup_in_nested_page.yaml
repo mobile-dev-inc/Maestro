@@ -2,7 +2,7 @@ url: http://example.com
 ---
 - launchApp
 - tapOn:
-    css: ".picker"
+    css: ".menu"
 - tapOn:
     text: "Row"
     containsDescendants:

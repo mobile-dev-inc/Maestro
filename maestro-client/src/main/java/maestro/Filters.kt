@@ -303,14 +303,7 @@ object Filters {
 
     fun css(queries: OnDeviceQueries, cssSelector: String): ElementFilter {
         return { nodes ->
-            val matchingNodes = queries.elements(OnDeviceElementQuery.Css(css = cssSelector))
-
-            // The on-device CSS query traverses only the matched element (no descendants),
-            // whereas `nodes` come from the full hierarchy traversal and therefore carry their
-            // children. Comparing whole TreeNodes (a data class whose equality includes
-            // `children`) would never match any element that wraps other elements. Match on the
-            // node's own identity instead by ignoring `children`; `bounds` keeps this unique.
-            val matchingKeys = matchingNodes.mapTo(HashSet()) { it.copy(children = emptyList()) }
+            val matchingKeys = queries.matchKeys(OnDeviceElementQuery.Css(css = cssSelector))
             nodes.filter { node ->
                 node.copy(children = emptyList()) in matchingKeys
             }
@@ -326,7 +319,7 @@ object Filters {
      */
     class OnDeviceQueries(private val maestro: Maestro) {
 
-        private var answers: MutableMap<OnDeviceElementQuery, List<TreeNode>>? = null
+        private var answers: MutableMap<OnDeviceElementQuery, Set<TreeNode>>? = null
 
         fun <T> evaluating(block: () -> T): T {
             if (answers != null) return block() // Nested call: keep the outer answers.
@@ -339,17 +332,23 @@ object Filters {
             }
         }
 
-        fun elements(query: OnDeviceElementQuery): List<TreeNode> {
+        /**
+         * The matched elements, each without its children. The on-device query returns only
+         * the matched element, while nodes from the hierarchy carry their descendants, and
+         * TreeNode equality includes `children`. `bounds` keeps a childless node unique.
+         */
+        fun matchKeys(query: OnDeviceElementQuery): Set<TreeNode> {
             return answers?.getOrPut(query) { ask(query) } ?: ask(query)
         }
 
-        private fun ask(query: OnDeviceElementQuery): List<TreeNode> {
-            return runBlocking {
+        private fun ask(query: OnDeviceElementQuery): Set<TreeNode> {
+            val elements = runBlocking {
                 maestro.findElementsByOnDeviceQuery(
                     timeoutMs = ON_DEVICE_QUERY_TIMEOUT_MS,
                     query = query,
                 )
-            }?.elements?.map { it.treeNode } ?: emptyList()
+            }?.elements ?: emptyList()
+            return elements.mapTo(HashSet()) { it.treeNode.copy(children = emptyList()) }
         }
 
         private companion object {

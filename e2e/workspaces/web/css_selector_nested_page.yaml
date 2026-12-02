@@ -9,5 +9,5 @@ tags:
 # tap arrived within 30 seconds of loading.
 - launchApp
 - tapOn:
-    css: ".picker"
-- assertVisible: "Picked in time"
+    css: ".menu"
+- assertVisible: "Tapped in time"
