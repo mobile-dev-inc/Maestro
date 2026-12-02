@@ -6,12 +6,15 @@ tags:
 
 - tapOn: "Animation Test"
 - assertVisible: "Animate (30s)"
+# The page's buttons are in the hierarchy while its opening transition is still
+# drawing, so let that finish before timing a screen with nothing moving.
+- waitForAnimationToEnd
 
 # Test no blocking when no animation occurs
 - evalScript: ${maestro.startTime = new Date()}
 - waitForAnimationToEnd
 - evalScript: ${maestro.endTime = new Date()}
-- assertTrue: ${maestro.endTime - maestro.startTime < 3000} # Nothing to wait for (allow for page transition settle)
+- assertTrue: ${maestro.endTime - maestro.startTime < 3000} # Nothing to wait for: one screenshot comparison
 
 - tapOn: 
     text: "Animate (30s)"
