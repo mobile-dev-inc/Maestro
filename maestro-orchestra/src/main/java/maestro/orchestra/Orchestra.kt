@@ -1442,6 +1442,15 @@ class Orchestra(
         return true
     }
 
+    private fun validateRelativeSwipePoint(point: String) {
+        val (x, y) = NumericFields.parsePoint(point)
+        if (point.contains("%") && (x !in 0..100 || y !in 0..100)) {
+            throw MaestroException.InvalidNumericFieldValue(
+                "Invalid point value \"$point\": percentages must be between 0 and 100."
+            )
+        }
+    }
+
     private suspend fun tapOnPointV2Command(
         command: TapOnPointV2Command,
     ): Boolean {
@@ -1813,6 +1822,9 @@ class Orchestra(
             }
 
             startRelative != null && endRelative != null -> {
+                // Values from variables skip upload-time validation; check them like tapOn's point.
+                validateRelativeSwipePoint(startRelative)
+                validateRelativeSwipePoint(endRelative)
                 maestro.swipe(
                     startRelative = startRelative,
                     endRelative = endRelative,
