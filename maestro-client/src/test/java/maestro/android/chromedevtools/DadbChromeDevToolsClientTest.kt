@@ -153,6 +153,40 @@ class DadbChromeDevToolsClientTest {
     }
 
     @Test
+    fun `a frozen socket the filter keeps costs only its listing deadline`() {
+        // A cached, frozen process of the on-screen package passes the owner filter. Its /json listing
+        // never answers; under the client's 10 s read timeout it would use the whole augmentation budget
+        // and the package's other WebView would never be read.
+        val frozen = NeverRespondingStream()
+        val streams = ArrayDeque<() -> AdbStream>(listOf(
+            { CannedHttpStream(httpResponse(webViewListing("/devtools/page/2"))) },
+            { WebSocketServerStream(HEALTHY_NODE_RESPONSE) },
+        ))
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+                processes = mapOf(111 to "com.example.app:web", 222 to "com.example.app"),
+            ),
+            onOpen = { destination ->
+                if (destination == "localabstract:webview_devtools_remote_111") frozen
+                else streams.removeFirst()()
+            },
+        )
+
+        val nodes = try {
+            clientOver(dadb).use { client ->
+                assertTimeoutPreemptively<List<TreeNode>>(Duration.ofSeconds(5)) {
+                    client.getWebViewTreeNodes(setOf("com.example.app"))
+                }
+            }
+        } finally {
+            frozen.release()
+        }
+
+        assertThat(nodes).containsExactly(TreeNode(attributes = mutableMapOf("text" to "Hello WebView")))
+    }
+
+    @Test
     fun `sockets of other apps are not opened, but every process of the owning package is`() {
         val dadb = FakeDadb(
             onShell = shellWith(
@@ -396,9 +430,9 @@ class DadbChromeDevToolsClientTest {
     }
 
     @Test
-    fun `a timed-out package uid lookup falls back to process names and is retried`() {
-        // A slow pm must cost only the uid match for that fetch, not the capture, and must not leave the
-        // package marked as having no uid.
+    fun `a timed-out package uid lookup falls back to process names and is retried later`() {
+        // A slow pm must cost only the uid match, not the capture, and must not leave the package marked
+        // as having no uid. Retrying on every fetch would spend the lookup's deadline on each one.
         // Counted on arrival: the stalled call stays asleep on an abandoned worker past the test's end.
         val pmCalls = java.util.concurrent.atomic.AtomicInteger()
         val answer = shellWith(
@@ -415,13 +449,104 @@ class DadbChromeDevToolsClientTest {
             onOpen = { error("no socket is opened by discovery") },
         )
 
-        clientOver(dadb, stepTimeoutMillis = 300).use { client ->
+        var now = 0L
+        clientOver(dadb, stepTimeoutMillis = 300, clockMillis = { now }).use { client ->
             assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+            assertThat(pmCalls.get()).isEqualTo(1)
+
+            now += 30_000
             assertThat(client.discoverWebViewSockets(setOf("com.example.app")))
                 .containsExactly("webview_devtools_remote_111", "webview_devtools_remote_222")
         }
 
         assertThat(pmCalls.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `a failed pm call is not taken to mean the package has no uid`() {
+        // On a just-booted device pm can fail (`cmd: Can't find service: package`). Caching that as "pm
+        // does not list it" would switch uid matching off for the session.
+        var now = 0L
+        val pmFailing = mutableSetOf("com.example.app")
+        val pmLookups = mutableListOf<List<String>>()
+        val dadb = FakeDadb(
+            onShell = shellWith(
+                sockets = listOf("webview_devtools_remote_111"),
+                processes = mapOf(111 to "org.example.webworker"),
+                uids = mapOf(111 to 10123),
+                packageUids = mapOf("com.example.app" to 10123),
+                pmLookups = pmLookups,
+                pmFailing = pmFailing,
+            ),
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb, clockMillis = { now }).use { client ->
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).isEmpty()
+            pmFailing.clear()
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).isEmpty()
+            assertThat(pmLookups).hasSize(1) // not retried on every fetch
+
+            now += 30_000
+            assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+        }
+
+        assertThat(pmLookups).hasSize(2)
+    }
+
+    @Test
+    fun `before Android 8 pm is not asked for uids and process names decide`() {
+        // pm has no -U before API 26. Asking anyway would fail, and so be retried, for the whole session.
+        val pmLookups = mutableListOf<List<String>>()
+        val apiLevelReads = java.util.concurrent.atomic.AtomicInteger()
+        val answer = shellWith(
+            sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+            processes = mapOf(111 to "com.example.app", 222 to "org.example.webworker"),
+            uids = mapOf(111 to 10123, 222 to 10123),
+            packageUids = mapOf("com.example.app" to 10123),
+            pmLookups = pmLookups,
+            apiLevel = 25,
+        )
+        val dadb = FakeDadb(
+            onShell = { command ->
+                if (command.startsWith("getprop")) apiLevelReads.incrementAndGet()
+                answer(command)
+            },
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        clientOver(dadb).use { client ->
+            repeat(3) {
+                assertThat(client.discoverWebViewSockets(setOf("com.example.app"))).containsExactly("webview_devtools_remote_111")
+            }
+        }
+
+        assertThat(pmLookups).isEmpty()
+        assertThat(apiLevelReads.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `a timed-out owner lookup queries every socket rather than none`() {
+        // Ownership is unknown, as when no process resolves; skipping every socket would lose the capture.
+        val stallFirstLookup = AtomicBoolean(true)
+        val answer = shellWith(
+            sockets = listOf("webview_devtools_remote_111", "webview_devtools_remote_222"),
+            processes = mapOf(111 to "com.example.app", 222 to "com.other.app"),
+        )
+        val dadb = FakeDadb(
+            onShell = { command ->
+                if (command.contains("cmdline") && stallFirstLookup.getAndSet(false)) Thread.sleep(2_000)
+                answer(command)
+            },
+            onOpen = { error("no socket is opened by discovery") },
+        )
+
+        val sockets = clientOver(dadb, stepTimeoutMillis = 300).use { client ->
+            client.discoverWebViewSockets(setOf("com.example.app"))
+        }
+
+        assertThat(sockets).containsExactly("webview_devtools_remote_111", "webview_devtools_remote_222")
     }
 
     @Test
@@ -1029,7 +1154,9 @@ class DadbChromeDevToolsClientTest {
         uids: Map<Int, Int> = emptyMap(),
         packageUids: Map<String, Int> = emptyMap(),
         pmLookups: MutableList<List<String>> = mutableListOf(),
-    ): (String) -> AdbShellResponse = shellWith({ sockets }, processes, lookups, uids, packageUids, pmLookups)
+        pmFailing: Set<String> = emptySet(),
+        apiLevel: Int = 34,
+    ): (String) -> AdbShellResponse = shellWith({ sockets }, processes, lookups, uids, packageUids, pmLookups, pmFailing, apiLevel)
 
     // As above, with the socket listing re-read on every discovery, so a test can change it between fetches.
     private fun shellWith(
@@ -1039,18 +1166,24 @@ class DadbChromeDevToolsClientTest {
         uids: Map<Int, Int> = emptyMap(),
         packageUids: Map<String, Int> = emptyMap(),
         pmLookups: MutableList<List<String>> = mutableListOf(),
+        pmFailing: Set<String> = emptySet(),
+        apiLevel: Int = 34,
     ): (String) -> AdbShellResponse = { command ->
         val loopArgs = { command.substringAfter("for p in ").substringBefore(";").trim().split(" ") }
         when {
             command.contains("/proc/net/unix") -> socketListing(*sockets().toTypedArray())
+            command == "getprop ro.build.version.sdk" -> AdbShellResponse("$apiLevel\n", "", 0)
             command.contains("pm list packages -U") -> {
                 val names = loopArgs()
                 synchronized(pmLookups) { pmLookups += names }
+                // A failing pm (e.g. `cmd: Can't find service: package`) exits non-zero, which the
+                // command's `|| echo pm-failed:<name>` turns into a marker line.
                 AdbShellResponse(
                     names.joinToString("") { name ->
-                        packageUids.filterKeys { it.contains(name) }.entries.joinToString("") { (pkg, uid) -> "package:$pkg uid:$uid\n" }
+                        if (name in pmFailing) "pm-failed:$name\n"
+                        else packageUids.filterKeys { it.contains(name) }.entries.joinToString("") { (pkg, uid) -> "package:$pkg uid:$uid\n" }
                     },
-                    "",
+                    if (names.any { it in pmFailing }) "cmd: Can't find service: package\n" else "",
                     0,
                 )
             }
@@ -1070,11 +1203,16 @@ class DadbChromeDevToolsClientTest {
 
     // The internal constructor shrinks the per-step bound so degrade paths do not wait out the
     // production 5s deadlines; tests parking a caller ON that bound pass a generous one instead.
-    private fun clientOver(dadb: Dadb, stepTimeoutMillis: Long = 500): DadbChromeDevToolsClient =
+    private fun clientOver(
+        dadb: Dadb,
+        stepTimeoutMillis: Long = 500,
+        clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    ): DadbChromeDevToolsClient =
         DadbChromeDevToolsClient(
             AndroidDeviceConnection.forTest(dadb = dadb),
             stepTimeoutMillis = stepTimeoutMillis,
             httpReadTimeoutMillis = null,
+            clockMillis = clockMillis,
         )
 
     private fun httpResponse(body: String, code: Int = 200): String {

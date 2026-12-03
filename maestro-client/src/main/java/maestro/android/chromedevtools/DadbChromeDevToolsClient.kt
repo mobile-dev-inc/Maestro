@@ -101,6 +101,8 @@ class DadbChromeDevToolsClient internal constructor(
     // reads (null keeps HttpClient.build's default).
     private val stepTimeoutMillis: Long,
     httpReadTimeoutMillis: Long?,
+    // Monotonic milliseconds, for retrying a failed package uid lookup later; a seam for tests.
+    private val clockMillis: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : ChromeDevToolsClient {
 
     constructor(connection: AndroidDeviceConnection) : this(
@@ -130,6 +132,13 @@ class DadbChromeDevToolsClient internal constructor(
 
     // package -> uid (UNKNOWN_UID when pm does not list it) of on-screen WebView owners; see packageAppIds.
     private val packageUidCache = ConcurrentHashMap<String, Int>()
+
+    // package -> when (clockMillis) a failed uid lookup may be tried again; see packageAppIds.
+    private val pmRetryAt = ConcurrentHashMap<String, Long>()
+
+    // The device's API level, once read; see pmListsUids.
+    @Volatile
+    private var apiLevel: Int? = null
 
     private val okhttp = HttpClient.build("DadbChromeDevToolsClient").newBuilder()
         .socketFactory(AdbSocketFactory.bounded(adbIoExecutor) { host, _ -> connection.open("localabstract:$host") })
@@ -306,6 +315,11 @@ class DadbChromeDevToolsClient internal constructor(
             .url("http://$socketName/json")
             .header("Host", DEVTOOLS_HOST_HEADER)
             .build())
+        // The client's 10 s read timeout equals the whole augmentation budget, so one socket that never
+        // answers (a frozen process that still passed the owner filter) would use all of it and the
+        // sockets after it would never be read. A healthy listing answers in milliseconds. Per call, not
+        // on the client, which also carries the page websockets and their large DOM snapshots.
+        call.timeout().timeout(stepTimeoutMillis, TimeUnit.MILLISECONDS)
 
         // Throws on failure; the caller's per-socket degradeTo owns the warn-and-skip.
         call.execute().use { response ->
@@ -387,7 +401,14 @@ class DadbChromeDevToolsClient internal constructor(
             name.removePrefix(WEB_VIEW_SOCKET_NAME_PREFIX).toIntOrNull()?.let { name to it }
         }.toMap()
         val unattributable = socketNames - pidBySocket.keys
-        val processes = processesOf(pidBySocket.values.toSet())
+        val processes = try {
+            processesOf(pidBySocket.values.toSet())
+        } catch (e: SocketTimeoutException) {
+            // boundedAdbCall's deadline. Ownership is unknown, so query every socket, as when nothing
+            // resolves; each costs at most the /json deadline. A dead device or an interrupt propagates.
+            logger.debug("WebView socket owner lookup timed out; querying every WebView devtools socket", e)
+            return socketNames
+        }
         if (pidBySocket.isNotEmpty() && processes.isEmpty()) {
             logger.debug("Could not resolve the processes behind {}; querying every WebView devtools socket", socketNames)
             return socketNames
@@ -420,37 +441,74 @@ class DadbChromeDevToolsClient internal constructor(
 
     // Package -> app id for those of [packages] whose uid is known. Each package is looked up once per
     // client: a uid is fixed until the app is uninstalled, and survives updates and clearing its data.
-    // A package `pm` does not list (or an older `pm` without `-U`) is remembered as unknown, so it costs
-    // no call on later fetches; a timed-out lookup is not remembered, and is tried again next fetch.
+    // A package a working `pm` does not list is remembered as unknown, so it costs no call on later
+    // fetches; so is every package before Android 8, whose `pm` has no `-U`. A lookup that failed (`pm`
+    // exited non-zero, as on a just-booted device whose package service is not up yet) or timed out is
+    // not remembered: process names decide meanwhile, and it is tried again after PM_RETRY_MILLIS, so a
+    // broken `pm` costs one call per package per interval rather than one per fetch.
     private fun packageAppIds(packages: Set<String>): Set<Int> {
+        val now = clockMillis()
         // Names come from the device's hierarchy and reach a shell command, so only well-formed ones do.
-        val unknown = packages.filter { !packageUidCache.containsKey(it) && PACKAGE_NAME.matches(it) }
+        val unknown = packages.filter {
+            !packageUidCache.containsKey(it) && PACKAGE_NAME.matches(it) && (pmRetryAt[it] ?: Long.MIN_VALUE) <= now
+        }
         if (unknown.isNotEmpty()) {
-            val found = try {
-                getPackageUids(unknown)
-            } catch (e: SocketTimeoutException) {
-                // boundedAdbCall's deadline. Anything else (a dead device, an interrupt) propagates.
-                logger.debug("Package uid lookup for {} timed out; matching their sockets by process name", unknown, e)
-                null
+            if (!pmListsUids()) {
+                unknown.forEach { packageUidCache[it] = UNKNOWN_UID }
+            } else {
+                val lookup = try {
+                    getPackageUids(unknown)
+                } catch (e: SocketTimeoutException) {
+                    // boundedAdbCall's deadline. Anything else (a dead device, an interrupt) propagates.
+                    logger.debug("Package uid lookup for {} timed out; matching their sockets by process name", unknown, e)
+                    null
+                }
+                unknown.forEach { pkg ->
+                    if (lookup == null || pkg in lookup.failed) {
+                        pmRetryAt[pkg] = now + PM_RETRY_MILLIS
+                    } else {
+                        packageUidCache[pkg] = lookup.uids[pkg] ?: UNKNOWN_UID
+                        pmRetryAt.remove(pkg)
+                    }
+                }
             }
-            if (found != null) unknown.forEach { packageUidCache[it] = found[it] ?: UNKNOWN_UID }
         }
         return packages.mapNotNull { packageUidCache[it]?.takeIf { uid -> uid != UNKNOWN_UID }?.let(::appIdOf) }.toSet()
     }
 
+    // `pm list packages -U` exists from Android 8 (API 26). The API level is read once; if it cannot be
+    // read, pm is tried anyway and a failure is retried as above.
+    private fun pmListsUids(): Boolean {
+        val sdk = apiLevel ?: try {
+            boundedAdbCall(adbIoExecutor, stepTimeoutMillis, "API level lookup") {
+                connection.shell("getprop ro.build.version.sdk")
+            }.output.trim().toIntOrNull()?.also { apiLevel = it }
+        } catch (e: SocketTimeoutException) {
+            null
+        }
+        return sdk == null || sdk >= PM_UID_MIN_API
+    }
+
+    private class PackageUidLookup(val uids: Map<String, Int>, val failed: Set<String>)
+
     // Package -> uid from `pm list packages -U <name>`, which prints `package:<name> uid:<uid>`. The
-    // argument is a substring filter (it also lists `<name>.other`), so only an exact name counts.
-    private fun getPackageUids(packages: List<String>): Map<String, Int> {
-        val command = "for p in ${packages.joinToString(" ")}; do pm list packages -U \$p; done"
+    // argument is a substring filter (it also lists `<name>.other`), so only an exact name counts. Each
+    // package's exit status is reported separately, as the loop's own is only the last pm's; a package
+    // whose pm failed is in [PackageUidLookup.failed], not taken to be missing.
+    private fun getPackageUids(packages: List<String>): PackageUidLookup {
+        val command = "for p in ${packages.joinToString(" ")}; do pm list packages -U \$p || echo \"$PM_FAILED_MARKER\$p\"; done"
         val response = boundedAdbCall(adbIoExecutor, stepTimeoutMillis, "WebView owner package uid lookup") {
             connection.shell(command)
         }
-        return response.output.lines().mapNotNull { line ->
-            PM_PACKAGE_UID.find(line.trim())?.let { match ->
+        val lines = response.output.lines().map { it.trim() }
+        val failed = lines.filter { it.startsWith(PM_FAILED_MARKER) }.map { it.removePrefix(PM_FAILED_MARKER) }.toSet()
+        val uids = lines.mapNotNull { line ->
+            PM_PACKAGE_UID.find(line)?.let { match ->
                 val (name, uid) = match.destructured
                 uid.toIntOrNull()?.let { name to it }
             }
         }.filter { (name, _) -> name in packages }.toMap()
+        return PackageUidLookup(uids, failed)
     }
 
     // pid -> process for [pids], looking up only pids not already cached, so a screen that keeps the
@@ -501,6 +559,9 @@ class DadbChromeDevToolsClient internal constructor(
         private const val PID_MARKER = "pid:"
         private const val UID_MARKER = "uid:"
         private const val UNKNOWN_UID = -1
+        private const val PM_FAILED_MARKER = "pm-failed:"
+        private const val PM_RETRY_MILLIS = 30_000L
+        private const val PM_UID_MIN_API = 26
 
         // Android's uid = userId * 100000 + appId; the app id is the same in every user and profile.
         private const val PER_USER_UID_RANGE = 100_000
