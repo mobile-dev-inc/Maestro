@@ -296,22 +296,63 @@ object Filters {
         }
     }
 
+    /** Asks the browser on every call. Prefer the [OnDeviceQueries] overload. */
     fun css(maestro: Maestro, cssSelector: String): ElementFilter {
-        return { nodes ->
-            val matchingNodes = runBlocking { maestro.findElementsByOnDeviceQuery(
-                timeoutMs = 5000,
-                query = OnDeviceElementQuery.Css(css = cssSelector),
-            ) }?.elements?.map { it.treeNode } ?: emptyList()
+        return css(OnDeviceQueries(maestro), cssSelector)
+    }
 
-            // The on-device CSS query traverses only the matched element (no descendants),
-            // whereas `nodes` come from the full hierarchy traversal and therefore carry their
-            // children. Comparing whole TreeNodes (a data class whose equality includes
-            // `children`) would never match any element that wraps other elements. Match on the
-            // node's own identity instead by ignoring `children`; `bounds` keeps this unique.
-            val matchingKeys = matchingNodes.mapTo(HashSet()) { it.copy(children = emptyList()) }
+    fun css(queries: OnDeviceQueries, cssSelector: String): ElementFilter {
+        return { nodes ->
+            val matchingKeys = queries.matchKeys(OnDeviceElementQuery.Css(css = cssSelector))
             nodes.filter { node ->
                 node.copy(children = emptyList()) in matchingKeys
             }
+        }
+    }
+
+    /**
+     * Asks the device each on-device query (CSS selector) once per [evaluating] block.
+     *
+     * [deepestMatchingElement] and [containsDescendants] call their filter once per node, and
+     * each call would otherwise be a round trip to the device. Answers are dropped when the
+     * block returns, so the next poll sees a fresh page. Not thread-safe.
+     */
+    class OnDeviceQueries(private val maestro: Maestro) {
+
+        private var answers: MutableMap<OnDeviceElementQuery, Set<TreeNode>>? = null
+
+        fun <T> evaluating(block: () -> T): T {
+            if (answers != null) return block() // Nested call: keep the outer answers.
+
+            answers = mutableMapOf()
+            try {
+                return block()
+            } finally {
+                answers = null
+            }
+        }
+
+        /**
+         * The matched elements, each without its children. The on-device query returns only
+         * the matched element, while nodes from the hierarchy carry their descendants, and
+         * TreeNode equality includes `children`. `bounds` keeps a childless node unique.
+         */
+        fun matchKeys(query: OnDeviceElementQuery): Set<TreeNode> {
+            return answers?.getOrPut(query) { ask(query) } ?: ask(query)
+        }
+
+        private fun ask(query: OnDeviceElementQuery): Set<TreeNode> {
+            val elements = runBlocking {
+                maestro.findElementsByOnDeviceQuery(
+                    timeoutMs = ON_DEVICE_QUERY_TIMEOUT_MS,
+                    query = query,
+                )
+            }?.elements ?: emptyList()
+            return elements.mapTo(HashSet()) { it.treeNode.copy(children = emptyList()) }
+        }
+
+        private companion object {
+            const val ON_DEVICE_QUERY_TIMEOUT_MS = 5000L
         }
     }
 
