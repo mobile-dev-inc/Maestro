@@ -23,12 +23,15 @@ ddPlist = "1.23"
 detekt = "1.23.8"
 googleFindbugs = "3.0.2"
 googleGson = "2.11.0"
-googleProtobuf = "3.21.9"
+googleProtobuf = "3.25.9"
 googleProtobufPlugin = "0.9.4"
 googleTruth = "1.4.2"
 graaljs = "24.2.0"
-grpc = "1.50.2"
+# 1.83+ bundles Netty 4.2, which doesn't dex for the Android driver's minSdk 24.
+grpc = "1.82.4"
 grpcKotlinStub = "1.4.1"
+# Overrides the older Guava gRPC brings into the Android driver; its CVE is inert but shows in scans. Remove once gRPC brings this version.
+guava = "33.7.2-android"
 imageComparison = "4.4.0"
 hiddenapibypass = "4.3"
 jackson = "2.18.12"
@@ -46,8 +49,7 @@ micrometerObservation = "1.15.12"
 micrometerCore = "1.15.12"
 mockk = "1.12.0"
 mordant = "3.0.2"
-# Ktor 2.3.13 (Netty 4.1.111) and grpc-netty 1.50.2 (Netty 4.1.79) bring Netty versions with CVEs that can't be
-# exploited in Maestro but show up in dependency scans. Remove once both bring this version or newer.
+# Overrides the older Netty that Ktor and grpc-netty bring; their CVEs are inert but show in scans. Remove once both bring this version.
 netty = "4.1.141.Final"
 picocli = "4.6.3"
 posthog = "2.22.1"
@@ -99,6 +101,7 @@ grpc-okhttp = { module = "io.grpc:grpc-okhttp", version.ref = "grpc" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
 grpc-protobuf-lite = { module = "io.grpc:grpc-protobuf-lite", version.ref = "grpc" }
 grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
 image-comparison = { module = "com.github.romankh3:image-comparison", version.ref = "imageComparison" }
 jackson-core-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
@@ -119,10 +122,7 @@ kotlin-retry = { module = "com.michael-bull.kotlin-retry:kotlin-retry", version.
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
-ktor-serial-gson = { module = "io.ktor:ktor-serialization-gson", version.ref = "ktor" }
 ktor-serial-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
-ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
-ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-cors = { module = "io.ktor:ktor-server-cors", version.ref = "ktor" }

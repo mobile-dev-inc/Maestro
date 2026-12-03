@@ -1,0 +1,13 @@
+url: http://127.0.0.1:7357/css_selector_nested_page.html
+name: A tap by CSS selector should be quick on a nested page
+tags:
+  - passing
+  - web
+---
+# Finding an element by CSS selector used to ask the browser once per element per nesting
+# level, so this tap took minutes on a page with one small table. The page says whether the
+# tap arrived within 30 seconds of loading.
+- launchApp
+- tapOn:
+    css: ".menu"
+- assertVisible: "Tapped in time"

@@ -4161,6 +4161,64 @@ class IntegrationTest {
     }
 
     @Test
+    fun `Case 161 - CSS lookup asks the browser no more often on a deeply nested page`() {
+        // Each CSS query is a browser round trip, so their number must not grow with the page.
+        // It used to be one per node per nesting level.
+        val commands = readCommands("161_css_lookup_in_nested_page")
+
+        fun FakeLayoutElement.menuAndCell() {
+            element {
+                text = "Open menu"
+                bounds = Bounds(0, 0, 100, 100)
+                matchesCssFilter = ".menu"
+            }
+            element {
+                text = "Row"
+                bounds = Bounds(0, 100, 100, 200)
+
+                element {
+                    text = "Cell"
+                    bounds = Bounds(0, 100, 50, 200)
+                    matchesCssFilter = ".cell"
+                }
+            }
+        }
+
+        fun FakeLayoutElement.nest(depth: Int, index: Int) {
+            element {
+                text = "Level $depth of branch $index"
+                bounds = Bounds(0, 200 + index, 100, 201 + index)
+                if (depth > 1) nest(depth - 1, index)
+            }
+        }
+
+        val smallPage = driver { menuAndCell() }
+        val nestedPage = driver {
+            menuAndCell()
+            repeat(20) { index -> nest(depth = 10, index = index) }
+        }
+
+        // When
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.addInstalledApp("http://example.com")
+            Maestro(driver).use {
+                runBlocking {
+                    orchestra(it).runFlow(commands)
+                }
+            }
+        }
+
+        // Then
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.assertEventCount(Event.Tap(Point(50, 50)), expectedCount = 1)
+            driver.assertEventCount(Event.Tap(Point(50, 150)), expectedCount = 1)
+        }
+        // One query per CSS selector per lookup: two commands, one CSS selector each.
+        assertThat(smallPage.onDeviceQueryCount).isEqualTo(2)
+        assertThat(nestedPage.onDeviceQueryCount).isEqualTo(2)
+    }
+
+    @Test
     fun `Case 126 - Set orientation`() {
         // Given
         val commands = readCommands("126_set_orientation")
