@@ -10,6 +10,8 @@ dependencies {
     api(libs.square.okio)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.square.okhttp)
+    implementation(libs.bouncycastle.prov)
+    implementation(libs.bouncycastle.tls)
     implementation(libs.micrometer.core)
     implementation(libs.micrometer.observation)
 
@@ -17,6 +19,7 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.google.truth)
+    testImplementation(libs.square.okhttp.tls)
 }
 
 java {
