@@ -25,7 +25,7 @@ googleFindbugs = "3.0.2"
 googleGson = "2.11.0"
 googleProtobuf = "3.25.9"
 googleProtobufPlugin = "0.9.4"
-googleTruth = "1.4.2"
+googleTruth = "1.4.5"
 graaljs = "24.2.0"
 # 1.83+ bundles Netty 4.2, which doesn't dex for the Android driver's minSdk 24.
 grpc = "1.82.4"
@@ -61,7 +61,7 @@ squareOkhttp = "4.12.1"
 squareOkio = "3.16.2"
 squareMockWebServer = "4.12.1"
 system-stubs = "2.1.7"
-wiremock = "2.35.0"
+wiremock = "3.13.2"
 log4j = "2.25.5"
 
 coroutines = "1.8.0"
@@ -104,6 +104,7 @@ grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
 image-comparison = { module = "com.github.romankh3:image-comparison", version.ref = "imageComparison" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-core-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 jackson-dataformat-xml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml", version.ref = "jackson" }
 jackson-dataformat-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
@@ -150,7 +151,7 @@ square-okio = { module = "com.squareup.okio:okio", version.ref = "squareOkio" }
 square-okio-jvm = { module = "com.squareup.okio:okio-jvm", version.ref = "squareOkio" }
 square-mock-server = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "squareMockWebServer" }
 system-stubs-jupiter = { module = "uk.org.webcompere:system-stubs-jupiter", version.ref = "system-stubs" }
-wiremock-jre8 = { module = "com.github.tomakehurst:wiremock-jre8", version.ref = "wiremock" }
+wiremock = { module = "org.wiremock:wiremock", version.ref = "wiremock" }
 logging-sl4j = { module = "org.apache.logging.log4j:log4j-slf4j2-impl", version.ref = "log4j" }
 logging-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "log4j" }
 logging-layout-template = { module = "org.apache.logging.log4j:log4j-layout-template-json", version.ref = "log4j" }
