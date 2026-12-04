@@ -2363,6 +2363,48 @@ class IntegrationTest {
     }
 
     @Test
+    fun `swipe with an unparseable relative start or end fails as an invalid numeric field`() {
+        // start and end can come from variables, which skip upload-time validation. A value that
+        // resolves to "undefined" or a decimal percentage must fail like tapOn's point does,
+        // not with a raw NumberFormatException.
+        listOf(
+            "undefined" to "50%, 50%",
+            "50%, 7.9%" to "50%, 50%",
+            "50%, 50%" to "undefined",
+        ).forEach { (start, end) ->
+            val driver = driver { }
+            val commands = listOf(
+                MaestroCommand(swipeCommand = SwipeCommand(startRelative = start, endRelative = end))
+            )
+
+            Maestro(driver).use {
+                assertThrows<MaestroException.InvalidNumericFieldValue>("start=$start end=$end") {
+                    runBlocking {
+                        orchestra(it).runFlow(commands)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `swipe with a relative percentage outside 0 to 100 fails as an invalid command`() {
+        val driver = driver { }
+        val commands = listOf(
+            MaestroCommand(swipeCommand = SwipeCommand(startRelative = "150%, 50%", endRelative = "50%, 50%"))
+        )
+
+        Maestro(driver).use {
+            assertThrows<MaestroException.InvalidCommand> {
+                runBlocking {
+                    orchestra(it).runFlow(commands)
+                }
+            }
+        }
+        driver.assertNoInteraction()
+    }
+
+    @Test
     fun `Case 079 - Scroll until view is visible - no view`() {
         // Given
         val commands = readCommands("079_scroll_until_visible")
