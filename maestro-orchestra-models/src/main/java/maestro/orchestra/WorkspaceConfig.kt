@@ -49,6 +49,7 @@ data class WorkspaceConfig(
             /** Null when the workspace doesn't set it, so the runner can pick its own default. */
             val disableAnimations: Boolean? = null,
             val snapshotKeyHonorModalViews: Boolean? = null,
+            val clipToScrollContainers: Boolean = false,
         )
     }
 
