@@ -115,6 +115,50 @@ import UIKit
       default:                    result(FlutterMethodNotImplemented)
       }
     }
+
+    let shareSheetChannel = FlutterMethodChannel(
+      name: "com.example.demo_app/share_sheet",
+      binaryMessenger: messenger
+    )
+    shareSheetChannel.setMethodCallHandler { [weak self] (call, result) in
+      guard call.method == "showShareSheet" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self?.presentShareSheet(result: result)
+    }
+  }
+
+  private func presentShareSheet(result: @escaping FlutterResult) {
+    let rootViewController = UIApplication.shared.connectedScenes
+      .compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }
+      .first
+    guard let rootViewController else {
+      result(FlutterError(code: "NO_WINDOW", message: "No window for the share sheet", details: nil))
+      return
+    }
+    let url = URL(string: "https://example.com/maestro-share-sheet")!
+    let sheet = UIActivityViewController(
+      activityItems: [url],
+      applicationActivities: [ShareSheetTestActivity()]
+    )
+    sheet.completionWithItemsHandler = { activityType, completed, _, error in
+      if let error {
+        result(FlutterError(code: "SHARE_ERROR", message: error.localizedDescription, details: nil))
+      } else if completed && activityType == ShareSheetTestActivity.type {
+        result("Custom action completed")
+      } else if completed && activityType == .copyToPasteboard && UIPasteboard.general.url == url {
+        result("Link copied")
+      } else {
+        result("Share cancelled")
+      }
+    }
+    if let popover = sheet.popoverPresentationController {
+      popover.sourceView = rootViewController.view
+      popover.sourceRect = CGRect(x: rootViewController.view.bounds.midX,
+                                  y: rootViewController.view.bounds.midY, width: 1, height: 1)
+    }
+    rootViewController.present(sheet, animated: true)
   }
 
   private func presentPhotoPicker(_ picker: UIViewController) {
@@ -146,6 +190,18 @@ import UIKit
     rootViewController.present(viewController, animated: true)
   }
 }
+
+/// A deterministic local action: a successful tap must reach UIKit's completion callback.
+final class ShareSheetTestActivity: UIActivity {
+  static let type = UIActivity.ActivityType("com.example.demo_app.completeShare")
+  override class var activityCategory: UIActivity.Category { .action }
+  override var activityType: UIActivity.ActivityType? { Self.type }
+  override var activityTitle: String? { "Complete share" }
+  override var activityImage: UIImage? { UIImage(systemName: "checkmark.circle") }
+  override func canPerform(withActivityItems activityItems: [Any]) -> Bool { true }
+  override func perform() { activityDidFinish(true) }
+}
+
 /// Presents a native photo picker and reports to Flutter whether a photo was picked.
 final class PhotoPicker: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate,
   PHPickerViewControllerDelegate {
