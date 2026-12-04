@@ -174,6 +174,16 @@ class NumericFieldsTest {
     }
 
     @Test
+    fun `staticErrors ignores a relativePoint that is a JS variable, deferring it to runtime`() {
+        val command = TapOnElementCommand(
+            selector = ElementSelector(textRegex = "Foo"),
+            relativePoint = "\${TAP_POINT}",
+        )
+
+        assertThat(NumericFields.staticErrors(command)).isEmpty()
+    }
+
+    @Test
     fun `staticErrors flags a literal invalid point`() {
         val command = TapOnPointV2Command(point = "undefined,90")
 
