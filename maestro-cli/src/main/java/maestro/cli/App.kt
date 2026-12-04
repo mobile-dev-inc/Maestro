@@ -45,8 +45,11 @@ import maestro.cli.mcp.claimMcpStdout
 import maestro.cli.update.Updates
 import maestro.cli.util.ChangeLogUtils
 import maestro.cli.view.box
+import maestro.cli.view.yellow
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
+import maestro.utils.TlsBackend
+import org.slf4j.LoggerFactory
 import picocli.AutoComplete.GenerateCompletion
 import picocli.CommandLine
 import picocli.CommandLine.Command
@@ -148,6 +151,20 @@ fun main(args: Array<String>) {
     // litter the state dir; commands that want a maestro.log still opt in via install().
     LogConfig.configure(logFileName = null, printToConsole = args.contains("--verbose"))
 
+    // Before anything uses OkHttp, which picks its TLS backend once: lets every HTTPS call, PostHog's
+    // included, offer post-quantum key exchange on JVMs whose own TLS can't.
+    val tlsBackend = TlsBackend.install()
+    LoggerFactory.getLogger("maestro.cli.App").debug("TLS backend: {}", tlsBackend)
+    if (tlsBackend == TlsBackend.Outcome.JAVA_TLS_WITHOUT_PQC) {
+        // stderr: stdout may be a JSON report or, under `maestro mcp`, the protocol channel.
+        System.err.println(
+            ("Warning: ${TlsBackend.USE_JAVA_TLS_ENV_VAR} is set, so Maestro uses Java " +
+                "${System.getProperty("java.version")}'s own TLS, which can't use post-quantum key exchange. " +
+                "Traffic recorded today could be decrypted by a future quantum computer. " +
+                "Unset it, or use Java 25.0.5 or later, to keep that protection.").yellow()
+        )
+    }
+
     // Capture a sanitized representation of the invocation as a super-property on every
     // PostHog event. Must run before any analytics event can fire.
     Analytics.commandString = CommandArgsSanitizer.sanitize(args)
@@ -188,6 +205,14 @@ fun main(args: Array<String>) {
                 ) {
                     cmd.err.println("\nThe stack trace was:")
                     cmd.err.println(ex.stackTraceToString())
+                }
+
+                if (TlsBackend.install() == TlsBackend.Outcome.BOUNCY_CASTLE && TlsBackend.handshakeFailed) {
+                    cmd.err.println(
+                        ("\nA secure connection was cut off while it was being set up. If you're behind a " +
+                            "proxy or firewall, it may not accept the post-quantum key exchange Maestro offers. " +
+                            "Try again with ${TlsBackend.USE_JAVA_TLS_ENV_VAR}=1 set.").yellow()
+                    )
                 }
 
                 1

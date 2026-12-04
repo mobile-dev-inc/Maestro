@@ -6,6 +6,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import okhttp3.Call
 import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -17,6 +18,17 @@ class MetricsEventListener(
     private val clientName: String,
 ) : EventListener() {
 
+    // One listener per call, so no other call touches this.
+    private var tlsHandshakeInProgress = false
+
+    override fun secureConnectStart(call: Call) {
+        tlsHandshakeInProgress = true
+    }
+
+    override fun secureConnectEnd(call: Call, handshake: Handshake?) {
+        tlsHandshakeInProgress = false
+    }
+
     override fun connectFailed(
         call: Call,
         inetSocketAddress: InetSocketAddress,
@@ -24,6 +36,10 @@ class MetricsEventListener(
         protocol: Protocol?,
         ioe: IOException
     ) {
+        if (tlsHandshakeInProgress) {
+            tlsHandshakeInProgress = false
+            TlsBackend.recordHandshakeFailure(ioe)
+        }
         registry.counter(
             "http.client.errors",
             mapOf(
@@ -71,6 +87,7 @@ object HttpClient {
         protocols: List<Protocol> = listOf(Protocol.HTTP_1_1),
         metrics: Metrics = MetricsProvider.getInstance()
     ): OkHttpClient {
+        TlsBackend.install()
         val effectiveCallTimeout = callTimeout ?: maxOf(60.seconds, readTimeout)
         var b = OkHttpClient.Builder()
             .eventListenerFactory(MetricsEventListener.Factory(metrics, name))
