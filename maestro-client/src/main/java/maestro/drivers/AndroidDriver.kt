@@ -104,6 +104,7 @@ class AndroidDriver(
 
     private var isLocationMocked = false
     private var chromeDevToolsEnabled = false
+    private val accessibilityServiceSwitch = AndroidAccessibilityServiceSwitch { shell(it) }
 
     override fun name(): String {
         return connection.name()
@@ -169,6 +170,11 @@ class AndroidDriver(
 
     override fun close() {
         try {
+            // First, so no failing step below can skip it, and before the uninstall, which would
+            // remove the service the settings name. It handles its own failures, so it never stops
+            // the steps after it.
+            accessibilityServiceSwitch.restore()
+
             if (proxySet) {
                 resetProxy()
             }
@@ -365,6 +371,33 @@ class AndroidDriver(
     }
 
     private fun callViewHierarchy(): MaestroAndroid.ViewHierarchyResponse {
+        val response = fetchViewHierarchy()
+        // Chrome 158+ shows a page's content only while Maestro's accessibility service is on,
+        // so it is enabled the first time Chrome is seen. That is always after instrumentation
+        // is up, which matters: starting instrumentation restarts the driver app, killing a
+        // service bound earlier, and Android does not rebind a service that died.
+        if (!accessibilityServiceSwitch.enableIfShowsChrome(response.hierarchy) ||
+            AndroidAccessibilityServiceSwitch.showsWebContent(response.hierarchy)
+        ) {
+            return response
+        }
+        // Chrome takes a second or so to build the page's tree once the service is on. Wait for it
+        // here, once per run, so that a single fetch (`maestro hierarchy`, Studio, MCP) shows the
+        // page too. A Chrome screen with no web page, such as the new tab page, waits it out;
+        // leaving Chrome ends the wait.
+        val deadline = System.currentTimeMillis() + CHROME_PAGE_WAIT_MS
+        var latest = fetchViewHierarchy()
+        while (!AndroidAccessibilityServiceSwitch.showsWebContent(latest.hierarchy) &&
+            AndroidAccessibilityServiceSwitch.showsChrome(latest.hierarchy) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(250)
+            latest = fetchViewHierarchy()
+        }
+        return latest
+    }
+
+    private fun fetchViewHierarchy(): MaestroAndroid.ViewHierarchyResponse {
         return connection.execute("viewHierarchy") { it.viewHierarchy(viewHierarchyRequest {}) }.orThrow()
     }
 
@@ -1551,6 +1584,7 @@ class AndroidDriver(
 
         private val LOGGER = LoggerFactory.getLogger(AndroidDriver::class.java)
 
+        private const val CHROME_PAGE_WAIT_MS = 3_000L
         private const val TOAST_CLASS_NAME = "android.widget.Toast"
         private const val SCREENSHOT_DIFF_THRESHOLD = 0.005
         private const val CHUNK_SIZE = 1024L * 1024L * 3L
