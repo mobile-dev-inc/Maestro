@@ -27,18 +27,24 @@ class AndroidWebViewHierarchyClient(
         Thread(r, "webview-hierarchy-augment").apply { isDaemon = true }
     }
 
-    fun augmentHierarchy(baseHierarchy: TreeNode, chromeDevToolsEnabled: Boolean): TreeNode {
+    // [webViewPackages]: the packages owning the on-screen WebViews (see ChromeDevToolsClient). A
+    // supplier, so finding them costs nothing unless a WebView capture actually runs.
+    fun augmentHierarchy(
+        baseHierarchy: TreeNode,
+        chromeDevToolsEnabled: Boolean,
+        webViewPackages: () -> Set<String> = { emptySet() },
+    ): TreeNode {
         if (!chromeDevToolsEnabled) return baseHierarchy
         if (!hasWebView(baseHierarchy)) return baseHierarchy
         // TODO: Adapt to handle chrome in the same way
-        val webViewHierarchy = fetchWebViewNodes() ?: return baseHierarchy
+        val webViewHierarchy = fetchWebViewNodes(webViewPackages()) ?: return baseHierarchy
         val merged = mergeHierarchies(baseHierarchy, webViewHierarchy)
         return merged
     }
 
     // Null on timeout → caller falls back to the native hierarchy. Real fetch failures propagate.
-    private fun fetchWebViewNodes(): List<TreeNode>? {
-        val future = augmentExecutor.submit(Callable { devToolsClient.getWebViewTreeNodes() })
+    private fun fetchWebViewNodes(webViewPackages: Set<String>): List<TreeNode>? {
+        val future = augmentExecutor.submit(Callable { devToolsClient.getWebViewTreeNodes(webViewPackages) })
         return try {
             future.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
@@ -141,7 +147,9 @@ class AndroidWebViewHierarchyClient(
         }
 
         private fun isWebView(node: TreeNode): Boolean {
-            return node.attributes["class"] == "android.webkit.WebView"
+            return node.attributes["class"] == WEBVIEW_CLASS_NAME
         }
+
+        const val WEBVIEW_CLASS_NAME = "android.webkit.WebView"
     }
 }
