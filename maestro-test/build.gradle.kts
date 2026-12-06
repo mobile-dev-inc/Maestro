@@ -33,7 +33,10 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
 
-    testImplementation(libs.wiremock.jre8)
+    testImplementation(libs.wiremock)
+    // WireMock asks for a newer Jackson than the rest of Maestro uses. Hold the
+    // tests to the same Jackson as the CLI, so they run against what ships.
+    testImplementation(enforcedPlatform(libs.jackson.bom))
 }
 
 tasks.named<Test>("test") {
