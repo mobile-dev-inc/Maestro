@@ -191,8 +191,9 @@ class CloudCommand : Callable<Int> {
     @Option(hidden = true, names = ["--timeout"], description = ["Minutes to wait until all flows complete"])
     private var resultWaitTimeout = 60
 
+    // A `val` would compile to a final field; picocli writes this field reflectively.
     @CommandLine.ParentCommand
-    private val parent: App? = null
+    private var parent: App? = null
 
     override fun call(): Int {
         TestDebugReporter.install(
