@@ -5,7 +5,8 @@ import PackageDescription
 let package = Package(
     name: "MaestroDriverLib",
     platforms: [
-        .iOS(.v14)
+        .iOS(.v15),
+        .tvOS(.v17)
     ],
     products: [
         .library(

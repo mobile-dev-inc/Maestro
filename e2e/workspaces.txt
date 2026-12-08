@@ -25,3 +25,9 @@ wikipedia          workspaces/wikipedia        ios        no
 # Browser flows: the only workspace with no app behind it, so there is nothing to install
 # and nothing that could fail on a device.
 web                workspaces/web              web        no
+
+# Apple TV system Settings flow: exercises tvOS remote navigation, focus, and text input.
+tvos_settings      workspaces/tvos_settings    tvos       no
+
+# Lightweight native SwiftUI tvOS demo app: exercises focus grid, text input, remote keys, long press, and openLink.
+tvos_demo_app      workspaces/tvos_demo_app    tvos       no

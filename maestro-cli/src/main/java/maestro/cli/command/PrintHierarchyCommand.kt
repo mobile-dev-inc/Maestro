@@ -123,7 +123,7 @@ class PrintHierarchyCommand : Runnable {
                     1 -> connectedDevices[0].instanceId
                     else -> {
                         val hint = if (platformFilter == null) {
-                            " You can also narrow by platform using --platform <android|ios>."
+                            " You can also narrow by platform using --platform <android|ios|tvos>."
                         } else ""
                         throw CliError("Multiple devices connected. Please specify a device using --device <id>.$hint")
                     }

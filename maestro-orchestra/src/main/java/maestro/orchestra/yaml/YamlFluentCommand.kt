@@ -275,15 +275,21 @@ data class YamlFluentCommand(
                 )
             )
 
-            pressKey != null -> listOf(
-                MaestroCommand(
-                    PressKeyCommand(
-                        code = KeyCode.getByName(pressKey.key) ?: throw SyntaxError("Unknown key name: $pressKey"),
-                        label = pressKey.label,
-                        optional = pressKey.optional
+            pressKey != null -> {
+                if (pressKey.duration != null && pressKey.duration <= 0) {
+                    throw SyntaxError("pressKey duration must be positive, got: ${pressKey.duration}")
+                }
+                listOf(
+                    MaestroCommand(
+                        PressKeyCommand(
+                            code = KeyCode.getByName(pressKey.key) ?: throw SyntaxError("Unknown key name: $pressKey"),
+                            duration = pressKey.duration,
+                            label = pressKey.label,
+                            optional = pressKey.optional
+                        )
                     )
                 )
-            )
+            }
 
             eraseText != null -> listOf(eraseCommand(eraseText))
             action != null -> listOf(

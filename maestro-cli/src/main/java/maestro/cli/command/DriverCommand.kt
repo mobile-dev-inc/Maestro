@@ -3,6 +3,7 @@ package maestro.cli.command
 import maestro.cli.driver.DriverBuilder
 import maestro.cli.driver.RealIOSDeviceDriver
 import picocli.CommandLine
+import util.ApplePlatform
 import java.util.concurrent.Callable
 
 @CommandLine.Command(
@@ -32,6 +33,11 @@ class DriverCommand : Callable<Int> {
     override fun call(): Int {
         val teamId = requireNotNull(appleTeamId) { "Apple account team ID must be specified." }
         val destination = destination ?: "generic/platform=iphoneos"
+        val platform = if (destination.contains("tvOS", ignoreCase = true) || destination.contains("appletv", ignoreCase = true)) {
+            ApplePlatform.TVOS
+        } else {
+            ApplePlatform.IOS
+        }
 
         val driverBuilder = DriverBuilder()
 
@@ -39,6 +45,7 @@ class DriverCommand : Callable<Int> {
             teamId = teamId,
             destination = destination,
             driverBuilder = driverBuilder,
+            platform = platform,
         ).validateAndUpdateDriver(force = true)
 
         return 0

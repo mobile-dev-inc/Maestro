@@ -1294,8 +1294,14 @@ class Orchestra(
             .allocateCommandArtifact(ArtifactKind.START_SCREEN_RECORDING, "${command.path}.mp4", "startRecording")
             ?: File("${command.path}.mp4")
         // Null when a recording is already running (this flow's, or the full-run one).
-        maestro.startScreenRecordingInto(artifactSink(outFile, command.path, "startRecording"), outFile)
-            ?.let { screenRecording = it }
+        try {
+            maestro.startScreenRecordingInto(artifactSink(outFile, command.path, "startRecording"), outFile)
+                ?.let { screenRecording = it }
+        } catch (e: UnsupportedOperationException) {
+            // Recording is incidental to the flow, so skip it rather than failing the run.
+            logger.warn("Skipping startRecording: ${e.message}")
+            insights.report(Insight("Skipping startRecording: ${e.message}", Insight.Level.WARNING))
+        }
         return false
     }
 
@@ -1323,7 +1329,7 @@ class Orchestra(
     }
 
     private suspend fun pressKeyCommand(command: PressKeyCommand): Boolean {
-        maestro.pressKey(command.code)
+        maestro.pressKey(command.code, durationMs = command.duration)
 
         return true
     }

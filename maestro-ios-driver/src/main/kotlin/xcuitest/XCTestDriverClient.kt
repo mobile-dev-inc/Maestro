@@ -203,8 +203,12 @@ class XCTestDriverClient(
         executeJsonRequest("pressKey", PressKeyRequest(name))
     }
 
-    fun pressButton(name: String) {
-        executeJsonRequest("pressButton", PressButtonRequest(name))
+    fun pressButton(name: String, durationSeconds: Double? = null) {
+        executeJsonRequest("pressButton", PressButtonRequest(name, durationSeconds))
+    }
+
+    fun openUrl(url: String) {
+        executeJsonRequest("openUrl", OpenUrlRequest(url))
     }
 
     fun eraseText(charactersToErase: Int, appIds: Set<String>) {

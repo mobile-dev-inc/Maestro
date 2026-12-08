@@ -164,6 +164,10 @@ interface IOSDevice : AutoCloseable {
 
     fun pressButton(name: String)
 
+    fun pressButton(name: String, durationSeconds: Double?) {
+        pressButton(name)
+    }
+
     fun eraseText(charactersToErase: Int)
 
     fun addMedia(path: String)

@@ -645,12 +645,17 @@ data class OpenLinkCommand(
 
 data class PressKeyCommand(
     val code: KeyCode,
+    val duration: Long? = null,
     override val label: String? = null,
     override val optional: Boolean = false,
 ) : Command {
 
     override val originalDescription: String
-        get() = "Press ${code.description} key"
+        get() = if (duration != null) {
+            "Press ${code.description} key for ${duration}ms"
+        } else {
+            "Press ${code.description} key"
+        }
 
     override fun evaluateScripts(jsEngine: JsEngine): PressKeyCommand {
         return this

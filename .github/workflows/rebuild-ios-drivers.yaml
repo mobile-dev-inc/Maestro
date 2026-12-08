@@ -29,4 +29,5 @@ jobs:
           name: ios-drivers-xcode-26.2
           path: |
             maestro-ios-driver/src/main/resources/driver-iPhoneSimulator/
+            maestro-ios-driver/src/main/resources/driver-AppleTVSimulator/
             maestro-ios-driver/src/main/resources/driver-iphoneos/

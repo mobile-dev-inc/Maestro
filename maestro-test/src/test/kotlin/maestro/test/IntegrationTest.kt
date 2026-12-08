@@ -1137,6 +1137,13 @@ class IntegrationTest {
         driver.assertHasEvent(Event.PressKey(KeyCode.TV_INPUT_HDMI_1))
         driver.assertHasEvent(Event.PressKey(KeyCode.TV_INPUT_HDMI_2))
         driver.assertHasEvent(Event.PressKey(KeyCode.TV_INPUT_HDMI_3))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_PAGE_UP))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_PAGE_DOWN))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_GUIDE))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_TV_PROVIDER))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_ONE_TWO_THREE))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_FOUR_COLORS))
+        driver.assertHasEvent(Event.PressKey(KeyCode.REMOTE_CENTER, durationMs = 1500L))
     }
 
     @Test

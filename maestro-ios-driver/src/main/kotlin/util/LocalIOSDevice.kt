@@ -1,11 +1,10 @@
 package util
 
 import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 class DeviceCtlProcess {
 
@@ -17,6 +16,18 @@ class DeviceCtlProcess {
             }
 
         return tempOutput
+    }
+
+    fun connectDevice(deviceId: String) {
+        val process = ProcessBuilder(
+            listOf("xcrun", "devicectl", "device", "info", "details", "--device", deviceId)
+        )
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.PIPE)
+            .start()
+        if (!process.waitFor(30, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+        }
     }
 }
 
@@ -37,25 +48,32 @@ class LocalIOSDevice(private val deviceCtlProcess: DeviceCtlProcess = DeviceCtlP
         )
     }
 
-    fun listDeviceViaDeviceCtl(deviceId: String): DeviceCtlResponse.Device {
-        val tempOutput = File.createTempFile("devicectl_response", ".json")
-        try {
-            ProcessBuilder(listOf("xcrun" , "devicectl", "--json-output", tempOutput.path, "list", "devices"))
-                .redirectError(ProcessBuilder.Redirect.PIPE).start().apply {
-                    waitFor()
-                }
-            val bytes = tempOutput.readBytes()
-            val response = String(bytes)
+    fun connectDevice(deviceId: String) {
+        deviceCtlProcess.connectDevice(deviceId)
+    }
 
-            val jacksonObjectMapper = jacksonObjectMapper()
-            jacksonObjectMapper.configure(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES, false)
-            val deviceCtlResponse = jacksonObjectMapper.readValue<DeviceCtlResponse>(response)
-            return deviceCtlResponse.result.devices.find {
-                it.hardwareProperties?.udid == deviceId
-            } ?: throw IllegalArgumentException("iOS device with identifier $deviceId not connected or available")
-        } finally {
-            tempOutput.delete()
+    fun ensureConnected(deviceId: String): DeviceCtlResponse.Device {
+        var device = listDeviceViaDeviceCtl(deviceId)
+        if (device.platform != ApplePlatform.TVOS || device.connectionProperties.tunnelIPAddress != null) {
+            return device
         }
+        connectDevice(device.identifier)
+        repeat(3) { attempt ->
+            device = listDeviceViaDeviceCtl(deviceId)
+            if (device.connectionProperties.tunnelIPAddress != null) {
+                return device
+            }
+            if (attempt < 2) {
+                Thread.sleep(500)
+            }
+        }
+        return device
+    }
+
+    fun listDeviceViaDeviceCtl(deviceId: String): DeviceCtlResponse.Device {
+        return listDeviceViaDeviceCtl().find {
+            it.hardwareProperties?.udid == deviceId
+        } ?: throw IllegalArgumentException("iOS device with identifier $deviceId not connected or available")
     }
 
     fun listDeviceViaDeviceCtl(): List<DeviceCtlResponse.Device> {
@@ -65,7 +83,9 @@ class LocalIOSDevice(private val deviceCtlProcess: DeviceCtlProcess = DeviceCtlP
             val response = String(bytes)
             if (response.isBlank()) return emptyList()
 
-            val deviceCtlResponse = jacksonObjectMapper().readValue<DeviceCtlResponse>(response)
+            val mapper = jacksonObjectMapper()
+            mapper.configure(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES, false)
+            val deviceCtlResponse = mapper.readValue<DeviceCtlResponse>(response)
             return deviceCtlResponse.result.devices
         } finally {
             tempOutput.delete()

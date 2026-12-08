@@ -104,14 +104,19 @@ class XCRunnerCLIUtils(private val tempFileHandler: TempFileHandler = TempFileHa
     fun runXcTestWithoutBuild(
         deviceId: String,
         xcTestRunFilePath: String,
+        listenAddress: String? = null,
         port: Int,
         snapshotKeyHonorModalViews: Boolean?,
         logsDir: File,
+        outputFile: File? = null,
     ): Process {
         val date = dateFormatter.format(LocalDateTime.now())
-        val outputFile = xctestLogFile(logsDir, date)
+        val resolvedOutputFile = outputFile ?: xctestLogFile(logsDir, date)
         val logOutputDir = tempFileHandler.createTempDirectory("maestro_xctestrunner_xcodebuild_output").toPath()
         val params = mutableMapOf("TEST_RUNNER_PORT" to port.toString())
+        if (listenAddress != null) {
+            params["TEST_RUNNER_HOST"] = listenAddress
+        }
         if (snapshotKeyHonorModalViews != null) {
             params["TEST_RUNNER_snapshotKeyHonorModalViews"] = snapshotKeyHonorModalViews.toString()
         }
@@ -127,7 +132,7 @@ class XCRunnerCLIUtils(private val tempFileHandler: TempFileHandler = TempFileHa
                 logOutputDir.absolutePathString()
             ),
             waitForCompletion = false,
-            outputFile = outputFile,
+            outputFile = resolvedOutputFile,
             params = params,
         )
     }

@@ -41,7 +41,13 @@ enum class KeyCode(
     TV_INPUT("TV Input"),
     TV_INPUT_HDMI_1("TV Input HDMI 1"),
     TV_INPUT_HDMI_2("TV Input HDMI 2"),
-    TV_INPUT_HDMI_3("TV Input HDMI 3");
+    TV_INPUT_HDMI_3("TV Input HDMI 3"),
+    REMOTE_PAGE_UP("Remote Page Up"),
+    REMOTE_PAGE_DOWN("Remote Page Down"),
+    REMOTE_GUIDE("Remote Guide"),
+    REMOTE_TV_PROVIDER("Remote TV Provider"),
+    REMOTE_ONE_TWO_THREE("Remote 123"),
+    REMOTE_FOUR_COLORS("Remote Four Colors");
 
     companion object {
         fun getByName(name: String): KeyCode? {

@@ -65,7 +65,7 @@ class OrchestraListenerDispatchTest {
             widthGrid = 100,
             heightGrid = 200,
         )
-        pressKeyThrows?.let { coEvery { pressKey(any(), any()) } throws it }
+        pressKeyThrows?.let { coEvery { pressKey(any(), any(), any()) } throws it }
         openLinkThrows?.let { coEvery { openLink(any(), any(), any(), any()) } throws it }
     }
 
