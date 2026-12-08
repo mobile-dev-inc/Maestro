@@ -57,8 +57,9 @@ class PrintHierarchyCommand : Runnable {
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
 
+    // A `val` would compile to a final field; picocli writes this field reflectively.
     @CommandLine.ParentCommand
-    private val parent: App? = null
+    private var parent: App? = null
 
     @CommandLine.Option(
         names = ["--android-webview-hierarchy"],
@@ -98,6 +99,9 @@ class PrintHierarchyCommand : Runnable {
     private var deviceIndex: Int? = null
 
     override fun run() {
+        // Local copy so the null check below still narrows the type.
+        val parent = this.parent
+
         TestDebugReporter.install(
             debugOutputPathAsString = null,
             flattenDebugOutput = false,

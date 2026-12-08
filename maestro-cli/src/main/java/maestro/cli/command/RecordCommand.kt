@@ -60,8 +60,9 @@ class RecordCommand : Callable<Int> {
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
 
+    // A `val` would compile to a final field; picocli writes this field reflectively.
     @CommandLine.ParentCommand
-    private val parent: App? = null
+    private var parent: App? = null
 
     @CommandLine.Parameters(index = "0", description = ["The Flow file to record."])
     private lateinit var flowFile: File
