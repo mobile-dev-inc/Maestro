@@ -18,7 +18,7 @@ enum class ApplePlatform(
         sdk = "appletvos",
         scheme = "maestro-driver-tvos",
         destinationPlatform = "tvOS",
-        simulatorDriverDirectory = "driver-appletvSimulator",
+        simulatorDriverDirectory = "driver-AppleTVSimulator",
     );
 
     val buildDirectory = "maestro-$sdk-driver-build"

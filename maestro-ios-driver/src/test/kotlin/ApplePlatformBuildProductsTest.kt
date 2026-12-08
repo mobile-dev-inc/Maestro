@@ -37,7 +37,7 @@ class ApplePlatformBuildProductsTest {
 
     @Test
     fun `extracts zipped tvOS simulator runner and host apps`(@TempDir dir: Path) {
-        val products = dir.resolve("driver-appletvSimulator").createDirectories()
+        val products = dir.resolve("driver-AppleTVSimulator").createDirectories()
         val debugDir = products.resolve("Debug-appletvsimulator").createDirectories()
         products.resolve("maestro-driver-tvos-config.xctestrun").writeText("xctestrun")
         createSingleEntryZip(debugDir.resolve("maestro-driver-tvos.zip"), "maestro-driver-tvos.app/Info.plist", "plist")
