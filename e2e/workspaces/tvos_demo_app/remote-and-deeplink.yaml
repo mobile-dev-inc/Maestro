@@ -1,0 +1,76 @@
+appId: dev.mobile.maestro.tvos.demo
+tags:
+  - tvos
+  - passing
+---
+- launchApp
+
+- assertVisible: "Maestro tvOS Demo"
+- assertVisible: "DeepLink: none"
+
+# Navigate to Remote Events screen
+- pressKey: "Remote Dpad Down"
+- pressKey: "Remote Dpad Down"
+- assertVisible:
+    text: "Remote Events"
+    focused: true
+
+- pressKey: "Remote Dpad Center"
+- waitForAnimationToEnd
+
+- assertVisible: "Remote Events"
+- assertVisible:
+    text: "Remote Event Pad"
+    focused: true
+
+# Short Select press
+- pressKey: "Remote Dpad Center"
+- assertVisible: "Last Event: Select"
+
+# Long Select press using pressKey duration
+- pressKey:
+    key: "Remote Dpad Center"
+    duration: 1200
+- assertVisible: "Last Event: Long Select"
+
+# Media & Extended TV Remote buttons
+- pressKey: "Remote Media Play Pause"
+- assertVisible: "Last Event: Play/Pause"
+
+- pressKey: "Remote Page Up"
+- assertVisible: "Last Event: Page Up"
+
+- pressKey: "Remote Page Down"
+- assertVisible: "Last Event: Page Down"
+
+- pressKey: "Remote 123"
+- assertVisible: "Last Event: 123"
+
+- pressKey: "Remote Four Colors"
+- assertVisible: "Last Event: Four Colors"
+
+# D-pad events captured while pad holds focus
+- pressKey: "Remote Dpad Up"
+- assertVisible: "Last Event: Up"
+
+- pressKey: "Remote Dpad Right"
+- assertVisible: "Last Event: Right"
+
+# Return to Home screen with Remote Menu
+- pressKey: "Remote Menu"
+- waitForAnimationToEnd
+- assertVisible: "Maestro tvOS Demo"
+
+# Verify openLink via custom URL scheme (dismiss first-time tvOS "Open in ...?" prompt if shown)
+- openLink: "maestro-tvos-demo://open?item=42"
+- runFlow:
+    when:
+      visible:
+        text: "Open"
+        focused: true
+    commands:
+      - pressKey: "Remote Dpad Center"
+- waitForAnimationToEnd
+- assertVisible: "DeepLink: maestro-tvos-demo://open?item=42"
+
+- pressKey: "Home"

@@ -1,0 +1,78 @@
+appId: dev.mobile.maestro.tvos.demo
+tags:
+  - tvos
+  - passing
+---
+- launchApp
+
+- assertVisible: "Maestro tvOS Demo"
+- assertVisible:
+    text: "Navigation Grid"
+    focused: true
+
+# Open Navigation Grid and exercise 2x2 D-pad focus navigation
+- pressKey: "Remote Dpad Center"
+- waitForAnimationToEnd
+
+- assertVisible: "Navigation Grid"
+- assertVisible:
+    text: "Top Left"
+    focused: true
+
+- pressKey: "Remote Dpad Right"
+- assertVisible:
+    text: "Top Right"
+    focused: true
+
+- pressKey: "Remote Dpad Down"
+- assertVisible:
+    text: "Bottom Right"
+    focused: true
+
+- pressKey: "Remote Dpad Center"
+- assertVisible: "Selected: Bottom Right"
+
+- pressKey: "Remote Dpad Left"
+- assertVisible:
+    text: "Bottom Left"
+    focused: true
+
+- pressKey: "Remote Dpad Up"
+- assertVisible:
+    text: "Top Left"
+    focused: true
+
+# Navigate back using Maestro's back command (mapped to Remote Menu on tvOS)
+- back
+- waitForAnimationToEnd
+
+- assertVisible: "Maestro tvOS Demo"
+
+# Open Text Input and exercise inputText + eraseText
+- pressKey: "Remote Dpad Down"
+- assertVisible:
+    text: "Text Input"
+    focused: true
+
+- pressKey: "Remote Dpad Center"
+- waitForAnimationToEnd
+
+- assertVisible: "Text Input"
+- pressKey: "Remote Dpad Center"
+- inputText: "Maestro TV"
+- pressKey: "Remote Menu"
+- waitForAnimationToEnd
+- assertVisible: "Typed: Maestro TV"
+
+- pressKey: "Remote Dpad Center"
+- eraseText: 3
+- pressKey: "Remote Menu"
+- waitForAnimationToEnd
+- assertVisible: "Typed: Maestro"
+
+# Navigate back using Escape (mapped to Remote Menu on tvOS)
+- pressKey: "Escape"
+- waitForAnimationToEnd
+
+- assertVisible: "Maestro tvOS Demo"
+- pressKey: "Home"
