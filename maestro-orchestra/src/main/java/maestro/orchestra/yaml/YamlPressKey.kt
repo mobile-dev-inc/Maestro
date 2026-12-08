@@ -7,6 +7,7 @@ import maestro.orchestra.yaml.schema.YamlValues
 data class YamlPressKey (
     @YamlValues(KeyCode::class, spelledBy = "description")
     val key: String,
+    val duration: Long? = null,
     val label: String? = null,
     val optional: Boolean = false,
 ){

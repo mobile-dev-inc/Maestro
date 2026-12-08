@@ -38,6 +38,7 @@ import maestro.Point
 import maestro.ScreenRecording
 import maestro.SwipeDirection
 import maestro.TreeNode
+import maestro.device.Platform
 import maestro.UiElement.Companion.toUiElement
 import maestro.UiElement.Companion.toUiElementOrNull
 import maestro.ViewHierarchy
@@ -84,6 +85,8 @@ class IOSDriver(
 
     private var deviceLogStream: Process? = null
     private var deviceLogFile: java.io.File? = null
+
+    private val isTvOS: Boolean by lazy { deviceInfo().platform == Platform.TVOS }
 
     override fun name(): String {
         return metrics.measured("name") {
@@ -165,6 +168,10 @@ class IOSDriver(
     }
 
     override fun pressKey(code: KeyCode) {
+        pressKey(code, durationMs = null)
+    }
+
+    override fun pressKey(code: KeyCode, durationMs: Long?) {
         metrics.measured("operation", mapOf("command" to "pressKey")) {
             val keyCodeNameMap = mapOf(
                 KeyCode.BACKSPACE to "delete",
@@ -174,7 +181,34 @@ class IOSDriver(
             val buttonNameMap = mapOf(
                 KeyCode.HOME to "home",
                 KeyCode.LOCK to "lock",
+                KeyCode.VOLUME_UP to "volumeUp",
+                KeyCode.VOLUME_DOWN to "volumeDown",
             )
+
+            val remoteButtonMap = mapOf(
+                KeyCode.REMOTE_UP to "up",
+                KeyCode.REMOTE_DOWN to "down",
+                KeyCode.REMOTE_LEFT to "left",
+                KeyCode.REMOTE_RIGHT to "right",
+                KeyCode.REMOTE_CENTER to "select",
+                KeyCode.REMOTE_MENU to "menu",
+                KeyCode.REMOTE_PLAY_PAUSE to "playPause",
+                KeyCode.REMOTE_PAGE_UP to "pageUp",
+                KeyCode.REMOTE_PAGE_DOWN to "pageDown",
+                KeyCode.REMOTE_GUIDE to "guide",
+                KeyCode.REMOTE_TV_PROVIDER to "tvProvider",
+                KeyCode.REMOTE_ONE_TWO_THREE to "oneTwoThree",
+                KeyCode.REMOTE_FOUR_COLORS to "fourColors",
+            )
+
+            val durationSeconds = durationMs?.let { it / 1000.0 }
+            fun sendButton(name: String) {
+                if (durationSeconds != null) {
+                    iosDevice.pressButton(name, durationSeconds)
+                } else {
+                    iosDevice.pressButton(name)
+                }
+            }
 
             runDeviceCall("pressKey") {
                 keyCodeNameMap[code]?.let { name ->
@@ -182,7 +216,15 @@ class IOSDriver(
                 }
 
                 buttonNameMap[code]?.let { name ->
-                    iosDevice.pressButton(name)
+                    sendButton(name)
+                }
+
+                remoteButtonMap[code]?.let { name ->
+                    sendButton(name)
+                }
+
+                if ((code == KeyCode.BACK || code == KeyCode.ESCAPE) && isTvOS) {
+                    sendButton("menu")
                 }
             }
         }
@@ -369,7 +411,13 @@ class IOSDriver(
         }
     }
 
-    override fun backPress() {}
+    override fun backPress() {
+        if (isTvOS) {
+            metrics.measured("operation", mapOf("command" to "backPress")) {
+                runDeviceCall("backPress") { iosDevice.pressButton("menu") }
+            }
+        }
+    }
 
     override fun hideKeyboard() {
         metrics.measured("operation", mapOf("command" to "hideKeyboard")) {

@@ -1,10 +1,17 @@
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
+import io.mockk.verify
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import util.ApplePlatform
 import util.DeviceCtlProcess
+import util.DeviceCtlResponse
 import util.LocalIOSDevice
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.io.path.writeText
 
 class DeviceCtlResponseTest {
@@ -25,6 +32,99 @@ class DeviceCtlResponseTest {
 
         // then
         assertThat(connectedDevices).isNotEmpty()
+    }
+
+    @Test
+    fun `an Apple TV's driver listens on the device's CoreDevice tunnel address`() {
+        val appleTV = connectedDevices().single { it.platform == ApplePlatform.TVOS }
+
+        assertThat(appleTV.driverAddress()).isEqualTo("fd5a:76a0:eeec::1")
+    }
+
+    @Test
+    fun `an iPhone's driver stays on loopback, even with a tunnel address`() {
+        val iPhone = connectedDevices().single { it.hardwareProperties?.udid == "00008120-0014485601E3C01E" }
+
+        assertThat(iPhone.connectionProperties.tunnelIPAddress).isNotNull()
+        assertThat(iPhone.driverAddress()).isNull()
+    }
+
+    @Test
+    fun `ensureConnected wakes a paired disconnected Apple TV over the network`(@TempDir dir: Path) {
+        val disconnectedFile = dir.resolve("disconnected.json").apply {
+            writeText(
+                """
+                {
+                  "result" : {
+                    "devices" : [
+                      {
+                        "connectionProperties" : {
+                          "pairingState" : "paired",
+                          "transportType" : "localNetwork",
+                          "tunnelState" : "disconnected"
+                        },
+                        "deviceProperties" : { "name" : "Living Room", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : {
+                          "deviceType" : "appleTV",
+                          "platform" : "tvOS",
+                          "udid" : "00008110-000A1B2C3D4E5F61"
+                        },
+                        "identifier" : "2D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A32"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        val connectedFile = dir.resolve("connected.json").apply {
+            writeText(
+                """
+                {
+                  "result" : {
+                    "devices" : [
+                      {
+                        "connectionProperties" : {
+                          "pairingState" : "paired",
+                          "transportType" : "localNetwork",
+                          "tunnelIPAddress" : "fd5a:76a0:eeec::2",
+                          "tunnelState" : "connected"
+                        },
+                        "deviceProperties" : { "name" : "Living Room", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : {
+                          "deviceType" : "appleTV",
+                          "platform" : "tvOS",
+                          "reality" : "physical",
+                          "udid" : "00008110-000A1B2C3D4E5F61"
+                        },
+                        "identifier" : "2D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A32"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        val deviceCtlProcess = mockk<DeviceCtlProcess>()
+        every { deviceCtlProcess.devicectlDevicesOutput() } returnsMany listOf(
+            disconnectedFile.toFile(),
+            connectedFile.toFile(),
+        )
+        every { deviceCtlProcess.connectDevice("2D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A32") } just runs
+
+        val device = LocalIOSDevice(deviceCtlProcess).ensureConnected("00008110-000A1B2C3D4E5F61")
+
+        verify(exactly = 1) { deviceCtlProcess.connectDevice("2D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A32") }
+        assertThat(device.driverAddress()).isEqualTo("fd5a:76a0:eeec::2")
+    }
+
+    private fun connectedDevices(): List<DeviceCtlResponse.Device> {
+        val deviceOutput = Files.createTempFile("output", ".json").apply {
+            writeText(getDeviceCtlOutput())
+        }
+        val deviceCtlProcess = mockk<DeviceCtlProcess>()
+        every { deviceCtlProcess.devicectlDevicesOutput() } returns deviceOutput.toFile()
+        return LocalIOSDevice(deviceCtlProcess).listDeviceViaDeviceCtl()
     }
 
     private fun getDeviceCtlOutput(): String {
@@ -389,6 +489,40 @@ class DeviceCtlResponseTest {
 
                    ],
                    "visibilityClass" : "default"
+                 },
+                 {
+                   "connectionProperties" : {
+                     "authenticationType" : "manualPairing",
+                     "isMobileDeviceOnly" : false,
+                     "pairingState" : "paired",
+                     "potentialHostnames" : [
+                       "Bedroom-1.coredevice.local",
+                       "1D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A31.coredevice.local",
+                       "00008110-000A1B2C3D4E5F60.coredevice.local"
+                     ],
+                     "transportType" : "localNetwork",
+                     "tunnelIPAddress" : "fd5a:76a0:eeec::1",
+                     "tunnelState" : "connected",
+                     "tunnelTransportProtocol" : "tcp"
+                   },
+                   "deviceProperties" : {
+                     "bootState" : "booted",
+                     "ddiServicesAvailable" : true,
+                     "developerModeStatus" : "enabled",
+                     "name" : "Bedroom",
+                     "osBuildUpdate" : "22M84",
+                     "osVersionNumber" : "18.6"
+                   },
+                   "hardwareProperties" : {
+                     "deviceType" : "appleTV",
+                     "hardwareModel" : "J255AP",
+                     "marketingName" : "Apple TV 4K (3rd generation)",
+                     "platform" : "tvOS",
+                     "productType" : "AppleTV14,1",
+                     "reality" : "physical",
+                     "udid" : "00008110-000A1B2C3D4E5F60"
+                   },
+                   "identifier" : "1D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A31"
                  }
                ]
              }

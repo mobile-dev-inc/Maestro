@@ -521,10 +521,16 @@ class Maestro(
         return hierarchy
     }
 
-    suspend fun pressKey(code: KeyCode, waitForAppToSettle: Boolean = true) {
-        LOGGER.info("Pressing key $code")
+    suspend fun pressKey(code: KeyCode, waitForAppToSettle: Boolean = true, durationMs: Long? = null) {
+        LOGGER.info("Pressing key $code" + (durationMs?.let { " for ${it}ms" } ?: ""))
 
-        runInterruptible(Dispatchers.IO) { driver.pressKey(code) }
+        runInterruptible(Dispatchers.IO) {
+            if (durationMs != null) {
+                driver.pressKey(code, durationMs)
+            } else {
+                driver.pressKey(code)
+            }
+        }
 
         if (waitForAppToSettle) {
             waitForAppToSettle()

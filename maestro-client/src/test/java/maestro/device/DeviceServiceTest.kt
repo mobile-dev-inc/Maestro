@@ -1,8 +1,12 @@
 package maestro.device
 
 import com.google.common.truth.Truth.assertThat
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import util.DeviceCtlProcess
+import util.LocalIOSDevice
 import java.io.File
 
 internal class DeviceServiceTest {
@@ -345,5 +349,118 @@ internal class DeviceServiceTest {
 
         assertThat(DeviceService.parseSdkPackagePaths(output))
             .doesNotContain("system-images;android-33;google_apis_playstore;arm64-v8a")
+    }
+
+    @Test
+    fun `a connected physical Apple TV is listed as a tvOS device`(@TempDir dir: File) {
+        val devicectlOutput = File(dir, "devicectl.json").apply {
+            writeText(
+                """
+                {
+                  "result" : {
+                    "devices" : [
+                      {
+                        "connectionProperties" : { "transportType" : "localNetwork", "tunnelIPAddress" : "fd5a:76a0:eeec::1", "tunnelState" : "connected" },
+                        "deviceProperties" : { "name" : "Bedroom", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : { "deviceType" : "appleTV", "platform" : "tvOS", "productType" : "AppleTV14,1", "udid" : "00008110-000A1B2C3D4E5F60" },
+                        "identifier" : "1D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A31"
+                      },
+                      {
+                        "connectionProperties" : { "transportType" : "wired", "tunnelIPAddress" : "fdcd:3155:df16::1", "tunnelState" : "connected" },
+                        "deviceProperties" : { "name" : "iPhone", "osVersionNumber" : "18.4.1" },
+                        "hardwareProperties" : { "deviceType" : "iPhone", "platform" : "iOS", "productType" : "iPhone15,2", "udid" : "00008120-0014485601E3C01E" },
+                        "identifier" : "6986451F-A2FF-48DE-A70E-45E06E1F1446"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        val deviceCtlProcess = mockk<DeviceCtlProcess>()
+        every { deviceCtlProcess.devicectlDevicesOutput() } returns devicectlOutput
+
+        val (appleTV, iPhone) = DeviceService.listAppleConnectedDevices(LocalIOSDevice(deviceCtlProcess))
+
+        assertThat(appleTV.platform).isEqualTo(Platform.TVOS)
+        assertThat(appleTV.deviceSpec.platform).isEqualTo(Platform.TVOS)
+        assertThat(appleTV.deviceType).isEqualTo(Device.DeviceType.REAL)
+        assertThat(iPhone.platform).isEqualTo(Platform.IOS)
+        assertThat(iPhone.deviceSpec.platform).isEqualTo(Platform.IOS)
+    }
+
+    @Test
+    fun `a running simulator that devicectl lists is not a physical device`(@TempDir dir: File) {
+        val devicectlOutput = File(dir, "devicectl.json").apply {
+            writeText(
+                """
+                {
+                  "result" : {
+                    "devices" : [
+                      {
+                        "connectionProperties" : { "transportType" : "localNetwork", "tunnelIPAddress" : "fd5a:76a0:eeec::1", "tunnelState" : "connected" },
+                        "deviceProperties" : { "name" : "Bedroom", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : { "deviceType" : "appleTV", "platform" : "tvOS", "reality" : "physical", "udid" : "00008110-000A1B2C3D4E5F60" },
+                        "identifier" : "1D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A31"
+                      },
+                      {
+                        "connectionProperties" : { "transportType" : "sameMachine", "tunnelState" : "connected" },
+                        "deviceProperties" : { "name" : "Apple TV 4K (3rd generation)", "osVersionNumber" : "26.1" },
+                        "hardwareProperties" : { "deviceType" : "appleTV", "platform" : "tvOS", "reality" : "simulated", "udid" : "1FC2FD96-9572-45FB-9F6F-47A288608705" },
+                        "identifier" : "1FC2FD96-9572-45FB-9F6F-47A288608705"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        val deviceCtlProcess = mockk<DeviceCtlProcess>()
+        every { deviceCtlProcess.devicectlDevicesOutput() } returns devicectlOutput
+
+        val devices = DeviceService.listAppleConnectedDevices(LocalIOSDevice(deviceCtlProcess))
+
+        assertThat(devices.map { it.instanceId }).containsExactly("00008110-000A1B2C3D4E5F60")
+    }
+
+    @Test
+    fun `a paired Apple TV available over localNetwork is listed, but offline Apple TVs and disconnected iPhones are not`(@TempDir dir: File) {
+        val devicectlOutput = File(dir, "devicectl.json").apply {
+            writeText(
+                """
+                {
+                  "result" : {
+                    "devices" : [
+                      {
+                        "connectionProperties" : { "pairingState" : "paired", "transportType" : "localNetwork", "tunnelState" : "disconnected" },
+                        "deviceProperties" : { "name" : "Available Apple TV", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : { "deviceType" : "appleTV", "platform" : "tvOS", "udid" : "00008110-000A1B2C3D4E5F61" },
+                        "identifier" : "2D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A32"
+                      },
+                      {
+                        "connectionProperties" : { "pairingState" : "paired", "tunnelState" : "unavailable" },
+                        "deviceProperties" : { "name" : "Offline Apple TV", "osVersionNumber" : "18.6" },
+                        "hardwareProperties" : { "deviceType" : "appleTV", "platform" : "tvOS", "udid" : "00008110-000A1B2C3D4E5F62" },
+                        "identifier" : "3D7A0F5C-63B2-5E1A-9C44-2B8E0D6F7A33"
+                      },
+                      {
+                        "connectionProperties" : { "pairingState" : "paired", "transportType" : "localNetwork", "tunnelState" : "disconnected" },
+                        "deviceProperties" : { "name" : "Idle Wi-Fi iPhone", "osVersionNumber" : "18.4.1" },
+                        "hardwareProperties" : { "deviceType" : "iPhone", "platform" : "iOS", "udid" : "00008120-0014485601E3C01F" },
+                        "identifier" : "7986451F-A2FF-48DE-A70E-45E06E1F1447"
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        val deviceCtlProcess = mockk<DeviceCtlProcess>()
+        every { deviceCtlProcess.devicectlDevicesOutput() } returns devicectlOutput
+
+        val devices = DeviceService.listAppleConnectedDevices(LocalIOSDevice(deviceCtlProcess))
+
+        assertThat(devices.map { it.instanceId }).containsExactly("00008110-000A1B2C3D4E5F61")
+        assertThat(devices.single().platform).isEqualTo(Platform.TVOS)
     }
 }

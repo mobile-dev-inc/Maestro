@@ -18,6 +18,7 @@ import maestro.drivers.CdpWebDriver
 import maestro.drivers.IOSDriver
 import maestro.utils.CliInsights
 import maestro.utils.TempFileHandler
+import util.ApplePlatform
 import util.IOSDeviceType
 import util.XCRunnerCLIUtils
 import xcuitest.XCTestClient
@@ -72,7 +73,7 @@ internal class McpMaestroSessionManager : AutoCloseable {
 
         return when (device.platform) {
             Platform.ANDROID -> createAndroidSession(device, streamDeviceType)
-            Platform.IOS -> createIosSession(device, streamDeviceType)
+            Platform.IOS, Platform.TVOS -> createIosSession(device, streamDeviceType)
             Platform.WEB -> createWebSession()
         }
     }
@@ -90,10 +91,11 @@ internal class McpMaestroSessionManager : AutoCloseable {
     }
 
     private fun createIosSession(device: Device.Connected, streamDeviceType: StreamDeviceType): McpMaestroSession {
-        val driver = McpViewerDriver(createIOSDriver(device.instanceId, device.deviceType), "ios")
+        val applePlatform = if (device.platform == Platform.TVOS) ApplePlatform.TVOS else ApplePlatform.IOS
+        val driver = McpViewerDriver(createIOSDriver(device.instanceId, device.deviceType, applePlatform), device.platform.name.lowercase())
         return McpMaestroSession(
             maestro = Maestro.ios(driver, openDriver = true),
-            platform = "ios",
+            platform = device.platform.name.lowercase(),
             streamDeviceType = streamDeviceType,
             deviceId = device.instanceId,
         )
@@ -113,6 +115,7 @@ internal class McpMaestroSessionManager : AutoCloseable {
     private fun createIOSDriver(
         deviceId: String,
         deviceType: Device.DeviceType,
+        platform: ApplePlatform = ApplePlatform.IOS,
     ): IOSDriver {
         require(deviceType == Device.DeviceType.SIMULATOR) {
             "Unsupported device type $deviceType for iOS platform"
@@ -120,15 +123,17 @@ internal class McpMaestroSessionManager : AutoCloseable {
 
         val iOSDriverConfig = IOSDriverConfig(
             prebuiltRunner = false,
-            sourceDirectory = "driver-iPhoneSimulator",
+            sourceDirectory = platform.simulatorDriverDirectory,
             context = Context.CLI,
             snapshotKeyHonorModalViews = null,
+            platform = platform,
         )
 
         val tempFileHandler = TempFileHandler()
         val deviceController = SimctlIOSDevice(
             deviceId = deviceId,
             tempFileHandler = tempFileHandler,
+            isTvOS = platform == ApplePlatform.TVOS,
         )
 
         val xcTestInstaller = LocalXCTestInstaller(

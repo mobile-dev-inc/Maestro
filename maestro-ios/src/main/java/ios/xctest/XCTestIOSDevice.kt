@@ -1,9 +1,11 @@
 package ios.xctest
 
 import com.github.michaelbull.result.Result
+import com.github.michaelbull.result.runCatching
 import device.IOSDevice
 import hierarchy.ViewHierarchy
 import ios.IOSDeviceErrors
+import maestro.utils.ScreenRecordingUnsupported
 import device.IOSScreenRecording
 import xcuitest.api.DeviceInfo
 import maestro.utils.network.XCUITestServerError
@@ -63,6 +65,10 @@ class XCTestIOSDevice(
 
     override fun pressButton(name: String) {
         execute { client.pressButton(name) }
+    }
+
+    override fun pressButton(name: String, durationSeconds: Double?) {
+        execute { client.pressButton(name, durationSeconds) }
     }
 
     override fun addMedia(path: String) {
@@ -153,7 +159,7 @@ class XCTestIOSDevice(
     }
 
     override fun openLink(link: String): Result<Unit, Throwable> {
-        error("Not supported")
+        return runCatching { execute { client.openUrl(link) } }
     }
 
     override fun takeScreenshot(out: Sink, compressed: Boolean) {
@@ -164,7 +170,7 @@ class XCTestIOSDevice(
     }
 
     override fun startScreenRecording(out: Sink): IOSScreenRecording {
-        error("Not supported")
+        throw ScreenRecordingUnsupported("Apple devices driven over XCTest")
     }
 
     override fun setLocation(latitude: Double, longitude: Double): Result<Unit, Throwable> {

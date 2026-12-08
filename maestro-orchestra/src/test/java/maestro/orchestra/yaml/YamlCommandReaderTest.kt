@@ -1048,6 +1048,45 @@ internal class YamlCommandReaderTest {
         assertThat(error).hasMessageThat().contains("Incorrect Format")
     }
 
+    @Test
+    fun `pressKey supports optional duration and new tvOS remote keys`() {
+        val commands = readFlow(
+            """
+            appId: a
+            ---
+            - pressKey:
+                key: Remote Dpad Center
+                duration: 1500
+            - pressKey: Remote Page Up
+            - pressKey: Remote Page Down
+            - pressKey: Remote Guide
+            - pressKey: Remote TV Provider
+            - pressKey: Remote 123
+            - pressKey: Remote Four Colors
+            """.trimIndent()
+        )
+        val pressKeys = commands.mapNotNull { it.pressKeyCommand }
+        assertThat(pressKeys).containsExactly(
+            PressKeyCommand(code = KeyCode.REMOTE_CENTER, duration = 1500L),
+            PressKeyCommand(code = KeyCode.REMOTE_PAGE_UP),
+            PressKeyCommand(code = KeyCode.REMOTE_PAGE_DOWN),
+            PressKeyCommand(code = KeyCode.REMOTE_GUIDE),
+            PressKeyCommand(code = KeyCode.REMOTE_TV_PROVIDER),
+            PressKeyCommand(code = KeyCode.REMOTE_ONE_TWO_THREE),
+            PressKeyCommand(code = KeyCode.REMOTE_FOUR_COLORS),
+        ).inOrder()
+    }
+
+    @Test
+    fun `pressKey rejects non-positive duration`() {
+        assertThrows(SyntaxError::class.java) {
+            readFlow("appId: a\n---\n- pressKey:\n    key: Remote Dpad Center\n    duration: 0\n")
+        }
+        assertThrows(SyntaxError::class.java) {
+            readFlow("appId: a\n---\n- pressKey:\n    key: Remote Dpad Center\n    duration: -100\n")
+        }
+    }
+
     private fun commands(vararg commands: Command): List<MaestroCommand> =
         commands.map(::MaestroCommand).toList()
 }

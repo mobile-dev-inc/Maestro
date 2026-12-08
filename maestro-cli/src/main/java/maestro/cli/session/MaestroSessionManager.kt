@@ -28,6 +28,9 @@ import maestro.Maestro
 import maestro.device.Device
 import maestro.cli.CliError
 import maestro.cli.device.PickDeviceInteractor
+import maestro.cli.driver.DriverBuilder
+import maestro.cli.driver.RealIOSDeviceDriver
+import maestro.cli.util.PrintUtils
 import maestro.device.Platform
 import maestro.utils.CliInsights
 import maestro.cli.report.TestDebugReporter
@@ -37,7 +40,9 @@ import maestro.orchestra.WorkspaceConfig.PlatformConfiguration
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.utils.TempFileHandler
 import org.slf4j.LoggerFactory
+import util.ApplePlatform
 import util.IOSDeviceType
+import util.LocalSimulatorUtils
 import util.XCRunnerCLIUtils
 import xcuitest.XCTestClient
 import xcuitest.XCTestDriverClient
@@ -151,17 +156,23 @@ object MaestroSessionManager {
         if (host == null) {
             val device = PickDeviceInteractor.pickDevice(deviceId, driverHostPort, platform, deviceIndex)
 
-            if (device.deviceType == Device.DeviceType.REAL && device.platform == Platform.IOS) {
-                // Physical iOS devices are not yet supported. The driver for them
-                // (ios.devicectl.DeviceControlIOSDevice) is an unfinished spike: almost every
-                // method is `TODO("Not yet implemented")`, so a run would build the driver with
-                // xcodebuild, install it, and only then blow up with NotImplementedError on the
-                // flow's first launchApp. Fail here instead, before any of that work happens.
-                throw CliError(
-                    "Physical iOS devices are not yet supported. Maestro runs iOS flows on " +
-                        "simulators only (physical devices are supported on Android).\n" +
-                        "Connected iPhone: ${device.description}"
-                )
+            val applePlatform = when (device.platform) {
+                Platform.IOS -> ApplePlatform.IOS
+                Platform.TVOS -> ApplePlatform.TVOS
+                else -> null
+            }
+            if (device.deviceType == Device.DeviceType.REAL && applePlatform != null) {
+                PrintUtils.message("Detected connected ${device.platform.description} device ${device.instanceId}!")
+                if (applePlatform == ApplePlatform.TVOS) {
+                    runCatching { util.LocalIOSDevice().ensureConnected(device.instanceId) }
+                        .onFailure { logger.warn("Failed to establish CoreDevice tunnel to Apple TV ${device.instanceId}", it) }
+                }
+                RealIOSDeviceDriver(
+                    destination = applePlatform.destination(device.instanceId),
+                    teamId = teamId,
+                    driverBuilder = DriverBuilder(),
+                    platform = applePlatform,
+                ).validateAndUpdateDriver()
             }
             return SelectedDevice(
                 platform = device.platform,
@@ -213,7 +224,7 @@ object MaestroSessionManager {
                         reinstallDriver,
                     )
 
-                    Platform.IOS -> createIOS(
+                    Platform.IOS, Platform.TVOS -> createIOS(
                         selectedDevice.device.instanceId,
                         !connectToExistingSession,
                         driverHostPort,
@@ -239,7 +250,7 @@ object MaestroSessionManager {
                 device = null,
             )
 
-            selectedDevice.platform == Platform.IOS -> MaestroSession(
+            selectedDevice.platform == Platform.IOS || selectedDevice.platform == Platform.TVOS -> MaestroSession(
                 maestro = pickIOSDevice(
                     deviceId = selectedDevice.deviceId,
                     openDriver = !connectToExistingSession,
@@ -365,24 +376,32 @@ object MaestroSessionManager {
                 throw UnsupportedOperationException("Unsupported device type $deviceType for iOS platform")
             }
         }
+        val realDevice by lazy { util.LocalIOSDevice().ensureConnected(deviceId) }
+        val platform = when {
+            deviceType == Device.DeviceType.REAL -> realDevice.platform
+            LocalSimulatorUtils.isTV(deviceId) -> ApplePlatform.TVOS
+            else -> ApplePlatform.IOS
+        }
+        val driverAddress = if (deviceType == Device.DeviceType.REAL) realDevice.driverAddress() else null
+        val xctestHost = driverAddress ?: defaultXctestHost
         val iOSDriverConfig = when (deviceType) {
             Device.DeviceType.REAL -> {
                 val maestroDirectory = Paths.get(System.getProperty("user.home"), ".maestro")
-                val driverPath = maestroDirectory.resolve("maestro-iphoneos-driver-build").resolve("driver-iphoneos")
-                    .resolve("Build").resolve("Products")
                 IOSDriverConfig(
                     prebuiltRunner = false,
-                    sourceDirectory = driverPath.pathString,
+                    sourceDirectory = platform.productsDirectory(maestroDirectory).pathString,
                     context = Context.CLI,
-                    snapshotKeyHonorModalViews = platformConfiguration?.ios?.snapshotKeyHonorModalViews
+                    snapshotKeyHonorModalViews = platformConfiguration?.ios?.snapshotKeyHonorModalViews,
+                    platform = platform,
                 )
             }
             Device.DeviceType.SIMULATOR -> {
                 IOSDriverConfig(
                     prebuiltRunner = false,
-                    sourceDirectory =  "driver-iPhoneSimulator",
+                    sourceDirectory = platform.simulatorDriverDirectory,
                     context = Context.CLI,
-                    snapshotKeyHonorModalViews = platformConfiguration?.ios?.snapshotKeyHonorModalViews
+                    snapshotKeyHonorModalViews = platformConfiguration?.ios?.snapshotKeyHonorModalViews,
+                    platform = platform,
                 )
             }
              else -> throw UnsupportedOperationException("Unsupported device type $deviceType for iOS platform")
@@ -390,15 +409,12 @@ object MaestroSessionManager {
 
         val tempFileHandler = TempFileHandler()
         val deviceController = when (deviceType) {
-            Device.DeviceType.REAL -> {
-                val device = util.LocalIOSDevice().listDeviceViaDeviceCtl(deviceId)
-                val deviceCtlDevice = DeviceControlIOSDevice(deviceId = device.identifier)
-                deviceCtlDevice
-            }
+            Device.DeviceType.REAL -> DeviceControlIOSDevice(deviceId = realDevice.identifier)
             Device.DeviceType.SIMULATOR -> {
                 val simctlIOSDevice = SimctlIOSDevice(
                     deviceId = deviceId,
-                    tempFileHandler = tempFileHandler
+                    tempFileHandler = tempFileHandler,
+                    isTvOS = platform == ApplePlatform.TVOS,
                 )
                 simctlIOSDevice
             }
@@ -407,7 +423,8 @@ object MaestroSessionManager {
 
         val xcTestInstaller = LocalXCTestInstaller(
             deviceId = deviceId,
-            host = defaultXctestHost,
+            host = xctestHost,
+            driverListenAddress = driverAddress,
             defaultPort = driverHostPort ?: defaultXcTestPort,
             reinstallDriver = reinstallDriver,
             deviceType = iOSDeviceType,
@@ -419,7 +436,7 @@ object MaestroSessionManager {
 
         val xcTestDriverClient = XCTestDriverClient(
             installer = xcTestInstaller,
-            client = XCTestClient(defaultXctestHost, driverHostPort ?: defaultXcTestPort),
+            client = XCTestClient(xctestHost, driverHostPort ?: defaultXcTestPort),
             reinstallDriver = reinstallDriver,
         )
 

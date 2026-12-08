@@ -54,6 +54,10 @@ interface Driver {
 
     fun pressKey(code: KeyCode)
 
+    fun pressKey(code: KeyCode, durationMs: Long?) {
+        pressKey(code)
+    }
+
     fun contentDescriptor(excludeKeyboardElements: Boolean = false): TreeNode
 
     fun scrollVertical()

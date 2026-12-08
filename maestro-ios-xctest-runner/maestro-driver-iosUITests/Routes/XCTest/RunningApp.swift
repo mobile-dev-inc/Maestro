@@ -4,7 +4,11 @@ import os
 
 struct RunningApp {
     
+    #if os(tvOS)
+    static let springboardBundleId = "com.apple.HeadBoard"
+    #else
     static let springboardBundleId = "com.apple.springboard"
+    #endif
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier!,
         category: String(describing: Self.self)

@@ -7,17 +7,24 @@ import maestro.utils.Metrics
 import maestro.utils.MetricsProvider
 import maestro.utils.TempFileHandler
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.slf4j.LoggerFactory
+import util.ApplePlatform
 import util.IOSDeviceType
 import util.LocalIOSDeviceController
 import util.LocalSimulatorUtils
 import util.XCRunnerCLIUtils
+import util.XCTEST_LOG_DATE_FORMAT
+import util.xctestLogFile
 import xcuitest.XCTestClient
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
 import kotlin.time.Duration.Companion.seconds
@@ -25,6 +32,7 @@ import kotlin.time.Duration.Companion.seconds
 class LocalXCTestInstaller(
     private val deviceId: String,
     private val host: String = "127.0.0.1",
+    private val driverListenAddress: String? = null,
     private val deviceType: IOSDeviceType,
     private val defaultPort: Int,
     private val metricsProvider: Metrics = MetricsProvider.getInstance(),
@@ -56,10 +64,13 @@ class LocalXCTestInstaller(
         target = tempDir.toPath(),
         context = iOSDriverConfig.context,
         deviceType = deviceType,
+        platform = iOSDriverConfig.platform,
     )
     private val xcRunnerCLIUtils = XCRunnerCLIUtils(tempFileHandler)
 
     private var xcTestProcess: Process? = null
+    private var xcTestLogFile: File? = null
+    private val dateFormatter by lazy { DateTimeFormatter.ofPattern(XCTEST_LOG_DATE_FORMAT) }
 
     override fun uninstall(): Boolean {
         return metrics.measured("operation", mapOf("command" to "uninstall")) {
@@ -126,7 +137,28 @@ class LocalXCTestInstaller(
 
             while (System.currentTimeMillis() - startTime < getStartupTimeout()) {
                 runCatching {
-                    if (isChannelAlive()) return@measured XCTestClient(host, defaultPort)
+                    if (isChannelAlive()) {
+                        if (iOSDriverConfig.platform == ApplePlatform.TVOS && deviceType == IOSDeviceType.SIMULATOR) {
+                            runCatching { pressButtonHome() }
+                                .onFailure { logger.warn("Could not navigate to tvOS home screen", it) }
+                        }
+                        return@measured XCTestClient(host, defaultPort)
+                    }
+                }
+                val process = xcTestProcess
+                if (process != null && !process.isAlive) {
+                    val exitCode = process.exitValue()
+                    val logTail = xcTestLogFile
+                        ?.takeIf { it.exists() }
+                        ?.readLines()
+                        ?.takeLast(20)
+                        ?.joinToString("\n")
+                        ?.takeIf { it.isNotBlank() }
+                    val logHint = xcTestLogFile?.let { " See log: ${it.absolutePath}" } ?: ""
+                    val details = logTail?.let { "\n$it" } ?: ""
+                    throw IOSDriverTimeoutException(
+                        "XCUITest runner process exited prematurely with code $exitCode.$logHint$details"
+                    )
                 }
                 Thread.sleep(500)
             }
@@ -157,12 +189,30 @@ class LocalXCTestInstaller(
         return result
     }
 
+    private fun pressButtonHome() {
+        val url = HttpUrl.Builder()
+            .scheme("http")
+            .host(host)
+            .port(defaultPort)
+            .addPathSegment("pressButton")
+            .build()
+
+        val body = """{"button":"home"}""".toRequestBody("application/json; charset=utf-8".toMediaType())
+
+        val request = Request.Builder()
+            .url(url)
+            .post(body)
+            .build()
+
+        httpClient.newCall(request).execute().close()
+    }
+
     private fun xcTestDriverStatusCheck(): Boolean {
         logger.info("[Start] Perform XCUITest driver status check on $deviceId")
         fun xctestAPIBuilder(pathSegment: String): HttpUrl.Builder {
             return HttpUrl.Builder()
                 .scheme("http")
-                .host("127.0.0.1")
+                .host(host)
                 .addPathSegment(pathSegment)
                 .port(defaultPort)
         }
@@ -203,14 +253,28 @@ class LocalXCTestInstaller(
             logger.info("Installing pre built driver without xcodebuild")
             installPrebuiltRunner(deviceId, buildProducts.uiRunnerPath)
         } else {
+            if (deviceType == IOSDeviceType.REAL && iOSDriverConfig.platform == ApplePlatform.TVOS) {
+                buildProducts.hostAppPath?.let { hostApp ->
+                    logger.info("Pre-installing tvOS driver host app ${hostApp.name} on $deviceId")
+                    runCatching {
+                        LocalIOSDeviceController.install(deviceId, hostApp.toPath())
+                    }.onFailure {
+                        logger.warn("Failed to pre-install tvOS driver host app; continuing with xcodebuild", it)
+                    }
+                }
+            }
             logger.info("Installing driver with xcodebuild")
             logger.info("[Start] Running XcUITest with `xcodebuild test-without-building` with $defaultPort and config: $iOSDriverConfig")
+            val logFile = xctestLogFile(logsDir, dateFormatter.format(LocalDateTime.now()))
+            xcTestLogFile = logFile
             xcTestProcess = xcRunnerCLIUtils.runXcTestWithoutBuild(
                 deviceId = this.deviceId,
                 xcTestRunFilePath = buildProducts.xctestRunPath.absolutePath,
+                listenAddress = driverListenAddress,
                 port = defaultPort,
                 snapshotKeyHonorModalViews = iOSDriverConfig.snapshotKeyHonorModalViews,
                 logsDir = logsDir,
+                outputFile = logFile,
             )
             logger.info("[Done] Running XcUITest with `xcodebuild test-without-building`")
         }
@@ -259,7 +323,8 @@ class LocalXCTestInstaller(
         val prebuiltRunner: Boolean,
         val sourceDirectory: String,
         val context: Context,
-        val snapshotKeyHonorModalViews: Boolean?
+        val snapshotKeyHonorModalViews: Boolean?,
+        val platform: ApplePlatform = ApplePlatform.IOS,
     )
 
     companion object {

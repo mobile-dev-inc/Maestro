@@ -175,13 +175,17 @@ open class FakeDriver : Driver {
     }
 
     override fun pressKey(code: KeyCode) {
+        pressKey(code, durationMs = null)
+    }
+
+    override fun pressKey(code: KeyCode, durationMs: Long?) {
         ensureOpen()
 
         if (code == KeyCode.BACKSPACE) {
             currentText = currentText.dropLast(1)
         }
 
-        events += Event.PressKey(code)
+        events += Event.PressKey(code, durationMs)
     }
 
     override fun contentDescriptor(excludeKeyboardElements: Boolean): TreeNode {
@@ -525,6 +529,7 @@ open class FakeDriver : Driver {
 
         data class PressKey(
             val code: KeyCode,
+            val durationMs: Long? = null,
         ) : Event()
 
         data class SetOrientation(

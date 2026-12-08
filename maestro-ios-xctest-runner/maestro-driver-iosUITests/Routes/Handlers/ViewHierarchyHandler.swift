@@ -6,7 +6,12 @@ import MaestroDriverLib
 @MainActor
 struct ViewHierarchyHandler: HTTPHandler {
 
-    private let springboardApplication = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    #if os(tvOS)
+    private static let homescreenBundleId = "com.apple.HeadBoard"
+    #else
+    private static let homescreenBundleId = "com.apple.springboard"
+    #endif
+    private let homescreenApplication = XCUIApplication(bundleIdentifier: ViewHierarchyHandler.homescreenBundleId)
     private let snapshotMaxDepth = 60
     private let piecesTimeBudget: TimeInterval = 20
     private let pieceRetries = 2
@@ -24,10 +29,10 @@ struct ViewHierarchyHandler: HTTPHandler {
         do {
             let foregroundApp = RunningApp.getForegroundApp()
             guard let foregroundApp = foregroundApp else {
-                NSLog("No foreground app found returning springboard app hierarchy")
-                let springboardHierarchy = try elementHierarchy(xcuiElement: springboardApplication)
-                let springBoardViewHierarchy = ViewHierarchy.init(axElement: springboardHierarchy, depth: springboardHierarchy.depth())
-                let body = try JSONEncoder().encode(springBoardViewHierarchy)
+                NSLog("No foreground app found returning homescreen app hierarchy")
+                let homescreenHierarchy = try elementHierarchy(xcuiElement: homescreenApplication)
+                let homescreenViewHierarchy = ViewHierarchy.init(axElement: homescreenHierarchy, depth: homescreenHierarchy.depth())
+                let body = try JSONEncoder().encode(homescreenViewHierarchy)
                 return HTTPResponse(statusCode: .ok, body: body)
             }
             NSLog("[Start] View hierarchy snapshot for \(foregroundApp)")
@@ -53,26 +58,44 @@ struct ViewHierarchyHandler: HTTPHandler {
         var foregroundApp = foregroundApp
         if foregroundApp.bundleID == "com.apple.DocumentManager.DockFolderViewService" {
             NSLog("DockFolderViewService detected as foreground, using SpringBoard hierarchy instead")
-            foregroundApp = springboardApplication
+            foregroundApp = homescreenApplication
         }
         let appHierarchy = try getHierarchyWithFallback(foregroundApp)
         await SystemPermissionHelper.handleSystemPermissionAlertIfNeeded(appHierarchy: appHierarchy, foregroundApp: foregroundApp)
                 
+        // tvOS has no status bar, and a physical Apple TV's home screen answers
+        // only while it is in the foreground, failing the whole request otherwise.
+        #if os(tvOS)
+        let statusBars: [AXElement] = []
+        #else
         let statusBars = logger.measure(message: "Fetch status bar hierarchy") {
-            fullStatusBars(springboardApplication)
+            fullStatusBars(homescreenApplication)
         } ?? []
+        #endif
         
-        // Fetch Safari WebView hierarchy for iOS 26+ (runs in separate SafariViewService process)
-        let safariWebViewHierarchy = logger.measure(message: "Fetch Safari WebView hierarchy") {
+        // Fetch Safari WebView hierarchy for iOS 26+ (runs in separate SafariViewService process). Skip on tvOS.
+        #if os(tvOS)
+        let safariWebViewHierarchy: AXElement? = nil
+        #else
+        let safariWebViewHierarchy: AXElement? = logger.measure(message: "Fetch Safari WebView hierarchy") {
             getSafariWebViewHierarchy()
         }
+        #endif
 
-        // Fetch UI hosted from extension processes on iOS 26+ (e.g. the photo library picker)
+        // Fetch UI hosted from extension processes on iOS 26+ (e.g. the photo library picker). Skip on tvOS.
+        #if os(tvOS)
+        let hostedExtensionHierarchies: [AXElement] = []
+        #else
         let hostedExtensionHierarchies = logger.measure(message: "Fetch hosted extension hierarchy") {
             getHostedExtensionHierarchies(appHierarchy: appHierarchy)
         }
+        #endif
 
-        let deviceFrame = springboardApplication.frame
+        #if os(tvOS)
+        let deviceFrame = foregroundApp.frame
+        #else
+        let deviceFrame = homescreenApplication.frame
+        #endif
         let deviceAxFrame = [
             "X": Double(deviceFrame.minX),
             "Y": Double(deviceFrame.minY),

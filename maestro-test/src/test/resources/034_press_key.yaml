@@ -29,4 +29,13 @@ appId: com.example.app
 - pressKey: TV Input HDMI 1
 - pressKey: TV Input HDMI 2
 - pressKey: TV Input HDMI 3
+- pressKey: Remote Page Up
+- pressKey: Remote Page Down
+- pressKey: Remote Guide
+- pressKey: Remote TV Provider
+- pressKey: Remote 123
+- pressKey: Remote Four Colors
+- pressKey:
+    key: Remote Dpad Center
+    duration: 1500
 

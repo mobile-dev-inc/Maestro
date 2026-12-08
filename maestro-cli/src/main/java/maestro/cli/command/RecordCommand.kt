@@ -168,8 +168,13 @@ class RecordCommand : Callable<Int> {
                 lateinit var recordingStartedAt: Instant
                 lateinit var recordingStoppedAt: Instant
                 val exitCode = screenRecording.sink().use { out ->
-                    val recording = checkNotNull(runBlocking { maestro.startScreenRecording(out) }) {
-                        "Screen recording is already in progress on this device session"
+                    val recording = try {
+                        checkNotNull(runBlocking { maestro.startScreenRecording(out) }) {
+                            "Screen recording is already in progress on this device session"
+                        }
+                    } catch (e: UnsupportedOperationException) {
+                        // recording is the entire point of this command, so don't degrade
+                        throw CliError("\"maestro record\" needs a device that can record video: ${e.message}")
                     }
                     recordingStartedAt = recording.startedAt
                     recording.use {

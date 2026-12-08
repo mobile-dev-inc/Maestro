@@ -4,6 +4,7 @@ import maestro.utils.TempFileHandler
 import com.hominux.compress4j.ExtractionLimits
 import com.hominux.compress4j.archivers.zip.ZipArchiveExtractor
 import org.slf4j.LoggerFactory
+import util.ApplePlatform
 import util.IOSDeviceType
 import java.io.File
 import java.io.FileNotFoundException
@@ -18,7 +19,11 @@ import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.isRegularFile
 
-data class BuildProducts(val xctestRunPath: File, val uiRunnerPath: File)
+data class BuildProducts(
+    val xctestRunPath: File,
+    val uiRunnerPath: File,
+    val hostAppPath: File? = null,
+)
 
 enum class Context {
     CLI,
@@ -29,6 +34,7 @@ class IOSBuildProductsExtractor(
     private val target: Path,
     private val context: Context,
     private val deviceType: IOSDeviceType,
+    private val platform: ApplePlatform = ApplePlatform.IOS,
 ) {
 
     companion object {
@@ -40,23 +46,25 @@ class IOSBuildProductsExtractor(
         writeBuildProducts(sourceDirectory)
         LOGGER.info("[Done] Writing build products")
 
-        LOGGER.info("[Start] Writing maestro-driver-iosUITests-Runner app")
-        extractZipToApp("maestro-driver-iosUITests-Runner.zip")
-        LOGGER.info("[Done] Writing maestro-driver-iosUITests-Runner app")
+        LOGGER.info("[Start] Writing ${platform.runnerZip} app")
+        extractZipToApp(platform.runnerZip)
+        LOGGER.info("[Done] Writing ${platform.runnerZip} app")
 
-        LOGGER.info("[Start] Writing maestro-driver-ios app")
-        extractZipToApp("maestro-driver-ios.zip")
-        LOGGER.info("[Done] Writing maestro-driver-ios app")
+        LOGGER.info("[Start] Writing ${platform.hostZip} app")
+        extractZipToApp(platform.hostZip)
+        LOGGER.info("[Done] Writing ${platform.hostZip} app")
 
         val targetFile = target.toFile()
         val xctestRun = targetFile.walkTopDown().firstOrNull { it.extension == "xctestrun" }
             ?: throw FileNotFoundException("xctestrun config does not exist")
-        val uiRunner = targetFile.walkTopDown().firstOrNull { it.name == "maestro-driver-iosUITests-Runner.app" }
-            ?: throw FileNotFoundException("ui test runner does not exist")
+        val uiRunner = targetFile.walkTopDown().firstOrNull { it.name == platform.runnerAppName }
+            ?: throw FileNotFoundException("ui test runner does not exist: ${platform.runnerAppName}")
+        val hostApp = targetFile.walkTopDown().firstOrNull { it.name == platform.hostAppName }
 
         return BuildProducts(
             xctestRunPath = xctestRun,
-            uiRunnerPath = uiRunner
+            uiRunnerPath = uiRunner,
+            hostAppPath = hostApp,
         )
     }
 

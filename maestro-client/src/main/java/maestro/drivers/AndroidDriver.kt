@@ -318,6 +318,12 @@ class AndroidDriver(
                 KeyCode.TV_INPUT_HDMI_1 -> 243
                 KeyCode.TV_INPUT_HDMI_2 -> 244
                 KeyCode.TV_INPUT_HDMI_3 -> 245
+                KeyCode.REMOTE_PAGE_UP -> 92
+                KeyCode.REMOTE_PAGE_DOWN -> 93
+                KeyCode.REMOTE_GUIDE -> 172
+                KeyCode.REMOTE_TV_PROVIDER,
+                KeyCode.REMOTE_ONE_TWO_THREE,
+                KeyCode.REMOTE_FOUR_COLORS -> return@measured
             }
 
             shell("input keyevent $intCode")

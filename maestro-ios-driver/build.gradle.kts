@@ -71,6 +71,8 @@ tasks.register<Exec>("buildIosDriver") {
         .withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.dir(projectDir.resolve("src/main/resources/driver-iPhoneSimulator"))
         .withPropertyName("iosSimulatorDriver")
+    outputs.dir(projectDir.resolve("src/main/resources/driver-appletvSimulator"))
+        .withPropertyName("tvosSimulatorDriver")
     outputs.dir(projectDir.resolve("src/main/resources/driver-iphoneos"))
         .withPropertyName("iosDeviceDriver")
 
