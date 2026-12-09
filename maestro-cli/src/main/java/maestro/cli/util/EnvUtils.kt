@@ -13,6 +13,16 @@ import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
+/**
+ * Returns [raw] trimmed if it is safe to send as an HTTP header value (every character printable
+ * ASCII, 0x21..0x7E), or null if it is null, blank, or contains anything else.
+ */
+internal fun sanitizeGhActionVersion(raw: String?): String? {
+    val trimmed = raw?.trim() ?: return null
+    if (trimmed.isEmpty()) return null
+    return trimmed.takeIf { v -> v.all { it.code in 0x21..0x7E } }
+}
+
 object EnvUtils {
     private const val PROD_API_URL = "https://api.copilot.mobile.dev"
 
@@ -33,9 +43,9 @@ object EnvUtils {
     val BASE_API_URL: String
         get() = System.getenv("MAESTRO_API_URL") ?: PROD_API_URL
 
-    /** Version of the GitHub Action driving this upload, if any. Blank counts as unset. */
+    /** Version of the GitHub Action driving this upload, if any. Blank or unsafe values count as unset. */
     val ghActionVersion: String?
-        get() = System.getenv("MAESTRO_GH_ACTION_VERSION")?.takeIf { it.isNotBlank() }
+        get() = sanitizeGhActionVersion(System.getenv("MAESTRO_GH_ACTION_VERSION"))
 
     fun xdgStateHome(): Path {
         if (System.getenv("XDG_STATE_HOME") != null) {
