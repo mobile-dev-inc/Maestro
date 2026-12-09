@@ -103,16 +103,12 @@ class ApiClientUploadRequestTest {
     }
 
     @Test
-    fun `ghActionVersion is sent as X-GH-ACTION-VERSION`() {
-        upload(ghActionVersion = "4")
+    fun `X-GH-ACTION-VERSION is sent only when a version is given`() {
+        upload(ghActionVersion = "4.1.2")
+        assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isEqualTo("4.1.2")
 
-        assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isEqualTo("4")
-    }
-
-    @Test
-    fun `no ghActionVersion sends no header`() {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(UPLOAD_RESPONSE))
         upload(ghActionVersion = null)
-
         assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isNull()
     }
 
