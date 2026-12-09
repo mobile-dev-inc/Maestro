@@ -103,6 +103,20 @@ class ApiClientUploadRequestTest {
     }
 
     @Test
+    fun `ghActionVersion is sent as X-GH-ACTION-VERSION`() {
+        upload(ghActionVersion = "4")
+
+        assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isEqualTo("4")
+    }
+
+    @Test
+    fun `no ghActionVersion sends no header`() {
+        upload(ghActionVersion = null)
+
+        assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isNull()
+    }
+
+    @Test
     fun `upload warnings are read from the response, and are empty when the backend sends none`() {
         assertThat(upload().warnings).containsExactly("iOS-16-4 is deprecated")
 
@@ -110,7 +124,7 @@ class ApiClientUploadRequestTest {
         assertThat(upload().warnings).isEmpty()
     }
 
-    private fun upload(deviceOs: String? = null, deviceSpec: DeviceSpec? = null, priority: UploadPriority? = null): UploadResponse {
+    private fun upload(deviceOs: String? = null, deviceSpec: DeviceSpec? = null, priority: UploadPriority? = null, ghActionVersion: String? = null): UploadResponse {
         val workspaceZip = tempDir.resolve("workspace.zip").apply { writeText("not really a zip") }
 
         return ApiClient(server.url("/").toString().trimEnd('/')).upload(
@@ -131,6 +145,7 @@ class ApiClientUploadRequestTest {
             deviceOs = deviceOs,
             deviceSpec = deviceSpec,
             priority = priority,
+            ghActionVersion = ghActionVersion,
         )
     }
 

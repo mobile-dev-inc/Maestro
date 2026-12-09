@@ -33,6 +33,10 @@ object EnvUtils {
     val BASE_API_URL: String
         get() = System.getenv("MAESTRO_API_URL") ?: PROD_API_URL
 
+    /** Version of the GitHub Action driving this upload, if any. Blank counts as unset. */
+    val ghActionVersion: String?
+        get() = System.getenv("MAESTRO_GH_ACTION_VERSION")?.takeIf { it.isNotBlank() }
+
     fun xdgStateHome(): Path {
         if (System.getenv("XDG_STATE_HOME") != null) {
             return Paths.get(System.getenv("XDG_STATE_HOME"), "maestro")
