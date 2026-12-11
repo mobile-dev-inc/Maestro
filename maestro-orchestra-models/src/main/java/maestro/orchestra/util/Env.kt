@@ -104,10 +104,6 @@ object Env {
         "MAESTRO_SHARD_INDEX",
     )
 
-    /**
-     * Maestro's own authentication credentials that must never be auto-injected
-     * into flow variables from the shell environment.
-     */
     private val SENSITIVE_SHELL_ENV_VARS = setOf(
         "MAESTRO_CLOUD_API_KEY",
     )
