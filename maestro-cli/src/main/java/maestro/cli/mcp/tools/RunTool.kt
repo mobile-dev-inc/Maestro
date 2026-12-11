@@ -150,7 +150,7 @@ object RunTool {
         required = listOf("device_id"),
     )
 
-    private fun runInline(
+    internal fun runInline(
         deviceId: String,
         orchestra: Orchestra,
         yaml: String,
@@ -169,7 +169,7 @@ object RunTool {
                     put("device_id", deviceId)
                     put("commands_executed", commands.size)
                     put("message", "Flow executed successfully")
-                    if (envWithShell.isNotEmpty()) putEnv("env_vars", envWithShell)
+                    if (env.isNotEmpty()) putEnv("env_vars", env)
                 },
                 success = true,
             )
@@ -178,7 +178,7 @@ object RunTool {
         }
     }
 
-    private fun runPlan(
+    internal fun runPlan(
         deviceId: String,
         orchestra: Orchestra,
         plan: ExecutionPlan,
@@ -226,7 +226,7 @@ object RunTool {
                     }
                 }
             }
-            if (envWithShell.isNotEmpty()) putEnv("env_vars", envWithShell)
+            if (env.isNotEmpty()) putEnv("env_vars", env)
             put(
                 "message",
                 if (allOk) "All flows executed successfully" else "Some flows failed to execute",
@@ -281,7 +281,7 @@ object RunTool {
     private fun errorResult(message: String): CallToolResult =
         CallToolResult(content = listOf(TextContent(message)), isError = true)
 
-    private data class RunResult(val payload: JsonObject, val success: Boolean)
+    internal data class RunResult(val payload: JsonObject, val success: Boolean)
 
     private sealed interface Executable {
         data class Inline(val yaml: String) : Executable
