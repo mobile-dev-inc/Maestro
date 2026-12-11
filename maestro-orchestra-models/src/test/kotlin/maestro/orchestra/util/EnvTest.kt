@@ -120,6 +120,26 @@ class EnvTest {
     }
 
     @Test
+    fun `withInjectedShellEnvVars excludes MAESTRO_CLOUD_API_KEY and shard vars from shell`() {
+        val shellEnv = mapOf(
+            "MAESTRO_CLOUD_API_KEY" to "secret-cloud-key",
+            "MAESTRO_SHARD_ID" to "3",
+            "MAESTRO_SHARD_INDEX" to "2",
+            "MAESTRO_APP_ENV" to "staging",
+            "MAESTRO_EMPTY" to "",
+            "MAESTRO_OVERRIDE" to "from-shell",
+            "UNRELATED" to "ignored",
+        )
+
+        val env = mapOf("MAESTRO_OVERRIDE" to "from-caller").withInjectedShellEnvVars(shellEnv)
+
+        assertThat(env).containsExactly(
+            "MAESTRO_OVERRIDE", "from-caller",
+            "MAESTRO_APP_ENV", "staging",
+        )
+    }
+
+    @Test
     fun `withEnv does not affect empty env`() {
         val commands = emptyList<MaestroCommand>()
 

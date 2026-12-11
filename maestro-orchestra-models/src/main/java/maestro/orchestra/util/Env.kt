@@ -104,14 +104,33 @@ object Env {
         "MAESTRO_SHARD_INDEX",
     )
 
-    fun Map<String, String>.withInjectedShellEnvVars(): Map<String, String> = this +
-        System.getenv()
-            .filterKeys {
-                it.startsWith("MAESTRO_") &&
-                    this.containsKey(it).not() &&
-                    it !in INTERNAL_ONLY_ENV_VARS
+    /**
+     * Maestro's own authentication credentials that must never be auto-injected
+     * into flow variables from the shell environment.
+     */
+    private val SENSITIVE_SHELL_ENV_VARS = setOf(
+        "MAESTRO_CLOUD_API_KEY",
+    )
+
+    fun Map<String, String>.withInjectedShellEnvVars(): Map<String, String> =
+        withInjectedShellEnvVars(System.getenv())
+
+    internal fun Map<String, String>.withInjectedShellEnvVars(
+        shellEnv: Map<String, String?>,
+    ): Map<String, String> = buildMap {
+        putAll(this@withInjectedShellEnvVars)
+        shellEnv.forEach { (key, value) ->
+            if (
+                key.startsWith("MAESTRO_") &&
+                !containsKey(key) &&
+                key !in INTERNAL_ONLY_ENV_VARS &&
+                key !in SENSITIVE_SHELL_ENV_VARS &&
+                !value.isNullOrEmpty()
+            ) {
+                put(key, value)
             }
-            .filterValues { it != null && it.isNotEmpty() }
+        }
+    }
 
     fun Map<String, String>.withDefaultEnvVars(
         flowFile: File? = null,
