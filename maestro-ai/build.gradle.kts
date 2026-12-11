@@ -12,9 +12,15 @@ dependencies {
     api(libs.log4j.core)
 
     api(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.okhttp)
+    implementation(libs.square.okhttp)
     implementation(libs.ktor.serial.json)
     implementation(libs.ktor.client.content.negotiation)
+
+    testImplementation(libs.junit.jupiter.api)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+    testImplementation(libs.google.truth)
+    testImplementation(libs.square.mock.server)
 }
 
 java {
@@ -32,4 +38,8 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
     compilerOptions {
         freeCompilerArgs.addAll("-Xjdk-release=17")
     }
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform()
 }
