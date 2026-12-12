@@ -6,4 +6,5 @@
 
 # Stands in for a binary in UnpackerTest, which expects its exact bytes
 maestro-2/src/test/resources/unpacker/fixture.txt    -text
+maestro-cli/src/test/resources/unpacker/fixture.txt  -text
 

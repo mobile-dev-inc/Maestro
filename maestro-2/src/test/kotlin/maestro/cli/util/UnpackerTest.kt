@@ -28,19 +28,6 @@ class UnpackerTest {
         }
     }
 
-    @Test
-    fun `unpackTree closes target streams before replacing existing files`() {
-        val target = tempDir.resolve("fixture.txt").toFile()
-        for (content in listOf("", "simulator binary fixture\n")) {
-            target.writeText(content)
-
-            Unpacker.unpackTree("unpacker", tempDir.toFile())
-
-            assertThat(target.readText()).isEqualTo("simulator binary fixture\n")
-            assertNoOpenStreams(target)
-        }
-    }
-
     private fun assertNoOpenStreams(file: File) {
         val descriptors = Path.of("/proc/self/fd")
         if (!Files.isDirectory(descriptors)) return

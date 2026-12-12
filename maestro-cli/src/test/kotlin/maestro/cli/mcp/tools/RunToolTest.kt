@@ -11,10 +11,22 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import maestro.cli.mcp.McpMaestroSessionManager
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import maestro.cli.engine.EngineApi
+import maestro.cli.util.WorkingDirectory
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class RunToolTest {
+
+    private val workingDirectory = WorkingDirectory.baseDir
+
+    @AfterEach
+    fun restoreWorkingDirectory() {
+        WorkingDirectory.baseDir = workingDirectory
+    }
 
     @Test
     fun `parse accepts inline yaml mode`() {
@@ -163,12 +175,61 @@ class RunToolTest {
     fun `handle returns error result when args are invalid`() {
         val result = RunTool.handle(
             CallToolRequest(CallToolRequestParams(name = "run", arguments = buildArgs { put("yaml", "- tapOn: x") })),
-            McpMaestroSessionManager(),
+            EngineApi { error("invalid arguments must not reach the engine") },
         )
 
         assertThat(result.isError).isTrue()
         val text = (result.content.single() as TextContent).text
         assertThat(text).contains("device_id")
+    }
+
+    @Test
+    fun `the engine is asked to run inline yaml as it was given`() {
+        val request = RunTool.engineRequest(
+            expectParseSuccess(
+                buildArgs {
+                    put("device_id", "device-1")
+                    put("yaml", "- tapOn: Search")
+                    putJsonObject("env") { put("APP_ID", "com.example.app") }
+                }
+            )
+        )
+
+        assertThat(request.toString())
+            .isEqualTo("""{"device":"device-1","yaml":"- tapOn: Search","env":{"APP_ID":"com.example.app"}}""")
+    }
+
+    @Test
+    fun `the engine is given files and directories resolved in the working directory`() {
+        WorkingDirectory.baseDir = File("/work/space")
+        val absolute = File("/elsewhere/flow.yaml").absolutePath
+
+        val files = RunTool.engineRequest(
+            expectParseSuccess(
+                buildArgs {
+                    put("device_id", "device-1")
+                    putJsonArray("files") {
+                        add("flows/login.yaml")
+                        add(absolute)
+                    }
+                }
+            )
+        )
+        val dir = RunTool.engineRequest(
+            expectParseSuccess(
+                buildArgs {
+                    put("device_id", "device-1")
+                    put("dir", "flows")
+                    putJsonArray("include_tags") { add("smoke") }
+                }
+            )
+        )
+
+        assertThat(files.getValue("files").jsonArray.map { it.jsonPrimitive.content })
+            .containsExactly(File("/work/space/flows/login.yaml").absolutePath, absolute).inOrder()
+        assertThat(dir.getValue("dir").jsonPrimitive.content).isEqualTo(File("/work/space/flows").absolutePath)
+        assertThat(dir.getValue("include_tags").jsonArray.map { it.jsonPrimitive.content }).containsExactly("smoke")
+        assertThat(dir.getValue("exclude_tags").jsonArray).isEmpty()
     }
 
     private fun expectParseSuccess(arguments: JsonObject): RunToolArgs {

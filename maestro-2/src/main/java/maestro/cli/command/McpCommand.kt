@@ -1,12 +1,14 @@
 package maestro.cli.command
 
+import maestro.cli.CliError
 import picocli.CommandLine
 import java.util.concurrent.Callable
-import maestro.cli.mcp.runMaestroMcpServer
-import maestro.cli.mcp.viewer.McpViewerServer
-import java.io.File
-import maestro.cli.util.WorkingDirectory
 
+/**
+ * `maestro mcp` as the engine's command list shows it. The MCP server itself runs in the maestro client, which
+ * never passes that invocation on. This is reached only when the engine is started on its own, or when `mcp`
+ * comes after an option that the client does not know.
+ */
 @CommandLine.Command(
     name = "mcp",
     description = [
@@ -14,40 +16,13 @@ import maestro.cli.util.WorkingDirectory
     ],
 )
 class McpCommand : Callable<Int> {
-    @CommandLine.Option(
-        names = ["--working-dir"],
-        description = ["Base working directory for resolving files"]
-    )
-    private var workingDir: File? = null
 
-    @CommandLine.Option(
-        names = ["--no-viewer"],
-        description = ["Do not start the Maestro Viewer HTTP server."]
-    )
-    private var noViewer: Boolean = false
-
-    @CommandLine.Option(
-        names = ["--viewer-port"],
-        description = ["Port for the Maestro Viewer HTTP server. Defaults to a free local port."]
-    )
-    private var viewerPort: Int? = null
+    @CommandLine.Unmatched
+    private var options: MutableList<String> = mutableListOf()
 
     override fun call(): Int {
-        if (workingDir != null) {
-            WorkingDirectory.baseDir = workingDir!!.absoluteFile
-        }
-
-        val viewer = if (noViewer) {
-            null
-        } else {
-            McpViewerServer.start(viewerPort)
-        }
-
-        try {
-            runMaestroMcpServer(viewerUrl = viewer?.let { "http://127.0.0.1:${it.port}/" })
-        } finally {
-            viewer?.close()
-        }
-        return 0
+        throw CliError(
+            "The MCP server cannot be started this way. Run it as: maestro mcp [--no-viewer] [--viewer-port=<viewerPort>] [--working-dir=<workingDir>]"
+        )
     }
 }

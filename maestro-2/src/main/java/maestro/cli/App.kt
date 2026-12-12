@@ -41,7 +41,6 @@ import maestro.cli.command.StartDeviceCommand
 import maestro.cli.command.StudioCommand
 import maestro.cli.command.TestCommand
 import maestro.cli.insights.TestAnalysisManager
-import maestro.cli.mcp.claimMcpStdout
 import maestro.cli.update.Updates
 import maestro.cli.util.ChangeLogUtils
 import maestro.cli.view.box
@@ -136,11 +135,6 @@ private fun printVersion() {
 }
 
 fun main(args: Array<String>) {
-    // Must run before any other init: analytics notices, dependency banners, and
-    // kotlin-logging's first-load message will otherwise land on the MCP JSON-RPC
-    // channel and break the handshake for strict clients like Claude Desktop.
-    if (args.firstOrNull() == "mcp") claimMcpStdout()
-
     // Establish a consistent logging baseline for every command before any init
     // logging fires. Without this, commands that don't call TestDebugReporter.install()
     // fall back to log4j's default console-at-ERROR config and silently ignore the

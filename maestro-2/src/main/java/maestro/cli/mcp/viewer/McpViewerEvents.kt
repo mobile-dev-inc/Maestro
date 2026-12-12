@@ -1,8 +1,11 @@
 package maestro.cli.mcp.viewer
 
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonValue
+import maestro.device.Device
+import maestro.device.Platform
 import java.util.concurrent.atomic.AtomicReference
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -73,6 +76,31 @@ internal enum class DriverStatus(@JsonValue val wire: String) {
 }
 // Normalized [0, 1] coordinates within the device's screen.
 internal data class Point2D(val x: Double, val y: Double)
+
+// The subset of devices simulator-server can stream, plus the wire/CLI name for each.
+// Mirrors simulator-server's subcommands; using an enum keeps invalid combinations
+// (BROWSER, real iOS, etc.) unrepresentable at the call sites.
+internal enum class StreamDeviceType(@JsonValue val wire: String) {
+    ANDROID("android"),
+    ANDROID_DEVICE("android_device"),
+    IOS("ios"),
+    ;
+
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun fromWire(value: String): StreamDeviceType =
+            entries.firstOrNull { it.wire == value }
+                ?: throw IllegalArgumentException("Unknown StreamDeviceType: '$value'")
+
+        fun forConnected(device: Device.Connected): StreamDeviceType? = when {
+            device.platform == Platform.ANDROID && device.deviceType == Device.DeviceType.EMULATOR -> ANDROID
+            device.platform == Platform.ANDROID && device.deviceType == Device.DeviceType.REAL -> ANDROID_DEVICE
+            device.platform == Platform.IOS && device.deviceType == Device.DeviceType.SIMULATOR -> IOS
+            else -> null
+        }
+    }
+}
 
 internal object McpViewerEvents {
     private val publisher = AtomicReference<((ViewerEvent) -> Unit)?>(null)

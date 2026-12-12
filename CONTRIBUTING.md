@@ -153,8 +153,8 @@ If you made changes to the iOS XCUITest driver, rebuild it by running `./maestro
 
 | Module | Purpose |
 |--------|---------|
-| `maestro-cli` | The `maestro` command and its distribution. Starts the engine for each invocation |
-| `maestro-2` | Maestro 2 engine: user-facing commands and the MCP server |
+| `maestro-cli` | The `maestro` command and its distribution. Runs the MCP server, starts the engine for every other invocation |
+| `maestro-2` | Maestro 2 engine: user-facing commands, and the engine API that the MCP server calls |
 | `maestro-client` | `Maestro` class, `Driver` interface, core API |
 | `maestro-orchestra` | Flow execution, YAML parsing, scripting |
 | `maestro-orchestra-models` | Command data classes (serializable) |

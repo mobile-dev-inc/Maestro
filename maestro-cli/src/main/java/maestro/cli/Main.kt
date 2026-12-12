@@ -1,5 +1,6 @@
 package maestro.cli
 
+import maestro.cli.command.runClientCommand
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineProcess
 import java.nio.file.Path
@@ -9,8 +10,9 @@ import kotlin.system.exitProcess
 /**
  * The `maestro` command.
  *
- * It has no commands of its own yet: every invocation goes, as it was typed, to the Maestro 2 engine that is
- * installed with it, and the engine's exit code becomes this process's.
+ * It has one command of its own: `mcp`, the MCP server, which asks the engine for the work on devices. Every
+ * other invocation goes, as it was typed, to the Maestro 2 engine that is installed with it, and the engine's
+ * exit code becomes this process's.
  */
 fun main(args: Array<String>) {
     val engine = try {
@@ -19,7 +21,7 @@ fun main(args: Array<String>) {
         System.err.println(e.message)
         exitProcess(1)
     }
-    exitProcess(EngineProcess(engine).run(args.toList()))
+    exitProcess(runClientCommand(engine, args) ?: EngineProcess(engine).run(args.toList()))
 }
 
 /**

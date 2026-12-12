@@ -1,0 +1,137 @@
+package maestro.cli.engine;
+
+import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.Base64;
+import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
+
+/**
+ * Stands in for an engine's API in the client's tests. It answers each method with something fixed, and writes
+ * down what it was started with and asked. One class of plain Java, with no JSON library, so that a test can
+ * pack it into a jar of its own.
+ */
+public class FakeEngineApi {
+
+    private static final Pattern ID = Pattern.compile("\"id\":(\\d+)");
+    private static final Pattern METHOD = Pattern.compile("\"method\":\"([a-z_]+)\"");
+
+    private static PrintStream out;
+
+    public static void main(String[] args) throws Exception {
+        String report = System.getenv("FAKE_ENGINE_REPORT");
+        if (report != null) {
+            Properties started = new Properties();
+            started.setProperty("args", String.valueOf(args.length));
+            for (int i = 0; i < args.length; i++) {
+                started.setProperty("arg." + i, args[i]);
+            }
+            started.setProperty("cwd", System.getProperty("user.dir"));
+            try (OutputStream file = Files.newOutputStream(Paths.get(report))) {
+                started.store(file, null);
+            }
+        }
+
+        out = new PrintStream(System.out, true, "UTF-8");
+        // An engine is not expected to print anything but the API on stdout. A client has to cope when one does.
+        say("Fake engine, ready when you are");
+
+        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line;
+        while ((line = in.readLine()) != null) {
+            note("FAKE_ENGINE_REQUESTS", line + "\n");
+            answer(line);
+        }
+        note("FAKE_ENGINE_STOPPED", "stdin closed\n");
+    }
+
+    private static void answer(String request) throws Exception {
+        String id = find(ID, request);
+        String method = find(METHOD, request);
+        switch (method) {
+            case "devices":
+                result(id, "{\"devices\":["
+                    + "{\"device_id\":\"fake-1\",\"name\":\"Fake Phone\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":true},"
+                    + "{\"device_id\":\"fake-2\",\"name\":\"Fake Tablet\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false},"
+                    + "{\"device_id\":\"chromium\",\"name\":\"Chromium\",\"platform\":\"web\",\"type\":\"browser\",\"connected\":false}]}");
+                break;
+            case "hierarchy":
+                if (request.contains("\"device\":\"missing\"")) {
+                    error(id, "Failed to inspect screen: Device with id missing is not connected");
+                } else {
+                    result(id, "{\"hierarchy\":\"{\\\"elements\\\":[]}\"}");
+                }
+                break;
+            case "screenshot":
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                ImageIO.write(new BufferedImage(3000, 1500, BufferedImage.TYPE_INT_RGB), "png", png);
+                result(id, "{\"png\":\"" + Base64.getEncoder().encodeToString(png.toByteArray()) + "\"}");
+                break;
+            case "run":
+                say("{\"event\":\"viewer\",\"data\":{\"type\":\"maestro.flow_state\",\"commands\":"
+                    + "[{\"commandId\":\"1\",\"yaml\":\"- tapOn: Search\",\"depth\":0,\"status\":\"failed\",\"errorMessage\":\"not found\"}]}}");
+                result(id, "{\"success\":false,\"output\":{\"success\":false,\"device_id\":\"fake-1\",\"message\":\"Some flows failed to execute\"}}");
+                break;
+            case "cloud_tool":
+                if (request.contains("\"name\":\"describe_cloud_run\"")) {
+                    result(id, "{\"text\":\"run_id is required\",\"is_error\":true}");
+                } else {
+                    result(id, "{\"text\":\"{\\\"devices\\\":[]}\",\"is_error\":false}");
+                }
+                break;
+            case "slow":
+                // Answers once the test lets it, by making the file it named in FAKE_ENGINE_RELEASE.
+                new Thread(() -> {
+                    try {
+                        while (!Files.exists(Paths.get(System.getenv("FAKE_ENGINE_RELEASE")))) {
+                            Thread.sleep(20);
+                        }
+                        result(id, "{\"slow\":true}");
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }).start();
+                break;
+            case "exit":
+                System.exit(3);
+                break;
+            default:
+                error(id, "Unknown method: " + method);
+                break;
+        }
+    }
+
+    private static void result(String id, String result) {
+        say("{\"id\":" + id + ",\"result\":" + result + "}");
+    }
+
+    private static void error(String id, String message) {
+        say("{\"id\":" + id + ",\"error\":{\"message\":\"" + message + "\"}}");
+    }
+
+    private static synchronized void say(String line) {
+        out.println(line);
+    }
+
+    private static String find(Pattern pattern, String request) {
+        Matcher matcher = pattern.matcher(request);
+        return matcher.find() ? matcher.group(1) : "";
+    }
+
+    private static void note(String variable, String text) throws Exception {
+        String file = System.getenv(variable);
+        if (file != null) {
+            Files.write(Paths.get(file), text.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+    }
+}

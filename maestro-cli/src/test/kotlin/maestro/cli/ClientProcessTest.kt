@@ -57,6 +57,25 @@ class ClientProcessTest {
     }
 
     @Test
+    fun `an invocation that only mentions a command of the client's goes to the engine`() {
+        for (arguments in listOf(
+            listOf("test", "mcp", "--include-tags", "smoke"),
+            listOf("--device", "mcp", "test", "flow.yaml"),
+            listOf("--help", "mcp"),
+            listOf("--version", "mcp"),
+            listOf("--port", "not a number", "mcp"),
+            listOf("--no-such-option", "mcp"),
+            listOf("--", "mcp"),
+        )) {
+            val client = client(*arguments.toTypedArray())
+
+            assertThat(client.exitCode).isEqualTo(0)
+            assertThat(engineStarted().arguments).containsExactlyElementsIn(arguments).inOrder()
+            Files.delete(report)
+        }
+    }
+
+    @Test
     fun `the engine writes to the client's stdout and stderr`() {
         client("say", "hi")
 

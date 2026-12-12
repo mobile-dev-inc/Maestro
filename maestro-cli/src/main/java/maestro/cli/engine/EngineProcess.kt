@@ -1,11 +1,14 @@
 package maestro.cli.engine
 
+import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * Runs an engine as a child JVM that takes this process's place at the terminal: it reads and writes the same
- * stdin, stdout and stderr, in the same directory and environment, and its exit code is handed back.
+ * Starts an engine as a child JVM, in the same directory and environment as this process.
+ *
+ * [run] gives it this process's place at the terminal: it reads and writes the same stdin, stdout and stderr,
+ * and its exit code is handed back. [startApi] keeps its stdin and stdout for talking to it. See [EngineApi].
  */
 internal class EngineProcess(
     private val engine: Engine,
@@ -15,11 +18,11 @@ internal class EngineProcess(
     private val javaHome: Path = Paths.get(System.getProperty("java.home")),
 ) {
 
-    fun command(arguments: List<String>): List<String> {
+    fun command(arguments: List<String>, mainClass: String = engine.mainClass): List<String> {
         val java = javaHome.resolve("bin").resolve(if (windows) "java.exe" else "java").toString()
         val rest = engine.jvmArgs +
             JvmOptions.fromEnvironment(environment, windows) +
-            listOf("-classpath", engine.classpath, engine.mainClass) +
+            listOf("-classpath", engine.classpath, mainClass) +
             arguments
         return listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest
     }
@@ -28,6 +31,18 @@ internal class EngineProcess(
         val process = ProcessBuilder(command(arguments)).inheritIO().start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
         return process.waitFor()
+    }
+
+    /**
+     * Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr.
+     * [clientCommand] and [arguments] are what this process is running, the name of its command and the command
+     * line as it was typed, which the engine reports as the command that ran.
+     */
+    fun startApi(clientCommand: String, arguments: List<String>): Process {
+        val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
+        return ProcessBuilder(command(listOf(clientCommand) + arguments, mainClass))
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
     }
 
     /**

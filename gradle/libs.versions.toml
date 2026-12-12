@@ -63,6 +63,7 @@ squareMockWebServer = "4.12.1"
 system-stubs = "2.1.7"
 wiremock = "3.13.2"
 log4j = "2.25.5"
+slf4j = "2.0.17"
 
 coroutines = "1.8.0"
 kotlinx-html = "0.8.0"
@@ -156,6 +157,7 @@ logging-sl4j = { module = "org.apache.logging.log4j:log4j-slf4j2-impl", version.
 logging-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "log4j" }
 logging-layout-template = { module = "org.apache.logging.log4j:log4j-layout-template-json", version.ref = "log4j" }
 log4j-core = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4j" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 gmsLocation = { module = "com.google.android.gms:play-services-location", version.ref = "gmsLocation" }
 mcp-kotlin-sdk = { module = "io.modelcontextprotocol:kotlin-sdk", version.ref = "mcpSdk" }
 
