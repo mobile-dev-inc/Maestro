@@ -49,6 +49,7 @@ data class WorkspaceConfig(
         data class IOSConfiguration(
             val disableAnimations: Boolean? = null,
             val snapshotKeyHonorModalViews: Boolean? = null,
+            val clipToScrollContainers: Boolean = false,
         )
     }
 
