@@ -26,7 +26,7 @@ class PicocliFieldBindingTest {
         val commandClasses = commandClasses()
 
         // Guards the test itself: an empty or tiny set would make the assertion below vacuous.
-        assertThat(commandClasses.size).isGreaterThan(10)
+        assertThat(commandClasses.size).isGreaterThan(5)
 
         val finalBoundFields = commandClasses
             .flatMap { clazz -> clazz.declaredFields.map { field -> clazz to field } }

@@ -1,7 +1,10 @@
 package maestro.cli.command
 
+import maestro.cli.api.ApiClient
+import maestro.cli.auth.Auth
 import picocli.CommandLine
 import picocli.CommandLine.Option
+import java.util.concurrent.Callable
 
 @CommandLine.Command(
     name = "login",
@@ -9,7 +12,7 @@ import picocli.CommandLine.Option
         "Log into Maestro Cloud"
     ]
 )
-internal class LoginCommand : EngineCommand {
+internal class LoginCommand : Callable<Int> {
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -19,4 +22,11 @@ internal class LoginCommand : EngineCommand {
 
     @Option(names = ["--api-url", "--apiUrl"], description = ["API base URL"])
     var apiUrl: String = "https://api.copilot.mobile.dev"
+
+    override fun call(): Int {
+        Auth(ApiClient(apiUrl)).triggerSignInFlow()
+
+        return 0
+    }
+
 }

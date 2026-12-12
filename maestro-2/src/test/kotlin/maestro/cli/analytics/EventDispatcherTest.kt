@@ -56,7 +56,7 @@ class EventDispatcherTest {
         token = { "token" }
         identify = { state = identified }
 
-        val event = UserLoggedOutEvent()
+        val event = TrialStartPromptedEvent()
         dispatcher.dispatch(event)
         assertThat(sent).isEmpty()
         token = { null }
@@ -73,7 +73,7 @@ class EventDispatcherTest {
     fun `logged in user whose identify changed nothing keeps the profile and has no group`() {
         token = { "token" }
 
-        dispatcher.dispatch(UserLoggedOutEvent())
+        dispatcher.dispatch(TrialStartPromptedEvent())
         runQueued()
 
         assertThat(sent).containsExactly(userProperties(neverLoggedIn))
@@ -86,11 +86,11 @@ class EventDispatcherTest {
             if (state !== identified) {
                 state = identified
                 token = { null }
-                dispatcher.dispatch(UserLoggedOutEvent(), it)
+                dispatcher.dispatch(TrialStartPromptedEvent(), it)
             }
         }
 
-        dispatcher.dispatch(UserLoggedOutEvent())
+        dispatcher.dispatch(TrialStartPromptedEvent())
         runQueued()
 
         assertThat(sent).hasSize(2)
@@ -98,10 +98,10 @@ class EventDispatcherTest {
     }
 
     @Test
-    fun `logged out event skips identify and drops the profile and stale group`() {
+    fun `an event without a token skips identify and drops the profile and stale group`() {
         state = identified
 
-        dispatcher.dispatch(UserLoggedOutEvent())
+        dispatcher.dispatch(TrialStartPromptedEvent())
         runQueued()
 
         assertThat(identifiedTokens).isEmpty()
@@ -114,7 +114,7 @@ class EventDispatcherTest {
     fun `blank or unreadable token counts as logged out`() {
         listOf<() -> String?>({ "" }, { " " }, { error("token file vanished") }).forEach {
             token = it
-            dispatcher.dispatch(UserLoggedOutEvent())
+            dispatcher.dispatch(TrialStartPromptedEvent())
         }
         runQueued()
 
@@ -127,7 +127,7 @@ class EventDispatcherTest {
         token = { "token" }
         enabled = false
 
-        dispatcher.dispatch(UserLoggedOutEvent())
+        dispatcher.dispatch(TrialStartPromptedEvent())
         runQueued()
 
         assertThat(identifiedTokens).isEmpty()
@@ -138,7 +138,7 @@ class EventDispatcherTest {
     fun `errors while sending stay on the background thread`() {
         send = { throw StackOverflowError() }
 
-        dispatcher.dispatch(UserLoggedOutEvent())
+        dispatcher.dispatch(TrialStartPromptedEvent())
         runQueued()
     }
 }

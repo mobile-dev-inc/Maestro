@@ -37,6 +37,7 @@ class ClientProcessTest {
     private val report get() = dir.resolve("report.properties")
     private val stdout get() = dir.resolve("stdout.txt")
     private val stderr get() = dir.resolve("stderr.txt")
+    private val token get() = dir.resolve("home").resolve(".mobiledev").resolve("authtoken")
     private val version = ClientProcessTest::class.java.classLoader.getResourceAsStream("version.properties")!!
         .use { Properties().apply { load(it) } }
         .getProperty("version")
@@ -77,7 +78,7 @@ class ClientProcessTest {
             listOf("test", "mcp", "--include-tags", "smoke"),
             listOf("test", "--device", "mcp", "flow.yaml"),
             listOf("hierarchy", "--compact"),
-            listOf("login"),
+            listOf("list-devices"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 5")
 
@@ -158,6 +159,72 @@ class ClientProcessTest {
         assertThat(script).contains("--include-tags")
         assertThat(script).contains("--viewer-port")
         assertThat(Files.exists(report)).isFalse()
+    }
+
+    @Test
+    fun `the client runs the commands that take no engine`() {
+        for ((command, said) in mapOf(
+            "chat" to "maestro chat has been discontinued.",
+            "studio" to "Maestro Studio is no longer bundled with the CLI.",
+            "bugreport" to "Please open an issue on GitHub: https://github.com/mobile-dev-inc/Maestro/issues/new?template=bug_report.yaml",
+        )) {
+            val client = client(command)
+
+            assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            assertThat(Files.readString(stdout)).contains(said)
+            assertThat(Files.exists(report)).isFalse()
+        }
+    }
+
+    @Test
+    fun `list-cloud-devices asks Maestro Cloud which devices it has`() {
+        PostHogStandIn().use { cloud ->
+            val client = client("list-cloud-devices", "--platform", "android", environment = mapOf("MAESTRO_API_URL" to cloud.url))
+
+            assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            assertThat(Files.readString(stdout).lines().map { it.trim() }).containsAtLeast("Android", "Pixel 9   35, 34").inOrder()
+            assertThat(Files.readString(stdout)).doesNotContain("iPhone 16")
+            assertThat(Files.exists(report)).isFalse()
+        }
+    }
+
+    @Test
+    fun `what goes wrong in a command of the client's is said after an empty line, and fails the run`() {
+        // Nothing listens there.
+        val client = client("list-cloud-devices", environment = mapOf("MAESTRO_API_URL" to "http://127.0.0.1:9"))
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(Files.readString(stdout)).endsWith("Unable to reach Maestro Cloud. Please check your network connection and try again.${System.lineSeparator().repeat(2)}")
+        assertThat(Files.readString(stderr)).startsWith("Request failed. Status code: null")
+    }
+
+    @Test
+    fun `signing in without a browser to open says where to go, and keeps no token`() {
+        val client = client("login", "--api-url", "http://127.0.0.1:9", jvm = listOf("-Djava.awt.headless=true"))
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(Files.readString(stdout)).contains("http://127.0.0.1:9/v2/maestroLogin/authUrl?port=")
+        assertThat(Files.readString(stdout)).contains("Failed to open browser on this platform.")
+        assertThat(Files.exists(token)).isFalse()
+        assertThat(Files.exists(report)).isFalse()
+    }
+
+    @Test
+    fun `signing out forgets the token, and is still the run of whoever was signed in`() {
+        Files.createDirectories(token.parent)
+        Files.writeString(token, "a-token")
+
+        PostHogStandIn().use { postHog ->
+            val client = client("logout", postHog = postHog, environment = mapOf("MAESTRO_API_URL" to postHog.url))
+
+            assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            assertThat(Files.readString(stdout)).contains("Logged out.")
+            assertThat(Files.exists(token)).isFalse()
+            assertThat(Files.exists(report)).isFalse()
+            val loggedOut = postHog.event("user_logged_out").properties
+            assertThat(loggedOut).containsAtLeast("email", "ada@example.com", "org_id", "org-1")
+            assertThat(loggedOut).doesNotContainKey("\$process_person_profile")
+        }
     }
 
     @Test
@@ -369,8 +436,9 @@ class ClientProcessTest {
         environment: Map<String, String> = emptyMap(),
         stdin: String? = null,
         postHog: PostHogStandIn? = null,
+        jvm: List<String> = emptyList(),
     ): Exited {
-        val process = start(*arguments, engine = engine, environment = environment, stdin = stdin, postHog = postHog)
+        val process = start(*arguments, engine = engine, environment = environment, stdin = stdin, postHog = postHog, jvm = jvm)
         check(process.waitFor(60, TimeUnit.SECONDS)) { "the client did not exit" }
         return Exited(process.exitValue())
     }
@@ -384,6 +452,8 @@ class ClientProcessTest {
         postHog: PostHogStandIn? = null,
         /** A command to start the client with, which gets the client's command line as its arguments. */
         under: List<String> = emptyList(),
+        /** Options for the client's JVM, on top of the ones every test's client gets. */
+        jvm: List<String> = emptyList(),
     ): Process {
         val windows = System.getProperty("os.name").startsWith("Windows")
         val java = Paths.get(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java").toString()
@@ -393,7 +463,7 @@ class ClientProcessTest {
             "-Duser.home=${dir.resolve("home")}",
             // Should the client ever lose track of where it was told to send analytics, they still go nowhere.
             "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=9",
-        ) + listOfNotNull(postHog?.let { "-Dmaestro.analytics.host=${it.url}" }) + listOf(
+        ) + jvm + listOfNotNull(postHog?.let { "-Dmaestro.analytics.host=${it.url}" }) + listOf(
             "maestro.cli.MainKt",
         ) + arguments
         val builder = ProcessBuilder(under + listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest)

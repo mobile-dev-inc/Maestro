@@ -9,9 +9,11 @@ import maestro.cli.engine.EngineProcess
 import maestro.cli.update.Updates
 import maestro.cli.update.printUpdateNotice
 import maestro.cli.util.EnvUtils
+import maestro.cli.view.AnsiOutput
 import picocli.AutoComplete.GenerateCompletion
 import picocli.CommandLine
 import picocli.CommandLine.Option
+import java.util.concurrent.Callable
 
 /**
  * The `maestro` command: the options that may come before a command. [maestroCommandLine] adds the commands.
@@ -55,7 +57,8 @@ internal class MaestroCommand {
 /**
  * `maestro` with every command it has, in the order its help lists them.
  *
- * [engine] and [arguments], the command line as it was typed, are for the commands the client runs itself.
+ * [engine] and [arguments], the command line as it was typed, are for `mcp`, which asks an engine for its work
+ * on devices.
  */
 internal fun maestroCommandLine(engine: Engine, arguments: List<String>): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
@@ -90,7 +93,7 @@ internal fun maestroCommandLine(engine: Engine, arguments: List<String>): Comman
  * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
- * completion script, and `mcp`.
+ * completion script, `mcp`, and the commands that need no engine, such as `login`.
  *
  * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
@@ -115,8 +118,12 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
                 val report = RunReport.of(asked)
                 report?.around { engineProcess.run(arguments) } ?: engineProcess.run(arguments)
             }
-            // `mcp`, or no command at all, which is a usage error.
-            else -> CommandLine.RunLast().execute(parsed)
+            // A command of the client's own, or no command at all, which is a usage error.
+            else -> {
+                // What such a command prints is coloured by the engine's rule. An MCP server's stdout is not for colours.
+                if (asked is Callable<*> && asked !is McpCommand) AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
+                CommandLine.RunLast().execute(parsed)
+            }
         }
     }
 
@@ -131,7 +138,8 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     }
 
     commandLine.setExecutionExceptionHandler { ex, cmd, _ ->
-        System.err.println()
+        // An empty line on stdout, as the engine has before an error, unless stdout is an MCP server's.
+        (if (cmd.getCommand<Any>() is McpCommand) System.err else System.out).println()
         cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
             .errors(CommandLine.Help.Ansi.Style.fg_red)
             .build()

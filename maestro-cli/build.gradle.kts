@@ -56,9 +56,13 @@ dependencies {
     implementation(libs.jansinative)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.cio)
     implementation(platform(libs.netty.bom))
     implementation(libs.square.okhttp)
     implementation(libs.commons.codec)
+    implementation(libs.compress4j)
+    implementation(libs.appdirs)
     // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
     runtimeOnly(libs.slf4j.nop)
 

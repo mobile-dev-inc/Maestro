@@ -1,20 +1,23 @@
 package maestro.cli.api
 
+import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.cli.analytics.Analytics
 import maestro.cli.util.EnvUtils
 import maestro.utils.HttpClient
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The Maestro Cloud API, as far as the client calls it so far: who a token belongs to. The engine has the
- * rest, which comes here with the commands that use it.
+ * The Maestro Cloud API, as far as the client calls it so far: signing in, who a token belongs to, and the
+ * devices the cloud has. The engine has the rest, which comes here with the commands that use it.
  */
 class ApiClient(
     private val baseUrl: String,
@@ -27,6 +30,49 @@ class ApiClient(
         protocols = listOf(Protocol.HTTP_1_1),
         interceptors = listOf(SystemInformationInterceptor()),
     )
+
+    fun getAuthUrl(port: String): String {
+        return "$baseUrl/v2/maestroLogin/authUrl?port=$port"
+    }
+
+    fun exchangeToken(code: String): String {
+        val requestBody = code.toRequestBody("text/plain".toMediaType())
+
+        val request = Request.Builder()
+            .url("$baseUrl/v2/maestroLogin/exchange")
+            .post(requestBody)
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val responseBody = response.body?.string()
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code}: ${response.message}\nBody: $responseBody")
+                }
+                return responseBody ?: throw IOException("Empty response body")
+            }
+        } catch (e: Exception) {
+            throw IOException("${e.message}", e)
+        }
+    }
+
+    fun listCloudDevices(): Map<String, Map<String, List<String>>> {
+        val request = Request.Builder()
+            .url("$baseUrl/v2/device/list")
+            .get()
+            .build()
+
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: IOException) {
+            throw ApiException(statusCode = null)
+        }
+
+        response.use {
+            if (!response.isSuccessful) throw ApiException(statusCode = response.code)
+            return JSON.readValue(response.body?.bytes(), object : TypeReference<Map<String, Map<String, List<String>>>>() {})
+        }
+    }
 
     fun getUser(authToken: String): UserResponse {
         val baseUrl = "$baseUrl/v2/maestro-studio/user"

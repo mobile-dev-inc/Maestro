@@ -6,6 +6,14 @@ fun String.magenta(): String {
     return "@|magenta $this|@".render()
 }
 
+fun String.bold(): String {
+    return "@|bold $this|@".render()
+}
+
+fun String.cyan(): String {
+    return "@|cyan $this|@".render()
+}
+
 fun String.box(): String {
     return boxWithColor { it.magenta() }
 }

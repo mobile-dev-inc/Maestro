@@ -10,12 +10,22 @@ import java.nio.charset.Charset
 /** Whether what the client prints of its own is coloured. Help is picocli's, and is not decided here. */
 internal object AnsiOutput {
 
+    /** Whether output is coloured. It is taken to be until [enable] has decided, as it is in the engine. */
+    var ansiEnabled = true
+        private set
+
+    private var decided = false
+
     /**
      * Colours the output if [asked] says so, which is what `--ansi` or `--no-ansi` said, and when neither was
      * given, if stdout is a terminal. It is the rule the engine has for what it prints.
+     *
+     * A run decides once: asked again, this does nothing.
      */
     fun enable(asked: Boolean?) {
-        val ansiEnabled = asked ?: isTerminal(1)
+        if (decided) return
+        decided = true
+        ansiEnabled = asked ?: isTerminal(1)
         Ansi.setEnabled(ansiEnabled)
 
         if (ansiEnabled) {

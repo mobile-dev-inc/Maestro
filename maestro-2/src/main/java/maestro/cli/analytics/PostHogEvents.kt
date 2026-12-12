@@ -208,10 +208,6 @@ data class UserAuthenticatedEvent(
     val authMethod: String,
 ) : AuthEvent
 
-data class UserLoggedOutEvent(
-  override val name: String = "user_logged_out",
-) : AuthEvent
-
 /**
  * Trial Events
  */

@@ -11,8 +11,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.GZIPInputStream
 
 /**
- * Stands in for PostHog in a test, and keeps what it is sent. It also answers as the Maestro API does when
- * analytics ask who a token belongs to, so that one address serves a test for both.
+ * Stands in for PostHog in a test, and keeps what it is sent. It also answers as the Maestro API does, when
+ * analytics ask who a token belongs to and when a command asks which devices the cloud has, so that one
+ * address serves a test for both.
  */
 class PostHogStandIn : AutoCloseable {
 
@@ -34,6 +35,9 @@ class PostHogStandIn : AutoCloseable {
                 )
                 "/v2/maestro-studio/org" -> MockResponse().setBody(
                     """{"id": "org-1", "name": "Example", "quota": null, "metadata": {"pricing_plan": "CLOUD"}, "workOSOrgId": "workos-1"}"""
+                )
+                "/v2/device/list" -> MockResponse().setBody(
+                    """{"ios": {"iPhone 16": ["18.2"]}, "android": {"Pixel 9": ["35", "34"]}}"""
                 )
                 else -> MockResponse().setResponseCode(404)
             }

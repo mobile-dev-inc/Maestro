@@ -1,6 +1,7 @@
 package maestro.cli.auth
 
 import java.nio.file.Paths
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
@@ -29,5 +30,16 @@ object ApiKey {
     fun getToken(): String? {
         return maestroCloudApiKey() ?: // Resolve API key from shell if set
         getCachedAuthToken() // Otherwise, if the user has already logged in, use the cached auth token
+    }
+
+    /** Keeps [token] for the runs to come, which is what signing in does. */
+    fun setToken(token: String) {
+        cachedAuthTokenFile.parent.toFile().mkdirs()
+        cachedAuthTokenFile.toFile().writeText(token)
+    }
+
+    /** Forgets the token that signing in kept. A token in the environment is not this one's to forget. */
+    fun removeToken() {
+        cachedAuthTokenFile.deleteIfExists()
     }
 }
