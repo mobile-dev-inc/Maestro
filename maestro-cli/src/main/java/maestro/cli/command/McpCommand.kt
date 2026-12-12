@@ -3,6 +3,7 @@ package maestro.cli.command
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineProcess
+import maestro.cli.mcp.claimMcpStdout
 import maestro.cli.mcp.runMaestroMcpServer
 import maestro.cli.mcp.silenceLibraryLogging
 import maestro.cli.mcp.viewer.McpViewerServer
@@ -41,6 +42,8 @@ internal class McpCommand(
     private var viewerPort: Int? = null
 
     override fun call(): Int {
+        // The server's stdout is the protocol's, and has to be claimed before anything gets to print on it.
+        claimMcpStdout()
         silenceLibraryLogging()
         // Screenshots are scaled with AWT, which would otherwise put this JVM in the macOS dock.
         System.setProperty("apple.awt.UIElement", "true")

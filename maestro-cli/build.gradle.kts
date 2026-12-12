@@ -60,6 +60,23 @@ dependencies {
     testImplementation(libs.google.truth)
 }
 
+// What `maestro --version` prints: the version of this distribution.
+val versionProperties by tasks.registering {
+    val version = CLI_VERSION
+    val dir = layout.buildDirectory.dir("generated/version")
+    inputs.property("version", version)
+    outputs.dir(dir)
+    doLast {
+        dir.get().file("version.properties").asFile.writeText("version=$version\n")
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(versionProperties)
+    }
+}
+
 distributions {
     main {
         contents {

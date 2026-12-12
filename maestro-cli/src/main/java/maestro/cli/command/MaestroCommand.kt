@@ -1,90 +1,171 @@
 package maestro.cli.command
 
 import maestro.cli.engine.Engine
-import maestro.cli.mcp.claimMcpStdout
+import maestro.cli.engine.EngineProcess
+import picocli.AutoComplete.GenerateCompletion
 import picocli.CommandLine
+import picocli.CommandLine.Option
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 
 /**
- * The `maestro` command as far as the client reads it: the options that may come before a command, and the
- * commands the client runs itself.
+ * The `maestro` command: the options that may come before a command. [maestroCommandLine] adds the commands.
  *
- * The options are the engine's, which declares them too (`App` in maestro-2) and gives them their meaning for
- * its own commands. They are repeated here because the client cannot tell which argument is the command
- * without knowing which options take a value. None of them changes what `mcp` does.
+ * The command line is defined here, in the client, whichever engine ends up running a command: what the
+ * commands are called, which options they take and what their help says.
  */
 @CommandLine.Command(name = "maestro")
-private class MaestroCommand {
-    @CommandLine.Option(names = ["-h", "--help"], usageHelp = true)
-    var help = false
+internal class MaestroCommand {
+    @CommandLine.Mixin
+    var disableANSIMixin: DisableAnsiMixin? = null
 
-    @CommandLine.Option(names = ["-v", "--version"], versionHelp = true)
-    var version = false
+    @CommandLine.Mixin
+    var showHelpMixin: ShowHelpMixin? = null
 
-    @CommandLine.Option(names = ["--no-color", "--no-ansi"], negatable = true)
-    var ansi = true
+    @Option(names = ["-v", "--version"], versionHelp = true, description = ["Display CLI version"])
+    var requestedVersion: Boolean? = false
 
-    @CommandLine.Option(names = ["-p", "--platform"])
+    @Option(names = ["-p", "--platform"], description = ["(Optional) Select a platform to run on"])
     var platform: String? = null
 
-    @CommandLine.Option(names = ["--host"])
+    @Option(names = ["--host"], hidden = true)
     var host: String? = null
 
-    @CommandLine.Option(names = ["--port"])
+    @Option(names = ["--port"], hidden = true)
     var port: Int? = null
 
-    @CommandLine.Option(names = ["--driver-host-port"])
+    @Option(names = ["--driver-host-port"], hidden = true)
     var driverHostPort: Int? = null
 
-    @CommandLine.Option(names = ["--device", "--udid"])
+    @Option(
+        names = ["--device", "--udid"],
+        description = ["(Optional) Device ID to run on explicitly, can be a comma separated list of IDs: --device \"Emulator_1,Emulator_2\" "],
+    )
     var deviceId: String? = null
 
-    @CommandLine.Option(names = ["--verbose"])
-    var verbose = false
+    @Option(names = ["--verbose"], description = ["Enable verbose logging"])
+    var verbose: Boolean = false
 }
 
 /**
- * Runs the invocation if it is for a command of the client's own, and returns its exit code.
+ * `maestro` with every command it has, in the order its help lists them.
  *
- * Returns null when it is for the engine, which then gets it as it was typed. That is the case when the
- * command is not the client's, and also when what comes before the command is for the engine to answer:
- * `--help`, `--version`, or an option that does not parse.
+ * [engine] and [arguments], the command line as it was typed, are for the commands the client runs itself.
  */
-internal fun runClientCommand(engine: Engine, args: Array<String>): Int? {
-    // Every other command starts as fast as it did: there is nothing to parse when no argument names one of
-    // the client's.
-    if ("mcp" !in args) return null
-
+internal fun maestroCommandLine(engine: Engine, arguments: List<String>): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
-        // The first argument that is neither an option nor a command of the client's is a command of the
-        // engine's, and everything after it is that command's to read. Set before the commands are added, so
-        // that it holds here and not for them: an argument they do not know is an error.
-        .setStopAtUnmatched(true)
-        .addSubcommand(McpCommand(engine, args.toList()))
+        .addSubcommand(TestCommand())
+        .addSubcommand(CloudCommand())
+        .addSubcommand(RecordCommand())
+        .addSubcommand(PrintHierarchyCommand())
+        .addSubcommand(QueryCommand())
+        .addSubcommand(DownloadSamplesCommand())
+        .addSubcommand(LoginCommand())
+        .addSubcommand(LogoutCommand())
+        .addSubcommand(BugReportCommand())
+        .addSubcommand(StudioCommand())
+        .addSubcommand(StartDeviceCommand())
+        .addSubcommand(ListDevicesCommand())
+        .addSubcommand(ListCloudDevicesCommand())
+        .addSubcommand(GenerateCompletion())
+        .addSubcommand(ChatCommand())
+        .addSubcommand(CheckSyntaxCommand())
+        .addSubcommand(DriverCommand())
+        .addSubcommand(McpCommand(engine, arguments))
+        // Set once the commands are there, so that it holds for them too.
         .setUsageHelpWidth(160)
-        .setExecutionExceptionHandler { ex, cmd, _ ->
-            System.err.println()
-            cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
-                .errors(CommandLine.Help.Ansi.Style.fg_red)
-                .build()
+        .setCaseInsensitiveEnumValuesAllowed(true)
+    commandLine.subcommands.getValue("generate-completion").commandSpec.usageMessage().hidden(true)
+    return commandLine
+}
 
-            cmd.err.println(
-                cmd.colorScheme.errorText(ex.message.orEmpty())
-            )
-            cmd.err.println("\nThe stack trace was:")
-            cmd.err.println(ex.stackTraceToString())
+/**
+ * Runs one invocation of `maestro` and returns its exit code.
+ *
+ * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
+ * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
+ * them. The client answers the rest: help and the version, a command line that names no command, the
+ * completion script, and `mcp`.
+ */
+internal fun runMaestro(engine: Engine, args: Array<String>): Int {
+    val arguments = args.toList()
+    val engineProcess = EngineProcess(engine)
+    val commandLine = maestroCommandLine(engine, arguments)
 
-            1
+    commandLine.setExecutionStrategy { parsed ->
+        val command = parsed.asCommandLineList().last()
+        // Prints the help that was asked for, or the completion script, and is null when neither was.
+        val answered = CommandLine.executeHelpRequest(parsed)
+        when {
+            answered != null -> {
+                // After the help, when both were asked for. picocli prints no version where none is declared.
+                if (commandLine.isVersionHelpRequested) println(maestroVersion())
+                engineProcess.reportRun(command, arguments)
+                answered
+            }
+            command.getCommand<Any>() is EngineCommand -> engineProcess.run(arguments)
+            // Reported by the engine API it starts.
+            command.getCommand<Any>() is McpCommand -> CommandLine.RunLast().execute(parsed)
+            // No command at all, which is a usage error.
+            else -> CommandLine.RunLast().execute(parsed)
         }
-
-    val parsed = try {
-        commandLine.parseArgs(*args)
-    } catch (e: CommandLine.ParameterException) {
-        // What does not parse is reported by whoever owns the command it was given to.
-        return if (e.commandLine === commandLine) null else commandLine.parameterExceptionHandler.handleParseException(e, args)
     }
-    if (!parsed.hasSubcommand() || parsed.isUsageHelpRequested || parsed.isVersionHelpRequested) return null
 
-    // The MCP server's stdout is the protocol's, and has to be claimed before anything gets to print on it.
-    claimMcpStdout()
+    val reportUsageError = commandLine.parameterExceptionHandler
+    commandLine.setParameterExceptionHandler { ex, exArgs ->
+        if (ex.commandLine.getCommand<Any>() is EngineCommand) {
+            engineProcess.run(arguments)
+        } else {
+            reportUsageError.handleParseException(ex, exArgs).also { engineProcess.reportRun(ex.commandLine, arguments) }
+        }
+    }
+
+    commandLine.setExecutionExceptionHandler { ex, cmd, _ ->
+        System.err.println()
+        cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
+            .errors(CommandLine.Help.Ansi.Style.fg_red)
+            .build()
+
+        cmd.err.println(
+            cmd.colorScheme.errorText(ex.message.orEmpty())
+        )
+        cmd.err.println("\nThe stack trace was:")
+        cmd.err.println(ex.stackTraceToString())
+
+        1
+    }
+
     return commandLine.execute(*args)
+}
+
+/** The version of this distribution, which its build writes into `version.properties`. */
+private fun maestroVersion(): String =
+    MaestroCommand::class.java.classLoader.getResourceAsStream("version.properties").use {
+        Properties().apply { load(it) }
+    }.getProperty("version")
+
+/**
+ * Has the engine report a run that the client answered without it, as it reports the runs it serves: to
+ * analytics, as the command that ran, and to the user, when a newer Maestro is out.
+ *
+ * The engine's API does that for whatever starts it, so it is started here and asked nothing. This goes
+ * when analytics and the update check move to the client.
+ */
+private fun EngineProcess.reportRun(command: CommandLine, arguments: List<String>) {
+    // Reporting must never stop a command, or change how it ends.
+    runCatching {
+        val api = startApi(clientCommand = commandRunName(command), arguments)
+        api.outputStream.close()
+        if (!api.waitFor(30, TimeUnit.SECONDS)) api.destroy()
+    }
+}
+
+/**
+ * The name a run is reported under: the command [commandLine] belongs to, e.g. "test", or "maestro" when no
+ * command was given, as in `maestro --help`.
+ */
+private fun commandRunName(commandLine: CommandLine): String {
+    var command = commandLine
+    while (command.parent?.parent != null) command = command.parent
+    return command.commandName
 }

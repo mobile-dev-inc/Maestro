@@ -2,13 +2,18 @@ package maestro.cli.engineapi
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.cli.Dependencies
+import maestro.cli.DisableAnsiMixin
 import maestro.cli.analytics.Analytics
 import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
+import maestro.cli.insights.TestAnalysisManager
 import maestro.cli.mcp.McpMaestroSessionManager
 import maestro.cli.mcp.viewer.McpViewerEvents
+import maestro.cli.printUpdateNotice
+import maestro.cli.update.Updates
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
+import org.jline.jansi.Ansi
 import kotlin.system.exitProcess
 
 /**
@@ -45,6 +50,10 @@ import kotlin.system.exitProcess
  *
  * [args] say what the client is running: the name of its command, then the command line as it was typed. They
  * are only reported to analytics, as the command that ran.
+ *
+ * A run the client serves starts and ends as one this engine runs does (`main` in `App.kt`): it is reported
+ * to analytics, and the user is told when a newer Maestro is out. The client relies on that for what it
+ * answers without asking anything, such as `--help`: it starts this, and closes stdin.
  */
 fun main(args: Array<String>) {
     // stdout carries the API and nothing else. Whatever prints from here on, this process's own notices or
@@ -53,6 +62,8 @@ fun main(args: Array<String>) {
     System.setOut(System.err)
 
     LogConfig.configure(logFileName = null, printToConsole = false)
+    // What this process prints for a person goes to stderr, in colour only when that is a terminal.
+    Ansi.setEnabled(DisableAnsiMixin.isTerminal(2))
     val clientCommand = args.firstOrNull()
     Analytics.commandString = CommandArgsSanitizer.sanitize(args.drop(1).toTypedArray())
 
@@ -64,6 +75,7 @@ fun main(args: Array<String>) {
             runCatching { Analytics.trackEvent(CliCommandRunEvent(command = command)) }
         }
         Dependencies.install()
+        Updates.fetchUpdatesAsync()
 
         val sessions = McpMaestroSessionManager()
         val server = EngineApiServer(System.`in`, channel, engineApiMethods(sessions))
@@ -76,6 +88,8 @@ fun main(args: Array<String>) {
             sessions.close()
         }
         DebugLogStore.finalizeRun()
+        TestAnalysisManager.maybeNotify()
+        printUpdateNotice()
     } finally {
         Analytics.close()
     }

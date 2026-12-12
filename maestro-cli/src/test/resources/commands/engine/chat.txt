@@ -1,0 +1,7 @@
+Usage: maestro chat
+Discontinued. Use Maestro MCP instead: https://docs.maestro.dev/get-started/maestro-mcp
+---
+command chat  hidden
+option --apiKey, --api-key  arity=1  type=String  hidden
+option --apiUrl, --api-url  arity=1  type=String  hidden
+option --ask  arity=1  type=String  hidden

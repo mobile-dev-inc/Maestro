@@ -1,0 +1,80 @@
+Usage: maestro test [-ch] [--analyze] [--flatten-debug-output] [--headless] [--[no-]ansi] [--[no-]reinstall-driver] [--api-key=<apiKey>] [--api-url=<apiUrl>]
+                    [--config=<configFile>] [--debug-output=<debugOutput>] [--format=<format>] [--output=<output>] [-p=<platform>] [-s=<legacyShardCount>]
+                    [--screen-size=<screenSize>] [--shard-all=<shardAll>] [--shard-split=<shardSplit>] [--test-output-dir=<testOutputDir>]
+                    [--test-suite-name=<testSuiteName>] [--udid=<deviceId>] [-e=<String=String>]... [--exclude-tags=<excludeTags>[,<excludeTags>...]]...
+                    [--include-tags=<includeTags>[,<includeTags>...]]... <flowFiles>...
+Test a Flow or set of Flows on a local iOS Simulator or Android Emulator
+      <flowFiles>...       One or more flow files or folders containing flow files
+      --analyze            [Beta] Enhance the test output analysis with AI Insights
+      --api-key=<apiKey>   [Beta] API key
+      --api-url=<apiUrl>   [Beta] API base URL
+  -c, --continuous
+      --config=<configFile>
+                           Optional YAML configuration file for the workspace. If not provided, Maestro will look for a config.yaml file in the workspace's
+                             root directory.
+      --debug-output=<debugOutput>
+                           Configures the debug output in this path, instead of default
+  -e, --env=<String=String>
+
+      --exclude-tags=<excludeTags>[,<excludeTags>...]
+                           List of tags that will remove the Flows containing the provided tags
+      --flatten-debug-output
+                           All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with
+                             --debug-output. Useful for CI.
+      --format=<format>    Test report format (default=NOOP): JUNIT, HTML, HTML-DETAILED, NOOP
+  -h, --help               Display help message
+      --headless           (Web only) Run the tests in headless mode
+      --include-tags=<includeTags>[,<includeTags>...]
+                           List of tags that will remove the Flows that does not have the provided tags
+      --[no-]ansi, --[no-]color
+                           Enable / disable colors and ansi output
+      --output=<output>
+  -p, --platform=<platform>
+                           Select a platform to run on
+      --[no-]reinstall-driver
+                           Reinstalls driver before running the test. On iOS, reinstalls xctestrunner driver. On Android, reinstalls both driver and server
+                             apps. Set to false to skip reinstallation.
+  -s, --shards=<legacyShardCount>
+                           Number of parallel shards to distribute tests across
+      --screen-size=<screenSize>
+                           (Web only) Set the size of the headless browser. Use the format {Width}x{Height}. Usage is --screen-size 1920x1080
+      --shard-all=<shardAll>
+                           Run all the tests across N connected devices
+      --shard-split=<shardSplit>
+                           Run the tests across N connected devices, splitting the tests evenly across them
+      --test-output-dir=<testOutputDir>
+                           Directory for this run's artifacts — manifest.json, commands.json, logs/, takeScreenshot/, and startRecording/ written directly into
+                             it (overrides the default output location)
+      --test-suite-name=<testSuiteName>
+                           Test suite name
+      --udid, --device=<deviceId>
+                           Device ID to run on explicitly, can be a comma separated list of IDs: --device "Emulator_1,Emulator_2"
+---
+command test
+option --analyze  arity=0  type=boolean
+option --api-key  arity=1  type=String
+option --api-url  arity=1  type=String
+option --apple-team-id  arity=1  type=String  hidden
+option --config  arity=1  type=File
+option -c, --continuous  arity=0  type=boolean
+option --debug-output  arity=1  type=String
+option --udid, --device  arity=1  type=String
+option --driver-host-port  arity=1  type=Integer  hidden
+option -e, --env  arity=1  type=Map/String
+option --exclude-tags  arity=1  type=List/String  split=,
+option --flatten-debug-output  arity=0  type=boolean
+option --format  arity=1  type=ReportFormat  values=JUNIT(JUNIT),HTML(HTML),HTML_DETAILED(HTML-DETAILED),NOOP(NOOP)  converter
+option --headless  arity=0  type=boolean
+option -h, --help  arity=0  type=boolean  help
+option --include-tags  arity=1  type=List/String  split=,
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+option --output  arity=1  type=File
+option -p, --platform  arity=1  type=String
+option --reinstall-driver  arity=0  type=boolean  negatable  default=true  fallback=true
+option --screen-size  arity=1  type=String
+option --shard-all  arity=1  type=Integer
+option --shard-split  arity=1  type=Integer
+option -s, --shards  arity=1  type=Integer
+option --test-output-dir  arity=1  type=String
+option --test-suite-name  arity=1  type=String
+parameter <flowFiles> at 0..*  arity=1..*  type=Set/File  required

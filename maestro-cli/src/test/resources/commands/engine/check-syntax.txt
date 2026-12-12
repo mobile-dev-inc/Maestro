@@ -1,0 +1,9 @@
+Usage: maestro check-syntax [--format=<format>] <file>...
+Check the syntax of Maestro flow files and report every problem found
+It does not check the JavaScript inside null or whether a command is supported on a given platform.
+      <file>...           Maestro flow files to check, or "-" for stdin
+      --format=<format>   Output format: TEXT, JSON (default: TEXT)
+---
+command check-syntax
+option --format  arity=1  type=Format  values=TEXT(TEXT),JSON(JSON)
+parameter <file> at 0..*  arity=1..*  type=List/String  required

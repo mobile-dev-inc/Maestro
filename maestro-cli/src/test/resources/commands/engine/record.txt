@@ -1,0 +1,24 @@
+Usage: maestro record [-h] [--[no-]ansi] [--config=<configFile>] [--debug-output=<debugOutput>] [-e=<String=String>]... <flowFile> [<outputFile>]
+Render a beautiful video of your Flow - Great for demos and bug reports
+      <flowFile>       The Flow file to record.
+      [<outputFile>]   Output file for the rendered video. Defaults to maestro-recording.mp4 in the debug output folder.
+      --config=<configFile>
+                       Optional .yaml configuration file for Flows. If not provided, Maestro will look for a config.yaml file in the root directory.
+      --debug-output=<debugOutput>
+                       Configures the debug output in this path, instead of default
+  -e, --env=<String=String>
+
+  -h, --help           Display help message
+      --[no-]ansi, --[no-]color
+                       Enable / disable colors and ansi output
+---
+command record
+option --apple-team-id  arity=1  type=String  hidden
+option --config  arity=1  type=File
+option --debug-output  arity=1  type=String
+option -e, --env  arity=1  type=Map/String
+option -h, --help  arity=0  type=boolean  help
+option --local  arity=0  type=boolean  hidden
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+parameter <flowFile> at 0  arity=1  type=File  required
+parameter <outputFile> at 1  arity=0..1  type=File

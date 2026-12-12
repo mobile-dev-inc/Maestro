@@ -8,8 +8,9 @@ import java.nio.file.Paths;
 import java.util.Properties;
 
 /**
- * Stands in for an engine in ClientProcessTest. It writes down how it was started, then does what its first
- * argument says. One class of plain Java, so that the test can pack it into a jar of its own.
+ * Stands in for an engine in ClientProcessTest. It writes down how it was started, then does what
+ * FAKE_ENGINE_ACTION says: an action, and after a space what the action is given. One class of plain Java, so
+ * that the test can pack it into a jar of its own.
  */
 public class FakeEngine extends Thread {
 
@@ -28,21 +29,21 @@ public class FakeEngine extends Thread {
             }
         }
 
-        String action = args.length > 0 ? args[0] : "";
-        switch (action) {
+        String[] action = System.getenv().getOrDefault("FAKE_ENGINE_ACTION", "").split(" ", 2);
+        switch (action[0]) {
             case "say":
-                System.out.println("out: " + args[1]);
-                System.err.println("err: " + args[1]);
+                System.out.println("out: " + action[1]);
+                System.err.println("err: " + action[1]);
                 break;
             case "exit":
-                System.exit(Integer.parseInt(args[1]));
+                System.exit(Integer.parseInt(action[1]));
                 break;
             case "cat":
                 System.in.transferTo(System.out);
                 System.out.flush();
                 break;
             case "wait":
-                Runtime.getRuntime().addShutdownHook(new FakeEngine(args[1]));
+                Runtime.getRuntime().addShutdownHook(new FakeEngine(action[1]));
                 System.out.println("ready");
                 Thread.sleep(Long.MAX_VALUE);
                 break;

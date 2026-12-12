@@ -1,0 +1,92 @@
+Usage: maestro cloud [-h] [--async] [--[no-]ansi] [--apiKey=<apiKey>] [--apiUrl=<apiUrl>] [--app-file=<appFile>] [--appBinaryId=<appBinaryId>]
+                     [--branch=<branch>] [--commitSha=<commitSha>] [--config=<configFile>] [--device-locale=<deviceLocale>] [--device-model=<deviceModel>]
+                     [--device-os=<deviceOs>] [--flows=<flowsFile>] [--format=<format>] [--mapping=<mapping>] [--name=<uploadName>] [--output=<output>]
+                     [--priority=<priority>] [--projectId=<projectId>] [--pullRequestId=<pullRequestId>] [--repoName=<repoName>] [--repoOwner=<repoOwner>]
+                     [--test-suite-name=<testSuiteName>] [-e=<String=String>]... [--exclude-tags=<excludeTags>[,<excludeTags>...]]...
+                     [--include-tags=<includeTags>[,<includeTags>...]]...
+Upload your flows on Cloud by using `maestro cloud sample/app.apk flows_folder/` (https://app.maestro.dev)
+Provide your application file and a folder with Maestro flows to run them in parallel on multiple devices in the cloud
+By default, the command will block until all analyses have completed. You can use the --async flag to run the command asynchronously and exit immediately.
+      --apiKey, --api-key=<apiKey>
+                             API key
+      --apiUrl, --api-url=<apiUrl>
+                             API base URL
+      --app-file=<appFile>   App binary to run your Flows against
+      --appBinaryId, --app-binary-id=<appBinaryId>
+                             The ID of the app binary previously uploaded to Maestro Cloud
+      --async                Run the upload asynchronously
+      --branch=<branch>      The branch this upload originated from
+      --commitSha, --commit-sha=<commitSha>
+                             The commit SHA of this upload
+      --config=<configFile>  Optional .yaml configuration file for Flows. If not provided, Maestro will look for a config.yaml file in the root directory.
+      --device-locale=<deviceLocale>
+                             Locale that will be set to a device, ISO-639-1 code and uppercase ISO-3166-1 code i.e. "de_DE" for Germany
+      --device-model=<deviceModel>
+                             Device model to run your flow against.
+                               iOS: iPhone-11, iPhone-17-Pro, etc. Run command: maestro list-cloud-devices
+                               Android: pixel_6, pixel_7, etc. Run command: maestro list-cloud-devices
+      --device-os=<deviceOs> OS version to run your flow against, or a full Android system image.
+                               iOS: iOS-18-2, iOS-26-2, etc. maestro list-cloud-devices
+                               Android: android-33, android-34, etc. maestro list-cloud-devices
+                               Android (full image): system-images;android-34;google_apis_playstore;arm64-v8a
+  -e, --env=<String=String>  Environment variables to inject into your Flows
+      --exclude-tags=<excludeTags>[,<excludeTags>...]
+                             List of tags that will remove the Flows containing the provided tags
+      --flows=<flowsFile>    A Flow filepath or a folder path that contains Flows
+      --format=<format>      Test report format (default=NOOP): JUNIT, HTML, HTML-DETAILED, NOOP
+  -h, --help                 Display help message
+      --include-tags=<includeTags>[,<includeTags>...]
+                             List of tags that will remove the Flows that does not have the provided tags
+      --mapping=<mapping>    dSYM file (iOS) or Proguard mapping file (Android)
+      --name=<uploadName>    Name of the upload
+      --[no-]ansi, --[no-]color
+                             Enable / disable colors and ansi output
+      --output=<output>      File to write report into (default=report.xml)
+      --priority=<priority>  Queue priority of this upload within your organization: low, normal or high (default: normal).
+                               Higher priority flows start before lower priority flows that are waiting in the queue.
+      --projectId, --project-id=<projectId>
+                             Project Id
+      --pullRequestId, --pull-request-id=<pullRequestId>
+                             The ID of the pull request this upload originated from
+      --repoName, --repo-name=<repoName>
+                             Repository name (ie: GitHub repo slug)
+      --repoOwner, --repo-owner=<repoOwner>
+                             Repository owner (ie: GitHub organization or user slug)
+      --test-suite-name=<testSuiteName>
+                             Test suite name
+---
+command cloud
+option --android-api-level  arity=1  type=Integer  hidden
+option --apiKey, --api-key  arity=1  type=String
+option --apiUrl, --api-url  arity=1  type=String
+option --appBinaryId, --app-binary-id  arity=1  type=String
+option --app-file  arity=1  type=File
+option --async  arity=0  type=boolean
+option --branch  arity=1  type=String
+option --commitSha, --commit-sha  arity=1  type=String
+option --config  arity=1  type=File
+option --device-locale  arity=1  type=String
+option --device-model  arity=1  type=String
+option --device-os  arity=1  type=String
+option --disable-notifications  arity=0  type=boolean  hidden
+option -e, --env  arity=1  type=Map/String
+option --exclude-tags  arity=1  type=List/String  split=,
+option --fail-on-cancellation  arity=0  type=boolean  hidden
+option --fail-on-timeout  arity=0  type=boolean  hidden
+option --flows  arity=1  type=File
+option --format  arity=1  type=ReportFormat  values=JUNIT(JUNIT),HTML(HTML),HTML_DETAILED(HTML-DETAILED),NOOP(NOOP)
+option -h, --help  arity=0  type=boolean  help
+option --include-tags  arity=1  type=List/String  split=,
+option --ios-version  arity=1  type=String  hidden
+option --mapping  arity=1  type=File
+option --name  arity=1  type=String
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+option --output  arity=1  type=File
+option --priority  arity=1  type=UploadPriority  values=LOW(LOW),NORMAL(NORMAL),HIGH(HIGH)
+option --projectId, --project-id  arity=1  type=String
+option --pullRequestId, --pull-request-id  arity=1  type=String
+option --repoName, --repo-name  arity=1  type=String
+option --repoOwner, --repo-owner  arity=1  type=String
+option --test-suite-name  arity=1  type=String
+option --timeout  arity=1  type=int  hidden
+parameter <files> at 0..*  arity=0..2  type=List/File  hidden

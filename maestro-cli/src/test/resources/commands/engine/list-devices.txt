@@ -1,0 +1,9 @@
+Usage: maestro list-devices [-h] [--platform=<platform>]
+List local devices available, grouped by platform
+  -h, --help   Display help message
+      --platform=<platform>
+               Filter by platform: android, ios, web
+---
+command list-devices
+option -h, --help  arity=0  type=boolean  help
+option --platform  arity=1  type=String

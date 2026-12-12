@@ -33,7 +33,6 @@ import maestro.cli.command.ListCloudDevicesCommand
 import maestro.cli.command.ListDevicesCommand
 import maestro.cli.command.LoginCommand
 import maestro.cli.command.LogoutCommand
-import maestro.cli.command.McpCommand
 import maestro.cli.command.PrintHierarchyCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
@@ -46,13 +45,20 @@ import maestro.cli.util.ChangeLogUtils
 import maestro.cli.view.box
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
-import picocli.AutoComplete.GenerateCompletion
 import picocli.CommandLine
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import java.util.*
 import kotlin.system.exitProcess
 
+/**
+ * The commands this engine runs, and the options that may come before one.
+ *
+ * The maestro client defines the command line and hands a command here as it was typed, so each command is
+ * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
+ * the client's. The client answers `--help` and `--version` itself, and has commands of its own that are
+ * not here, `mcp` among them.
+ */
 @Command(
     name = "maestro",
     subcommands = [
@@ -69,11 +75,9 @@ import kotlin.system.exitProcess
         StartDeviceCommand::class,
         ListDevicesCommand::class,
         ListCloudDevicesCommand::class,
-        GenerateCompletion::class,
         ChatCommand::class,
         CheckSyntaxCommand::class,
         DriverCommand::class,
-        McpCommand::class,
     ]
 )
 class App {
@@ -126,6 +130,32 @@ private fun trackCommandRun(name: String) {
     runCatching { Analytics.trackEvent(CliCommandRunEvent(command = name)) }
 }
 
+/** [App] as [main] parses it. */
+internal fun appCommandLine(): CommandLine =
+    CommandLine(App())
+        .setUsageHelpWidth(160)
+        .setCaseInsensitiveEnumValuesAllowed(true)
+
+/** Tells the user, on stderr, when a newer Maestro than this one is out. */
+internal fun printUpdateNotice() {
+    val newVersion = Updates.checkForUpdates() ?: return
+    Updates.fetchChangelogAsync()
+    System.err.println()
+    val changelog = Updates.getChangelog()
+    val anchor = newVersion.toString().replace(".", "")
+    System.err.println(
+        listOf(
+            "A new version of the Maestro CLI is available ($newVersion).\n",
+            "See what's new:",
+            "https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md#$anchor",
+            ChangeLogUtils.print(changelog),
+            "Upgrade command:",
+            "curl -Ls \"https://get.maestro.mobile.dev\" | bash\n",
+            "Disable this update check by setting the environment variable MAESTRO_DISABLE_UPDATE_CHECK to \"true\".",
+        ).joinToString("\n").box()
+    )
+}
+
 private fun printVersion() {
     val props = App::class.java.classLoader.getResourceAsStream("version.properties").use {
         Properties().apply { load(it) }
@@ -155,9 +185,7 @@ fun main(args: Array<String>) {
         Dependencies.install()
         Updates.fetchUpdatesAsync()
 
-        val commandLine = CommandLine(App())
-            .setUsageHelpWidth(160)
-            .setCaseInsensitiveEnumValuesAllowed(true)
+        val commandLine = appCommandLine()
             .setExecutionStrategy { parseResult ->
                 // Tracked here, once picocli has parsed the arguments, so the event names the
                 // subcommand rather than whatever came first (e.g. a global option like --device).
@@ -194,33 +222,13 @@ fun main(args: Array<String>) {
             parseErrorHandler.handleParseException(ex, exArgs)
         }
 
-        val generateCompletionCommand = commandLine.subcommands["generate-completion"]
-        generateCompletionCommand?.commandSpec?.usageMessage()?.hidden(true)
-
         val exitCode = commandLine
             .execute(*args)
 
         DebugLogStore.finalizeRun()
         TestAnalysisManager.maybeNotify()
 
-        val newVersion = Updates.checkForUpdates()
-        if (newVersion != null) {
-            Updates.fetchChangelogAsync()
-            System.err.println()
-            val changelog = Updates.getChangelog()
-            val anchor = newVersion.toString().replace(".", "")
-            System.err.println(
-                listOf(
-                    "A new version of the Maestro CLI is available ($newVersion).\n",
-                    "See what's new:",
-                    "https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md#$anchor",
-                    ChangeLogUtils.print(changelog),
-                    "Upgrade command:",
-                    "curl -Ls \"https://get.maestro.mobile.dev\" | bash\n",
-                    "Disable this update check by setting the environment variable MAESTRO_DISABLE_UPDATE_CHECK to \"true\".",
-                ).joinToString("\n").box()
-            )
-        }
+        printUpdateNotice()
 
         if (commandLine.isVersionHelpRequested) {
             printVersion()

@@ -38,21 +38,26 @@ class DisableAnsiMixin {
             return null
         }
 
+        /** Whether the standard stream [fd] is a terminal: 1 for stdout, 2 for stderr. */
+        fun isTerminal(fd: Int): Boolean {
+            // CLibrary is POSIX-only; Windows uses Kernel32 instead.
+            return try {
+                if (System.getProperty("os.name").contains("Windows", ignoreCase = true)) {
+                    Kernel32.isatty(fd) != 0
+                } else {
+                    CLibrary.isatty(fd) != 0
+                }
+            } catch (_: Throwable) {
+                System.console() != null
+            }
+        }
+
         private fun applyCLIMixin(parseResult: CommandLine.ParseResult) {
             // Find the first mixin for which of the enable-ansi parameter was specified
             val parserWithANSIOption = findFirstParserWithMatchedParamLabel(parseResult, "<enableANSIOutput>")
             val mixin = parserWithANSIOption?.commandSpec()?.mixins()?.values?.firstNotNullOfOrNull { it.userObject() as? DisableAnsiMixin }
 
-            // CLibrary is POSIX-only; Windows uses Kernel32 instead.
-            val stdoutIsTTY = try {
-                if (System.getProperty("os.name").contains("Windows", ignoreCase = true)) {
-                    Kernel32.isatty(1) != 0
-                } else {
-                    CLibrary.isatty(1) != 0
-                }
-            } catch (_: Throwable) {
-                System.console() != null
-            }
+            val stdoutIsTTY = isTerminal(1)
             ansiEnabled = mixin?.enableANSIOutput ?: stdoutIsTTY // Use the param value if it was specified
             Ansi.setEnabled(ansiEnabled)
 

@@ -130,6 +130,11 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 tasks.named<Test>("test") {
     useJUnitPlatform()
     environment("MAESTRO_CLI_NO_ANALYTICS", "1")
+
+    // The commands as the client defines them, which CommandDefinitionsTest holds this engine's own to.
+    val commandDefinitions = rootProject.layout.projectDirectory.dir("maestro-cli/src/test/resources/commands")
+    inputs.dir(commandDefinitions).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("maestro.commandDefinitions", commandDefinitions.asFile.path)
 }
 
 tasks.create("createProperties") {

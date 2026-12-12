@@ -1,0 +1,6 @@
+Usage: maestro driver-setup
+Setup maestro drivers on your devices. Right now works for real iOS devices
+---
+command driver-setup  hidden
+option --apple-team-id  arity=1  type=String  hidden
+option --destination  arity=1  type=String  hidden

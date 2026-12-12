@@ -1,0 +1,12 @@
+Usage: maestro download-samples [-h] [--[no-]ansi] [-o=<outputDirectory>]
+Download sample apps and flows for trying out maestro without setting up your own app
+  -h, --help   Display help message
+      --[no-]ansi, --[no-]color
+               Enable / disable colors and ansi output
+  -o, --output=<outputDirectory>
+               Output directory
+---
+command download-samples
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+option -o, --output  arity=1  type=File

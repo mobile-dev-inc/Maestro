@@ -1,0 +1,9 @@
+Usage: maestro list-cloud-devices [-h] [--platform=<platform>]
+List devices available on Maestro Cloud, grouped by platform
+  -h, --help   Display help message
+      --platform=<platform>
+               Filter by platform: android, ios, web
+---
+command list-cloud-devices
+option -h, --help  arity=0  type=boolean  help
+option --platform  arity=1  type=String
