@@ -1,5 +1,7 @@
 package maestro.cli.engine
 
+import sun.misc.Signal
+import sun.misc.SignalHandler
 import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -34,6 +36,7 @@ internal class EngineProcess(
     fun run(arguments: List<String>): Int {
         val process = ProcessBuilder(command(arguments)).inheritIO().start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
+        if (!windows) dieOfInterrupt(after = { stop(process) })
         val exitCode = process.waitFor()
         while (stopping) Thread.sleep(Long.MAX_VALUE)
         return exitCode
@@ -53,6 +56,28 @@ internal class EngineProcess(
 
     @Volatile
     private var stopping = false
+
+    /**
+     * Has an interrupt, which is what a Ctrl-C sends, end this process as it ends a program that does not handle
+     * it: killed by the signal, once [after] has run.
+     *
+     * Left to the JVM, the process would exit with a status of its own. A shell takes that for a program that
+     * dealt with the interrupt itself, and carries on: with the next round of a loop, where the user meant to
+     * stop the loop.
+     */
+    private fun dieOfInterrupt(after: () -> Unit) {
+        // A JVM that was told to leave signals alone (-Xrs) refuses the handler. It then ends as JVMs do.
+        runCatching {
+            Signal.handle(Signal("INT")) { interrupt ->
+                after()
+                // Now without a handler, the interrupt is sent again. The JVM only raises signals it handles.
+                Signal.handle(interrupt, SignalHandler.SIG_DFL)
+                ProcessBuilder("kill", "-INT", ProcessHandle.current().pid().toString()).start().waitFor()
+                // Not reached, unless there was no sending it. Then the exit is the one the JVM would have made.
+                Runtime.getRuntime().halt(128 + interrupt.number)
+            }
+        }
+    }
 
     /**
      * Runs when this process is told to stop while the engine is still going.

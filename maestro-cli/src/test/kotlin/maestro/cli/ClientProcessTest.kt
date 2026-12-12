@@ -7,6 +7,7 @@ import maestro.cli.analytics.PostHogStandIn
 import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
@@ -326,6 +327,32 @@ class ClientProcessTest {
         assertThat(Files.exists(stopped)).isTrue()
     }
 
+    @Test
+    @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has no signal to die of")
+    fun `an interrupted client dies of the interrupt, once the engine has shut down`() {
+        // A JVM cannot tell a process that a signal killed from one that exited with 128 plus the signal's
+        // number. A shell can, and so can perl, which here starts the client and prints the signal it died of.
+        // It starts the client heeding interrupts, as a terminal would: a build's JVM may well ignore them,
+        // and what it starts would then too.
+        val perl = listOf(
+            "perl", "-e",
+            "my \$pid = fork; unless (\$pid) { \$SIG{INT} = 'DEFAULT'; exec @ARGV } waitpid \$pid, 0; print \$? & 127",
+        )
+        assumeTrue(runCatching { ProcessBuilder("perl", "-e", "1").start().waitFor() == 0 }.getOrDefault(false), "perl is not installed")
+        val stopped = dir.resolve("engine-stopped.txt")
+        val underPerl = start("test", "flow.yaml", engine = "wait $stopped", under = perl)
+        waitUntil { Files.exists(stdout) && Files.readString(stdout).contains("ready") }
+        val client = underPerl.children().findFirst().get()
+        val engine = client.children().findFirst().get()
+
+        assertThat(ProcessBuilder("kill", "-INT", client.pid().toString()).start().waitFor()).isEqualTo(0)
+
+        assertThat(underPerl.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        assertThat(Files.readString(stdout).lines().last()).isEqualTo("2")
+        assertThat(engine.isAlive).isFalse()
+        assertThat(Files.exists(stopped)).isTrue()
+    }
+
     private class Exited(val exitCode: Int)
 
     private class EngineStarted(properties: Properties) {
@@ -355,6 +382,8 @@ class ClientProcessTest {
         stdin: String? = null,
         /** Where analytics go. Without it they are off, as for someone who opted out. */
         postHog: PostHogStandIn? = null,
+        /** A command to start the client with, which gets the client's command line as its arguments. */
+        under: List<String> = emptyList(),
     ): Process {
         val windows = System.getProperty("os.name").startsWith("Windows")
         val java = Paths.get(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java").toString()
@@ -367,7 +396,7 @@ class ClientProcessTest {
         ) + listOfNotNull(postHog?.let { "-Dmaestro.analytics.host=${it.url}" }) + listOf(
             "maestro.cli.MainKt",
         ) + arguments
-        val builder = ProcessBuilder(listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest)
+        val builder = ProcessBuilder(under + listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest)
             .directory(dir.toFile())
             .redirectOutput(stdout.toFile())
             .redirectError(stderr.toFile())
