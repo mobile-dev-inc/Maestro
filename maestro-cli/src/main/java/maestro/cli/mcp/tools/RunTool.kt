@@ -29,7 +29,8 @@ object RunTool {
         Exactly one of `yaml`, `files`, or `dir` must be provided:
 
         1) Inline YAML (preferred for exploration/debugging):
-           { "device_id": "...", "yaml": "- tapOn: 123" }
+           Inline YAML must be a complete flow with an `appId` config section and a `---` separator:
+           { "device_id": "...", "yaml": "appId: com.example.app\n---\n- tapOn: 123" }
 
         2) Specific test files:
            { "device_id": "...", "files": ["flow1.yaml", "flow2.yaml"] }
@@ -120,7 +121,7 @@ object RunTool {
             }
             putJsonObject("yaml") {
                 put("type", "string")
-                put("description", "Inline Maestro flow YAML. Mutually exclusive with `files` and `dir`.")
+                put("description", "Complete Maestro flow YAML, including an appId config section and `---` separator. Mutually exclusive with `files` and `dir`.")
             }
             putJsonObject("files") {
                 put("type", "array")
