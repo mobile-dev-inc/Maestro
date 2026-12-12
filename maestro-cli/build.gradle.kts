@@ -1,21 +1,12 @@
 import org.jreleaser.model.Active.ALWAYS
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 import org.jreleaser.model.Stereotype
-import org.gradle.language.jvm.tasks.ProcessResources
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.security.MessageDigest
-import java.util.Locale
-import java.util.Properties
 
 @Suppress("DSL_SCOPE_VIOLATION")
 plugins {
     application
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.jreleaser)
-    alias(libs.plugins.kotlin.serialization)
 }
 
 group = "dev.mobile"
@@ -24,34 +15,40 @@ val CLI_VERSION: String by project
 
 application {
     applicationName = "maestro"
-    mainClass.set("maestro.cli.AppKt")
-    // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading
-    // their native library. Only takes effect for the generated bin/maestro launcher scripts
-    // (i.e. Homebrew, the install.sh distribution zip, and the documented Dockerfile that adds
-    // /opt/maestro/bin to PATH). Anyone launching the jars with `java` directly will still see
-    // the warning on Java 24+ unless they pass --enable-native-access=ALL-UNNAMED themselves;
-    // behaviour is otherwise unaffected.
-    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+    mainClass.set("maestro.cli.MainKt")
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes["Main-Class"] = "maestro.cli.AppKt"
-    }
-    // Include the driver source directly
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**",
-        )
+// The Maestro 2 engine: its jars and the manifest that says how to start it, built by `maestro-2`. The
+// client does not link against it. It ships the directory and starts the engine as a JVM of its own.
+val engine2 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    engine2(project(path = ":maestro-2", configuration = "engine"))
+
+    testImplementation(libs.junit.jupiter.api)
+    testRuntimeOnly(libs.junit.jupiter.engine)
+    testImplementation(libs.google.truth)
+}
+
+distributions {
+    main {
+        contents {
+            into("lib/maestro-2") {
+                from(engine2)
+            }
+        }
     }
 }
 
 tasks.named<JavaExec>("run") {
     standardInput = System.`in`
     workingDir = rootDir
+    // Run from the build tree, the client has no installation to find the engine in.
+    inputs.files(engine2)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dmaestro.engine2.dir=${engine2.singleFile}") })
 }
 
 /** The source that was used to create JvmVersion is here. It was compiled with JDK 1.1
@@ -133,23 +130,33 @@ See https://maestro.dev/blog/introducing-maestro-2-0-0 for more details."
 fi
 """.trimIndent()
 
+/** Replaces each of [edits] once, and fails the build if a Gradle upgrade has changed the text it expects. */
+fun File.edit(vararg edits: Pair<String, String>) {
+    writeText(edits.fold(readText()) { script, (old, new) ->
+        check(old in script) { "$name: the generated start script no longer contains: $old" }
+        script.replaceFirst(old, new)
+    })
+}
+
 tasks.named<CreateStartScripts>("startScripts") {
     doNotTrackState("classpath uses a JVM wildcard glob that cannot be statted on Windows")
     classpath = files("${layout.buildDirectory.get().asFile}/libs/*")
     doLast {
         val minimumJavaVersion = "17"
         val unixExec = "exec \"\$JAVACMD\" \"$@\""
-
-        val currentUnix = unixScript.readText()
-        val replacedUnix = currentUnix.replaceFirst(unixExec,
-            unixMinimumJavaText(minimumJavaVersion) + "\n\n" + unixExec)
-        unixScript.writeText(replacedUnix)
-
-        val currentWindows = windowsScript.readText()
         val windowsExec = "@rem Execute maestro"
-        val replacedWindows = currentWindows.replaceFirst(windowsExec,
-            windowsMinimumJavaText(minimumJavaVersion) + "\r\n\r\n" + windowsExec)
-        windowsScript.writeText(replacedWindows)
+
+        // JAVA_OPTS and MAESTRO_OPTS are for the engine. The client reads them and passes them on (see
+        // JvmOptions.kt); applied to the client as well, a debugger port would be taken before the engine
+        // asks for it.
+        unixScript.edit(
+            "\"\$DEFAULT_JVM_OPTS \$JAVA_OPTS \$MAESTRO_OPTS\"" to "\"\$DEFAULT_JVM_OPTS\"",
+            unixExec to unixMinimumJavaText(minimumJavaVersion) + "\n\n" + unixExec,
+        )
+        windowsScript.edit(
+            "%DEFAULT_JVM_OPTS% %JAVA_OPTS% %MAESTRO_OPTS%" to "%DEFAULT_JVM_OPTS%",
+            windowsExec to windowsMinimumJavaText(minimumJavaVersion) + "\r\n\r\n" + windowsExec,
+        )
 
         val path = project.projectDir.toPath().resolve("jvm-version.jar")
 
@@ -157,176 +164,6 @@ tasks.named<CreateStartScripts>("startScripts") {
             from(path)
             into(outputDir)
         }
-    }
-}
-
-dependencies {
-    implementation(project(path = ":maestro-utils"))
-    annotationProcessor(libs.picocli.codegen)
-
-    implementation(project(":maestro-orchestra"))
-    implementation(project(":maestro-client"))
-    implementation(project(":maestro-ios"))
-    implementation(project(":maestro-ios-driver"))
-    implementation(libs.apk.parser)
-    implementation(libs.dd.plist)
-    implementation(libs.posthog)
-    implementation(libs.dadb)
-    implementation(libs.picocli)
-    implementation(libs.jackson.core.databind)
-    implementation(libs.jackson.module.kotlin)
-    implementation(libs.jackson.dataformat.yaml)
-    implementation(libs.jackson.dataformat.xml)
-    implementation(libs.jackson.datatype.jsr310)
-    implementation(libs.jansi)
-    implementation(libs.jansinative)
-    implementation(libs.jcodec)
-    implementation(libs.jcodec.awt)
-    implementation(libs.square.okhttp)
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
-    implementation(platform(libs.netty.bom))
-    implementation(libs.ktor.server.cors)
-    implementation(libs.ktor.server.status.pages)
-    implementation(libs.compress4j)
-    implementation(libs.commons.codec)
-    implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.html)
-    implementation(libs.skiko.macos.arm64)
-    implementation(libs.skiko.macos.x64)
-    implementation(libs.skiko.linux.arm64)
-    implementation(libs.skiko.linux.x64)
-    implementation(libs.skiko.windows.arm64)
-    implementation(libs.skiko.windows.x64)
-    implementation(libs.kotlinx.serialization.json)
-    implementation("org.jetbrains.kotlinx:kotlinx-io-core:0.2.0")
-    implementation(libs.mcp.kotlin.sdk) {
-        exclude(group = "org.slf4j", module = "slf4j-simple")
-        exclude(group = "io.ktor")
-    }
-    implementation(libs.logging.sl4j)
-    implementation(libs.logging.api)
-    implementation(libs.logging.layout.template)
-    implementation(libs.log4j.core)
-    implementation(libs.mordant)
-
-    testImplementation(libs.junit.jupiter.api)
-    testRuntimeOnly(libs.junit.jupiter.engine)
-    testImplementation(libs.mockk)
-    testImplementation(libs.google.truth)
-    testImplementation(libs.system.stubs.jupiter)
-    testImplementation(libs.square.mock.server)
-}
-
-tasks.named<Test>("test") {
-    useJUnitPlatform()
-}
-
-val mcpViewerDir = layout.projectDirectory.dir("mcp-viewer")
-val simulatorServerSha = libs.versions.simulatorServer.get()
-val simulatorServerGeneratedDir = layout.buildDirectory.dir("generated/simulator-server")
-
-val downloadSimulatorServer = tasks.register("downloadSimulatorServer") {
-    val sha = simulatorServerSha
-    val outDir = simulatorServerGeneratedDir.get().asFile
-    inputs.property("sha", sha)
-    outputs.dir(outDir)
-
-    doLast {
-        val tag = "simulator-server-$sha"
-        val baseUrl = "https://github.com/mobile-dev-inc/simulator-server-releases/releases/download/$tag"
-        val http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()
-
-        fun download(assetName: String): ByteArray {
-            val req = HttpRequest.newBuilder(URI.create("$baseUrl/$assetName"))
-                .header("User-Agent", "maestro-cli-build")
-                .GET()
-                .build()
-            val resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray())
-            check(resp.statusCode() == 200) {
-                "Failed to download $assetName from simulator-server-releases (HTTP ${resp.statusCode()}). " +
-                    "Check that release $tag exists with the expected assets."
-            }
-            return resp.body()
-        }
-
-        val sums = String(download("SHA256SUMS"), Charsets.UTF_8)
-            .lineSequence()
-            .mapNotNull { line ->
-                val parts = line.trim().split(Regex("\\s+"), limit = 2)
-                if (parts.size == 2 && parts[0].length == 64) parts[1] to parts[0].lowercase() else null
-            }
-            .toMap()
-
-        val platforms = listOf(
-            Triple("darwin", "simulator-server-$sha-darwin-universal.tar.gz", "targz"),
-            Triple("linux", "simulator-server-$sha-linux-x86_64.tar.gz", "targz"),
-            Triple("windows", "simulator-server-$sha-windows-x86_64.zip", "zip"),
-        )
-
-        outDir.deleteRecursively()
-        val depsRoot = outDir.resolve("deps/simulator-server").apply { mkdirs() }
-
-        platforms.forEach { (platform, assetName, kind) ->
-            val expected = sums[assetName]
-                ?: error("SHA256SUMS in release $tag has no entry for $assetName")
-            val bytes = download(assetName)
-            val actual = MessageDigest.getInstance("SHA-256")
-                .digest(bytes)
-                .joinToString("") { "%02x".format(it) }
-            check(actual == expected) {
-                "Checksum mismatch for $assetName: expected $expected, got $actual"
-            }
-
-            val archive = outDir.resolve(assetName).apply { parentFile.mkdirs() }
-            archive.writeBytes(bytes)
-
-            val platformDir = depsRoot.resolve(platform).apply { mkdirs() }
-            copy {
-                from(if (kind == "zip") zipTree(archive) else tarTree(resources.gzip(archive)))
-                into(platformDir)
-            }
-            archive.delete()
-        }
-
-        outDir.resolve("simulator-server-version.txt").writeText(sha)
-    }
-}
-
-val isWindows = System.getProperty("os.name").lowercase(Locale.ROOT).contains("windows")
-val npmCommand = if (isWindows) "npm.cmd" else "npm"
-
-tasks.register<Exec>("installMcpViewerDeps") {
-    workingDir = mcpViewerDir.asFile
-    inputs.file(mcpViewerDir.file("package.json"))
-    inputs.file(mcpViewerDir.file("package-lock.json"))
-        .optional()
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-    outputs.dir(mcpViewerDir.dir("node_modules"))
-    commandLine(npmCommand, "install")
-}
-
-tasks.register<Exec>("buildMcpViewer") {
-    workingDir = mcpViewerDir.asFile
-    val inputFiles = fileTree(mcpViewerDir) {
-        exclude("build", "node_modules")
-    }
-    inputs.files(inputFiles)
-    outputs.file(mcpViewerDir.file("build/raw/index.html"))
-    dependsOn("installMcpViewerDeps")
-    commandLine(npmCommand, "run", "build")
-}
-
-tasks.named<ProcessResources>("processResources") {
-    dependsOn("buildMcpViewer")
-    dependsOn(downloadSimulatorServer)
-    from(mcpViewerDir.dir("build/raw")) {
-        into("mcp-viewer")
-    }
-    from(simulatorServerGeneratedDir) {
-        into("")
     }
 }
 
@@ -347,36 +184,6 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
-    environment("MAESTRO_CLI_NO_ANALYTICS", "1")
-}
-
-tasks.create("createProperties") {
-    dependsOn("processResources")
-
-    doLast {
-        File("$buildDir/resources/main/version.properties").writer().use { w ->
-            val p = Properties()
-            p["version"] = CLI_VERSION
-            p.store(w, null)
-        }
-    }
-}
-
-tasks.register<Copy>("createTestResources") {
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**"
-        )
-    }
-    into(layout.buildDirectory.dir("resources/test"))
-}
-
-tasks.named("classes") {
-    dependsOn("createTestResources")
-    dependsOn("createProperties")
 }
 
 tasks.named<Zip>("distZip") {

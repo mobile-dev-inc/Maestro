@@ -5,5 +5,5 @@
 *.bat           text eol=crlf
 
 # Stands in for a binary in UnpackerTest, which expects its exact bytes
-maestro-cli/src/test/resources/unpacker/fixture.txt    -text
+maestro-2/src/test/resources/unpacker/fixture.txt    -text
 

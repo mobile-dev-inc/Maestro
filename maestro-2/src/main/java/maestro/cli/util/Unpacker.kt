@@ -86,7 +86,7 @@ object Unpacker {
     private fun openResourceRoot(rootUrl: URL, prefix: String): ResourceRoot {
         return when (rootUrl.protocol) {
             "jar" -> {
-                // rootUrl: "jar:file:/.../maestro-cli.jar!/deps/simulator-server/darwin/"
+                // rootUrl: "jar:file:/.../maestro-2.jar!/deps/simulator-server/darwin/"
                 val jarUri = URI(rootUrl.toString().substringBefore("!/"))
                 val (fs, owned) = openJarFileSystem(jarUri)
                 ResourceRoot(fs.getPath("/", prefix)) { if (owned) fs.close() }

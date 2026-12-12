@@ -151,7 +151,7 @@ git checkout -b release/v<version> <full sha>
 **Test.**
 
 ```bash
-./gradlew :maestro-cli:test --tests "maestro.cli.util.ChangeLogUtilsTest"
+./gradlew :maestro-2:test --tests "maestro.cli.util.ChangeLogUtilsTest"
 git status --porcelain | grep -v -E '^ M (CHANGELOG.md|maestro-cli/gradle.properties)$'   # anything here is a build side effect
 ```
 
