@@ -20,7 +20,7 @@ import java.util.concurrent.Callable
 )
 internal class McpCommand(
     private val engine: Engine,
-    /** The command line as it was given, which the engine reports as the command that ran. */
+    /** The command line as it was given, which goes to the engine API. See [EngineProcess.startApi]. */
     private val arguments: List<String>,
 ) : Callable<Int> {
     @CommandLine.Option(
@@ -52,7 +52,7 @@ internal class McpCommand(
             WorkingDirectory.baseDir = workingDir!!.absoluteFile
         }
 
-        EngineApi { EngineProcess(engine).startApi(clientCommand = "mcp", arguments) }.use { engineApi ->
+        EngineApi { EngineProcess(engine).startApi(arguments) }.use { engineApi ->
             // The engine takes a moment to start. Starting it now, rather than when the first tool is
             // called, keeps that moment out of the agent's way.
             engineApi.startInBackground()

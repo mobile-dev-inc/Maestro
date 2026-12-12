@@ -15,6 +15,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.String
 
+/**
+ * What is left of analytics in the engine: the events of its Maestro Cloud and sign-in commands. They go
+ * when those commands move to the maestro client, which reports every run and has the rest of this. The
+ * client also tells a first run about analytics and saves the state this reads, before it starts the engine.
+ */
 object Analytics : AutoCloseable {
     private const val POSTHOG_API_KEY: String = "phc_XKhdIS7opUZiS58vpOqbjzgRLFpi0I6HU2g00hR7CVg"
     private const val POSTHOG_HOST: String = "https://us.i.posthog.com"
@@ -48,9 +53,6 @@ object Analytics : AutoCloseable {
     private val analyticsDisabledWithEnvVar: Boolean
       get() = System.getenv(DISABLE_ANALYTICS_ENV_VAR) != null
 
-    val hasRunBefore: Boolean
-        get() = analyticsStateManager.hasRunBefore()
-
     val uuid: String
         get() = analyticsStateManager.getState().uuid
 
@@ -58,35 +60,16 @@ object Analytics : AutoCloseable {
     /**
      * Super properties to be sent with the event
      */
-    private val superProperties = SuperProperties.create()
+    private val superProperties by lazy { SuperProperties.create() }
 
     /**
      * Sanitized representation of the CLI invocation (`maestro <subcommand> --flag value ...`),
      * set once from `App.main()` via [CommandArgsSanitizer.sanitize]. When non-null, it is merged
      * into every PostHog event's properties under the key `commandStringUsed` by
      * [convertEventToEventData].
-     *
-     * This effectively attaches `commandStringUsed` to every event the CLI fires today:
-     * - `maestro_cli_command_run`
-     * - `cloud_upload_triggered`, `cloud_upload_started`, `cloud_upload_succeeded`
-     * - `cloud_run_finished`
-     * - `test_run_started`, `test_run_failed`, `test_run_finished`
-     * - `workspace_run_started`, `workspace_run_failed`, `workspace_run_finished`
-     * - Auth and record events (harmless; filter out in PostHog queries if undesired).
      */
     @Volatile
     var commandString: String? = null
-
-    /**
-     * Call initially just to inform user and set a default state
-     */
-    fun warnAndEnableAnalyticsIfNotDisable() {
-        if (hasRunBefore) return
-        val analyticsShouldBeEnabled = !analyticsDisabledWithEnvVar
-        if (analyticsShouldBeEnabled)
-            println("Anonymous analytics enabled. To opt out, set $DISABLE_ANALYTICS_ENV_VAR environment variable to any value before running Maestro.\n")
-        analyticsStateManager.saveInitialState(granted = analyticsShouldBeEnabled, uuid = uuid)
-    }
 
     /**
      * Identify user in PostHog and update local state.

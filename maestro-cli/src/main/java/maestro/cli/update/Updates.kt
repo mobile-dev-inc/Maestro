@@ -1,6 +1,6 @@
 package maestro.cli.update
 
-import maestro.cli.api.CliVersion
+import maestro.cli.util.CliVersion
 import maestro.cli.util.EnvUtils.CLI_VERSION
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors

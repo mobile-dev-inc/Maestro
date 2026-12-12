@@ -1,12 +1,17 @@
 package maestro.cli.command
 
+import maestro.cli.analytics.Analytics
+import maestro.cli.analytics.CliCommandRunEvent
+import maestro.cli.analytics.CommandArgsSanitizer
+import maestro.cli.analytics.RunReport
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineProcess
+import maestro.cli.update.Updates
+import maestro.cli.update.printUpdateNotice
+import maestro.cli.util.EnvUtils
 import picocli.AutoComplete.GenerateCompletion
 import picocli.CommandLine
 import picocli.CommandLine.Option
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 
 /**
  * The `maestro` command: the options that may come before a command. [maestroCommandLine] adds the commands.
@@ -86,37 +91,42 @@ internal fun maestroCommandLine(engine: Engine, arguments: List<String>): Comman
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
  * completion script, and `mcp`.
+ *
+ * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
 internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val arguments = args.toList()
     val engineProcess = EngineProcess(engine)
     val commandLine = maestroCommandLine(engine, arguments)
+    var versionAsked = false
+
+    Analytics.commandString = CommandArgsSanitizer.sanitize(args)
+    Updates.fetchUpdatesAsync()
 
     commandLine.setExecutionStrategy { parsed ->
         val command = parsed.asCommandLineList().last()
+        val asked = command.getCommand<Any>()
+        reportRun(command)
         // Prints the help that was asked for, or the completion script, and is null when neither was.
         val answered = CommandLine.executeHelpRequest(parsed)
         when {
-            answered != null -> {
-                // After the help, when both were asked for. picocli prints no version where none is declared.
-                if (commandLine.isVersionHelpRequested) println(maestroVersion())
-                engineProcess.reportRun(command, arguments)
-                answered
+            answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
+            asked is EngineCommand -> {
+                val report = RunReport.of(asked)
+                report?.around { engineProcess.run(arguments) } ?: engineProcess.run(arguments)
             }
-            command.getCommand<Any>() is EngineCommand -> engineProcess.run(arguments)
-            // Reported by the engine API it starts.
-            command.getCommand<Any>() is McpCommand -> CommandLine.RunLast().execute(parsed)
-            // No command at all, which is a usage error.
+            // `mcp`, or no command at all, which is a usage error.
             else -> CommandLine.RunLast().execute(parsed)
         }
     }
 
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
+        reportRun(ex.commandLine)
         if (ex.commandLine.getCommand<Any>() is EngineCommand) {
             engineProcess.run(arguments)
         } else {
-            reportUsageError.handleParseException(ex, exArgs).also { engineProcess.reportRun(ex.commandLine, arguments) }
+            reportUsageError.handleParseException(ex, exArgs)
         }
     }
 
@@ -135,28 +145,30 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         1
     }
 
-    return commandLine.execute(*args)
+    try {
+        val exitCode = commandLine.execute(*args)
+        printUpdateNotice(ansi = DisableAnsiMixin.asked(commandLine.parseResult))
+        // After the help, when both were asked for, and after the notice. picocli prints no version where none
+        // is declared.
+        if (versionAsked) println(EnvUtils.versionString())
+        return exitCode
+    } finally {
+        Analytics.close()
+    }
 }
 
-/** The version of this distribution, which its build writes into `version.properties`. */
-private fun maestroVersion(): String =
-    MaestroCommand::class.java.classLoader.getResourceAsStream("version.properties").use {
-        Properties().apply { load(it) }
-    }.getProperty("version")
-
 /**
- * Has the engine report a run that the client answered without it, as it reports the runs it serves: to
- * analytics, as the command that ran, and to the user, when a newer Maestro is out.
- *
- * The engine's API does that for whatever starts it, so it is started here and asked nothing. This goes
- * when analytics and the update check move to the client.
+ * What a run starts with, whatever it goes on to do: the notice a first run gets about analytics, and the
+ * event that says which command ran. A command line that does not parse is reported too, under the command
+ * it got as far as.
  */
-private fun EngineProcess.reportRun(command: CommandLine, arguments: List<String>) {
-    // Reporting must never stop a command, or change how it ends.
+private fun reportRun(command: CommandLine) {
+    // An MCP server's stdout is the protocol's, from its first byte.
+    val notice = if (command.getCommand<Any>() is McpCommand) System.err else System.out
+    // Analytics must never stop the command from running.
     runCatching {
-        val api = startApi(clientCommand = commandRunName(command), arguments)
-        api.outputStream.close()
-        if (!api.waitFor(30, TimeUnit.SECONDS)) api.destroy()
+        Analytics.warnAndEnableAnalyticsIfNotDisable(notice)
+        Analytics.trackEvent(CliCommandRunEvent(command = commandRunName(command)))
     }
 }
 
@@ -164,7 +176,7 @@ private fun EngineProcess.reportRun(command: CommandLine, arguments: List<String
  * The name a run is reported under: the command [commandLine] belongs to, e.g. "test", or "maestro" when no
  * command was given, as in `maestro --help`.
  */
-private fun commandRunName(commandLine: CommandLine): String {
+internal fun commandRunName(commandLine: CommandLine): String {
     var command = commandLine
     while (command.parent?.parent != null) command = command.parent
     return command.commandName

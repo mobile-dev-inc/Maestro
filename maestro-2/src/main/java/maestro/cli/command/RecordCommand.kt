@@ -24,9 +24,6 @@ import maestro.cli.App
 import maestro.cli.CliError
 import maestro.cli.DisableAnsiMixin
 import maestro.cli.ShowHelpMixin
-import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.RecordFinishedEvent
-import maestro.cli.analytics.RecordStartedEvent
 import maestro.cli.graphics.LocalVideoRenderer
 import maestro.cli.graphics.SkiaFrameRenderer
 import maestro.cli.report.TestDebugReporter
@@ -98,11 +95,6 @@ class RecordCommand : Callable<Int> {
     private var debugOutput: String? = null
 
     override fun call(): Int {
-        // Track record start
-        val startTime = System.currentTimeMillis()
-        val platform = parent?.platform ?: "unknown"
-        Analytics.trackEvent(RecordStartedEvent(platform = platform))
-
         if (!flowFile.exists()) {
             throw CommandLine.ParameterException(
                 commandSpec.commandLine(),
@@ -204,11 +196,6 @@ class RecordCommand : Callable<Int> {
                 )
 
                 TestDebugReporter.deleteOldFiles()
-
-                // Track record completion
-                val duration = System.currentTimeMillis() - startTime
-                Analytics.trackEvent(RecordFinishedEvent(platform = platform, durationMs = duration))
-                Analytics.flush()
 
                 exitCode
             },

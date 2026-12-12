@@ -23,6 +23,9 @@ val CLI_VERSION: String by project
 application {
     applicationName = "maestro"
     mainClass.set("maestro.cli.MainKt")
+    // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading their native
+    // library, which the client does to find out whether it is writing to a terminal.
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 // The Maestro 2 engine: its jars and the manifest that says how to start it, built by `maestro-2`. The
@@ -32,8 +35,8 @@ val engine2 by configurations.creating {
     isCanBeResolved = true
 }
 
-// What the client's own commands need. There is no engine code here: for work on devices the client asks an
-// engine, through its API.
+// What the client's own commands need, and what it does around every command: analytics, and the check for
+// a newer Maestro. There is no engine code here: for work on devices the client asks an engine, through its API.
 dependencies {
     engine2(project(path = ":maestro-2", configuration = "engine"))
 
@@ -47,6 +50,10 @@ dependencies {
         exclude(group = "io.ktor")
     }
     implementation(libs.jackson.module.kotlin)
+    implementation(libs.jackson.datatype.jsr310)
+    implementation(libs.posthog)
+    implementation(libs.jansi)
+    implementation(libs.jansinative)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(platform(libs.netty.bom))
@@ -58,6 +65,7 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.google.truth)
+    testImplementation(libs.square.mock.server)
 }
 
 // What `maestro --version` prints: the version of this distribution.

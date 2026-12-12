@@ -12,7 +12,7 @@ import kotlin.system.exitProcess
  * The client defines the command line, and answers what takes no engine: help, the version, a command it does
  * not know. It runs `mcp` itself, asking the engine for the work on devices. Every other command goes, as it
  * was typed, to the Maestro 2 engine that is installed with it, and the engine's exit code becomes this
- * process's.
+ * process's. Whichever it is, the client reports the run to analytics and checks for a newer Maestro.
  */
 fun main(args: Array<String>) {
     val engine = try {

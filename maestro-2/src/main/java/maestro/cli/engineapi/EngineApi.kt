@@ -4,13 +4,10 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.cli.Dependencies
 import maestro.cli.DisableAnsiMixin
 import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.insights.TestAnalysisManager
 import maestro.cli.mcp.McpMaestroSessionManager
 import maestro.cli.mcp.viewer.McpViewerEvents
-import maestro.cli.printUpdateNotice
-import maestro.cli.update.Updates
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import org.jline.jansi.Ansi
@@ -48,12 +45,8 @@ import kotlin.system.exitProcess
  * `cloud_tool` is not part of the API an engine has to offer. It runs the MCP server's Maestro Cloud tools,
  * which still live here, and goes when they move to the client with the cloud commands.
  *
- * [args] say what the client is running: the name of its command, then the command line as it was typed. They
- * are only reported to analytics, as the command that ran.
- *
- * A run the client serves starts and ends as one this engine runs does (`main` in `App.kt`): it is reported
- * to analytics, and the user is told when a newer Maestro is out. The client relies on that for what it
- * answers without asking anything, such as `--help`: it starts this, and closes stdin.
+ * [args] are the command line the client was given. They are only attached to what the cloud tools report to
+ * analytics, and go with them. The client reports the run itself.
  */
 fun main(args: Array<String>) {
     // stdout carries the API and nothing else. Whatever prints from here on, this process's own notices or
@@ -64,18 +57,12 @@ fun main(args: Array<String>) {
     LogConfig.configure(logFileName = null, printToConsole = false)
     // What this process prints for a person goes to stderr, in colour only when that is a terminal.
     Ansi.setEnabled(DisableAnsiMixin.isTerminal(2))
-    val clientCommand = args.firstOrNull()
-    Analytics.commandString = CommandArgsSanitizer.sanitize(args.drop(1).toTypedArray())
+    Analytics.commandString = CommandArgsSanitizer.sanitize(args)
 
     try {
         // Keeps the JVM out of the macOS dock, as for every other command.
         System.setProperty("apple.awt.UIElement", "true")
-        Analytics.warnAndEnableAnalyticsIfNotDisable()
-        clientCommand?.let { command ->
-            runCatching { Analytics.trackEvent(CliCommandRunEvent(command = command)) }
-        }
         Dependencies.install()
-        Updates.fetchUpdatesAsync()
 
         val sessions = McpMaestroSessionManager()
         val server = EngineApiServer(System.`in`, channel, engineApiMethods(sessions))
@@ -89,7 +76,6 @@ fun main(args: Array<String>) {
         }
         DebugLogStore.finalizeRun()
         TestAnalysisManager.maybeNotify()
-        printUpdateNotice()
     } finally {
         Analytics.close()
     }

@@ -69,10 +69,6 @@ class AnalyticsStateManager(
         return _analyticsState!!
     }
 
-    fun hasRunBefore(): Boolean {
-        return analyticsStatePath.exists()
-    }
-
     fun updateState(
         token: String,
         user: UserResponse,
@@ -93,19 +89,6 @@ class AnalyticsStateManager(
         ).addOrgStatusProperties(org)
         saveState(updatedState)
         return updatedState
-    }
-
-    fun saveInitialState(
-        granted: Boolean,
-        uuid: String? = null,
-    ): AnalyticsState {
-        val state = AnalyticsState(
-          uuid = uuid ?: generateUUID(),
-          enabled = granted,
-          lastUploadedTime = null
-        )
-        saveState(state)
-        return state
     }
 
     private fun saveState(state: AnalyticsState) {

@@ -1,7 +1,7 @@
 package maestro.cli.update
 
 import com.google.common.truth.Truth.assertThat
-import maestro.cli.api.CliVersion
+import maestro.cli.util.CliVersion
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.AfterEach

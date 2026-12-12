@@ -1,6 +1,5 @@
 package maestro.cli.analytics
 
-import maestro.cli.model.FlowStatus
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.IOSEnvUtils
 import maestro.device.util.AndroidEnvUtils
@@ -149,84 +148,6 @@ sealed interface PostHogEvent {
 }
 
 /**
- * CLI Usage Events
- */
-sealed interface CliUsageEvent : PostHogEvent
-
-data class CliCommandRunEvent(
-  override val name: String = "maestro_cli_command_run",
-  val command: String
-) : CliUsageEvent
-
-/**
- * Test execution events
- */
-sealed interface TestRunEvent : PostHogEvent
-
-data class TestRunStartedEvent(
-    override val name: String = "test_run_started",
-    val platform: String,
-) : TestRunEvent
-
-data class TestRunFailedEvent(
-    override val name: String = "test_run_failed",
-    val error: String,
-    val platform: String,
-) : TestRunEvent
-
-data class TestRunFinishedEvent(
-    override val name: String = "test_run_finished",
-    val status: FlowStatus,
-    val platform: String,
-    val durationMs: Long
-) : TestRunEvent
-
-
-/**
- * Workspace execution events
- */
-sealed interface WorkspaceRunEvent : PostHogEvent
-
-data class WorkspaceRunStartedEvent(
-    override val name: String = "workspace_run_started",
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int
-) : WorkspaceRunEvent
-
-data class WorkspaceRunFailedEvent(
-    override val name: String = "workspace_run_failed",
-    val error: String,
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int,
-) : WorkspaceRunEvent
-
-data class WorkspaceRunFinishedEvent(
-    override val name: String = "workspace_run_finished",
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int,
-    val durationMs: Long
-) : WorkspaceRunEvent
-
-/**
- * Record Screen Event
- */
-sealed interface RecordEvent : PostHogEvent
-
-data class RecordStartedEvent(
-    override val name: String = "maestro_cli_record_start",
-    val platform: String,
-) : RecordEvent
-
-data class RecordFinishedEvent(
-  override val name: String = "maestro_cli_record_finished",
-  val platform: String,
-  val durationMs: Long
-) : RecordEvent
-
-/**
  * Cloud Upload Events
  */
 sealed interface CloudUploadEvent : PostHogEvent
@@ -290,24 +211,6 @@ data class UserAuthenticatedEvent(
 data class UserLoggedOutEvent(
   override val name: String = "user_logged_out",
 ) : AuthEvent
-
-/**
- * Print Hierarchy Events
- */
-sealed interface PrintHierarchyEvent : PostHogEvent
-
-data class PrintHierarchyStartedEvent(
-    override val name: String = "print_hierarchy_started",
-    val platform: String
-) : PrintHierarchyEvent
-
-data class PrintHierarchyFinishedEvent(
-    override val name: String = "print_hierarchy_finished",
-    val platform: String,
-    val success: Boolean,
-    val durationMs: Long,
-    val errorMessage: String? = null
-) : PrintHierarchyEvent
 
 /**
  * Trial Events

@@ -184,7 +184,7 @@ class McpSessionTest {
     }
 
     @Test
-    fun `the session's end is the engine's end, and the engine is told which command it served`() {
+    fun `the session's end is the engine's end, and the engine got the command line`() {
         startSession("mcp", "--no-viewer")
         call("list_devices")
         val engine = server.children().findFirst().get()
@@ -197,7 +197,7 @@ class McpSessionTest {
         assertThat(Files.exists(stopped)).isTrue()
         val started = Properties().apply { Files.newInputStream(report).use(::load) }
         assertThat((0 until started.getProperty("args").toInt()).map { started.getProperty("arg.$it") })
-            .containsExactly("mcp", "mcp", "--no-viewer").inOrder()
+            .containsExactly("mcp", "--no-viewer").inOrder()
     }
 
     @Test
@@ -210,7 +210,7 @@ class McpSessionTest {
         assertThat(server.waitFor(60, TimeUnit.SECONDS)).isTrue()
         val started = Properties().apply { Files.newInputStream(report).use(::load) }
         assertThat((0 until started.getProperty("args").toInt()).map { started.getProperty("arg.$it") })
-            .containsExactly("mcp", "--verbose", "--no-ansi", "-p", "android", "--device", "fake-1", "mcp", "--no-viewer").inOrder()
+            .containsExactly("--verbose", "--no-ansi", "-p", "android", "--device", "fake-1", "mcp", "--no-viewer").inOrder()
     }
 
     @Test
@@ -295,6 +295,10 @@ class McpSessionTest {
             .redirectError(stderr.toFile())
         builder.environment().apply {
             keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS"))
+            // The server reaches none of the services a real run talks to, and saves no state outside this test's folder.
+            put("MAESTRO_CLI_NO_ANALYTICS", "1")
+            put("MAESTRO_DISABLE_UPDATE_CHECK", "true")
+            put("XDG_STATE_HOME", dir.resolve("state").toString())
             put("FAKE_ENGINE_REPORT", report.toString())
             put("FAKE_ENGINE_REQUESTS", requests.toString())
             put("FAKE_ENGINE_STOPPED", stopped.toString())

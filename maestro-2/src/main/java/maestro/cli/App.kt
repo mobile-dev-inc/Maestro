@@ -21,7 +21,6 @@ package maestro.cli
 
 import maestro.MaestroException
 import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.command.BugReportCommand
 import maestro.cli.command.ChatCommand
@@ -40,9 +39,6 @@ import maestro.cli.command.StartDeviceCommand
 import maestro.cli.command.StudioCommand
 import maestro.cli.command.TestCommand
 import maestro.cli.insights.TestAnalysisManager
-import maestro.cli.update.Updates
-import maestro.cli.util.ChangeLogUtils
-import maestro.cli.view.box
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import picocli.CommandLine
@@ -57,7 +53,7 @@ import kotlin.system.exitProcess
  * The maestro client defines the command line and hands a command here as it was typed, so each command is
  * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
  * the client's. The client answers `--help` and `--version` itself, and has commands of its own that are
- * not here, `mcp` among them.
+ * not here, `mcp` among them. It also reports each run to analytics, and checks for a newer Maestro.
  */
 @Command(
     name = "maestro",
@@ -112,49 +108,11 @@ class App {
     var verbose: Boolean = false
 }
 
-/**
- * The name reported for a run: the top-level subcommand [commandLine] belongs to, e.g. "test", or
- * "maestro" when no subcommand was given, as in `maestro --help`.
- */
-internal fun commandRunName(commandLine: CommandLine): String {
-    var command = commandLine
-    while (command.parent?.parent != null) command = command.parent
-    return command.commandName
-}
-
-internal fun commandRunName(parseResult: CommandLine.ParseResult): String =
-    commandRunName(parseResult.asCommandLineList().last())
-
-private fun trackCommandRun(name: String) {
-    // Analytics must never stop the command from running.
-    runCatching { Analytics.trackEvent(CliCommandRunEvent(command = name)) }
-}
-
 /** [App] as [main] parses it. */
 internal fun appCommandLine(): CommandLine =
     CommandLine(App())
         .setUsageHelpWidth(160)
         .setCaseInsensitiveEnumValuesAllowed(true)
-
-/** Tells the user, on stderr, when a newer Maestro than this one is out. */
-internal fun printUpdateNotice() {
-    val newVersion = Updates.checkForUpdates() ?: return
-    Updates.fetchChangelogAsync()
-    System.err.println()
-    val changelog = Updates.getChangelog()
-    val anchor = newVersion.toString().replace(".", "")
-    System.err.println(
-        listOf(
-            "A new version of the Maestro CLI is available ($newVersion).\n",
-            "See what's new:",
-            "https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md#$anchor",
-            ChangeLogUtils.print(changelog),
-            "Upgrade command:",
-            "curl -Ls \"https://get.maestro.mobile.dev\" | bash\n",
-            "Disable this update check by setting the environment variable MAESTRO_DISABLE_UPDATE_CHECK to \"true\".",
-        ).joinToString("\n").box()
-    )
-}
 
 private fun printVersion() {
     val props = App::class.java.classLoader.getResourceAsStream("version.properties").use {
@@ -173,25 +131,18 @@ fun main(args: Array<String>) {
     LogConfig.configure(logFileName = null, printToConsole = args.contains("--verbose"))
 
     // Capture a sanitized representation of the invocation as a super-property on every
-    // PostHog event. Must run before any analytics event can fire.
+    // PostHog event this engine still sends. Must run before any analytics event can fire.
     Analytics.commandString = CommandArgsSanitizer.sanitize(args)
 
     // Disable icon in Mac dock
     // https://stackoverflow.com/a/17544259
     try {
         System.setProperty("apple.awt.UIElement", "true")
-        Analytics.warnAndEnableAnalyticsIfNotDisable()
 
         Dependencies.install()
-        Updates.fetchUpdatesAsync()
 
         val commandLine = appCommandLine()
-            .setExecutionStrategy { parseResult ->
-                // Tracked here, once picocli has parsed the arguments, so the event names the
-                // subcommand rather than whatever came first (e.g. a global option like --device).
-                trackCommandRun(commandRunName(parseResult))
-                DisableAnsiMixin.executionStrategy(parseResult)
-            }
+            .setExecutionStrategy(DisableAnsiMixin::executionStrategy)
             .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
 
                 // make errors red
@@ -215,20 +166,11 @@ fun main(args: Array<String>) {
                 1
             }
 
-        // Runs whose arguments don't parse are tracked too, under the command they got as far as.
-        val parseErrorHandler = commandLine.parameterExceptionHandler
-        commandLine.setParameterExceptionHandler { ex, exArgs ->
-            trackCommandRun(commandRunName(ex.commandLine))
-            parseErrorHandler.handleParseException(ex, exArgs)
-        }
-
         val exitCode = commandLine
             .execute(*args)
 
         DebugLogStore.finalizeRun()
         TestAnalysisManager.maybeNotify()
-
-        printUpdateNotice()
 
         if (commandLine.isVersionHelpRequested) {
             printVersion()

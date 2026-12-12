@@ -1,18 +1,21 @@
-package maestro.cli
+package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
+import maestro.cli.engine.Engine
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import picocli.CommandLine
 
 class CommandRunNameTest {
 
+    private fun maestro() = maestroCommandLine(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()), emptyList())
+
     private fun commandRunName(vararg args: String): String =
-        commandRunName(CommandLine(App()).parseArgs(*args))
+        commandRunName(maestro().parseArgs(*args).asCommandLineList().last())
 
     /** The name reported for arguments picocli rejects, as the parse error handler reports it. */
     private fun commandRunNameOnParseError(vararg args: String): String {
-        val error = assertThrows<CommandLine.ParameterException> { CommandLine(App()).parseArgs(*args) }
+        val error = assertThrows<CommandLine.ParameterException> { maestro().parseArgs(*args) }
         return commandRunName(error.commandLine)
     }
 
@@ -53,5 +56,11 @@ class CommandRunNameTest {
     @Test
     fun `is maestro when the subcommand is unknown`() {
         assertThat(commandRunNameOnParseError("tset", "flow.yaml")).isEqualTo("maestro")
+    }
+
+    @Test
+    fun `names the client's own commands`() {
+        assertThat(commandRunName("mcp", "--no-viewer")).isEqualTo("mcp")
+        assertThat(commandRunName("generate-completion")).isEqualTo("generate-completion")
     }
 }

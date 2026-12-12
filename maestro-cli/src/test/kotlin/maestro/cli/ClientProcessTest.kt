@@ -2,6 +2,8 @@ package maestro.cli
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import maestro.cli.analytics.CommandArgsSanitizer
+import maestro.cli.analytics.PostHogStandIn
 import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
@@ -21,6 +23,9 @@ import java.util.jar.JarOutputStream
 /**
  * Runs the client as `maestro` runs it, a JVM of its own, in front of an engine that reports how it was started
  * and then does what the test's `engine` argument says.
+ *
+ * The client reaches none of the services a real run talks to. It checks for no update, has a home and a
+ * saved state of the test's own, and sends analytics only where a test stands in for PostHog.
  */
 class ClientProcessTest {
 
@@ -31,6 +36,9 @@ class ClientProcessTest {
     private val report get() = dir.resolve("report.properties")
     private val stdout get() = dir.resolve("stdout.txt")
     private val stderr get() = dir.resolve("stderr.txt")
+    private val version = ClientProcessTest::class.java.classLoader.getResourceAsStream("version.properties")!!
+        .use { Properties().apply { load(it) } }
+        .getProperty("version")
 
     @BeforeEach
     fun installEngine() {
@@ -102,28 +110,22 @@ class ClientProcessTest {
         assertThat(Files.readString(stdout)).startsWith("Usage: maestro [-hv] [--[no-]ansi] [--verbose] [-p=<platform>] [--udid=<deviceId>] [COMMAND]")
         assertThat(Files.readString(stdout)).contains("\n  mcp ")
         assertThat(Files.readString(stderr)).isEmpty()
-        // What the client answers alone, it has the engine report: under the command's name, as it was typed.
-        assertThat(engineStarted().arguments).containsExactly("maestro", "--help").inOrder()
 
         assertThat(client("--device", "emulator-5554", "test", "-h", "flow.yaml").exitCode).isEqualTo(0)
         assertThat(Files.readString(stdout)).startsWith("Usage: maestro test [-ch] [--analyze]")
-        assertThat(engineStarted().arguments).containsExactly("test", "--device", "emulator-5554", "test", "-h", "flow.yaml").inOrder()
+        // No engine is started for what the client answers.
+        assertThat(Files.exists(report)).isFalse()
     }
 
     @Test
     fun `the client answers the version itself`() {
-        val version = ClientProcessTest::class.java.classLoader.getResourceAsStream("version.properties")!!
-            .use { Properties().apply { load(it) } }
-            .getProperty("version")
-
         assertThat(client("--version").exitCode).isEqualTo(0)
         assertThat(Files.readString(stdout)).isEqualTo(version + System.lineSeparator())
-        assertThat(engineStarted().arguments).containsExactly("maestro", "--version").inOrder()
 
         // Asked for before a command, it is all that happens.
         assertThat(client("-v", "test", "flow.yaml").exitCode).isEqualTo(0)
         assertThat(Files.readString(stdout)).isEqualTo(version + System.lineSeparator())
-        assertThat(engineStarted().arguments).containsExactly("test", "-v", "test", "flow.yaml").inOrder()
+        assertThat(Files.exists(report)).isFalse()
     }
 
     @Test
@@ -142,8 +144,7 @@ class ClientProcessTest {
             assertThat(client.exitCode).isEqualTo(2)
             assertThat(Files.readString(stderr)).startsWith(error)
             assertThat(Files.readString(stdout)).isEmpty()
-            assertThat(engineStarted().arguments).containsExactlyElementsIn(listOf("maestro") + arguments).inOrder()
-            Files.delete(report)
+            assertThat(Files.exists(report)).isFalse()
         }
     }
 
@@ -155,7 +156,110 @@ class ClientProcessTest {
         assertThat(script).contains("maestro Bash Completion")
         assertThat(script).contains("--include-tags")
         assertThat(script).contains("--viewer-port")
-        assertThat(engineStarted().arguments).containsExactly("generate-completion", "generate-completion").inOrder()
+        assertThat(Files.exists(report)).isFalse()
+    }
+
+    @Test
+    fun `the client reports a run it answers itself`() {
+        PostHogStandIn().use { postHog ->
+            val arguments = arrayOf("--device", "emulator-5554", "test", "--help")
+
+            assertThat(client(*arguments, postHog = postHog).exitCode).isEqualTo(0)
+
+            val run = postHog.events().single()
+            assertThat(run.name).isEqualTo("maestro_cli_command_run")
+            assertThat(run.properties).containsAtLeast(
+                "command", "test",
+                "commandStringUsed", CommandArgsSanitizer.sanitize(arguments),
+                "app", "cli",
+                "cli_version", version,
+                // Nobody is signed in.
+                "\$process_person_profile", false,
+            )
+            assertThat(Files.exists(report)).isFalse()
+        }
+    }
+
+    @Test
+    fun `the client reports a command line that does not parse, under the command it got as far as`() {
+        PostHogStandIn().use { postHog ->
+            client("no-such-command", postHog = postHog)
+            client("record", "--no-such-option", "flow.yaml", engine = "exit 2", postHog = postHog)
+
+            assertThat(postHog.events().map { it.name to it.properties["command"] })
+                .containsExactly("maestro_cli_command_run" to "maestro", "maestro_cli_command_run" to "record")
+        }
+    }
+
+    @Test
+    fun `the client reports how a run of the engine's started and ended`() {
+        PostHogStandIn().use { postHog ->
+            assertThat(client("-p", "android", "test", "flow.yaml", engine = "exit 1", postHog = postHog).exitCode).isEqualTo(1)
+
+            assertThat(postHog.events().map { it.name })
+                .containsExactly("maestro_cli_command_run", "test_run_started", "test_run_finished")
+            val finished = postHog.event("test_run_finished").properties
+            assertThat(finished).containsAtLeast("status", "ERROR", "commandStringUsed", CommandArgsSanitizer.sanitize(arrayOf("-p", "android", "test", "flow.yaml")))
+            assertThat((finished.getValue("durationMs") as Number).toLong()).isAtLeast(0)
+            // One sender for the lot: the machine's id, which the saved state holds.
+            assertThat(postHog.events().map { it.distinctId }.toSet()).hasSize(1)
+            assertThat(Files.readString(dir.resolve("state/maestro/analytics.json"))).contains(postHog.events().first().distinctId)
+        }
+    }
+
+    @Test
+    fun `the runs of someone signed in are reported as theirs`() {
+        PostHogStandIn().use { postHog ->
+            client(
+                "hierarchy",
+                postHog = postHog,
+                environment = mapOf("MAESTRO_CLOUD_API_KEY" to "a-token", "MAESTRO_API_URL" to postHog.url),
+            )
+
+            val finished = postHog.event("print_hierarchy_finished").properties
+            assertThat(finished).containsAtLeast("success", true, "email", "ada@example.com", "org_id", "org-1")
+            assertThat(finished).containsEntry("\$groups", mapOf("company" to "org-1"))
+            assertThat(finished).doesNotContainKey("\$process_person_profile")
+            // Identified once, for all the events of the run.
+            assertThat(postHog.events().count { it.name == "\$identify" }).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `a first run is told about analytics, once and before anything else`() {
+        PostHogStandIn().use { postHog ->
+            client("--version", postHog = postHog)
+            assertThat(Files.readString(stdout).lines()).containsExactly(
+                "Anonymous analytics enabled. To opt out, set MAESTRO_CLI_NO_ANALYTICS environment variable to any value before running Maestro.",
+                "",
+                version,
+                "",
+            ).inOrder()
+
+            client("--version", postHog = postHog)
+            assertThat(Files.readString(stdout)).isEqualTo(version + System.lineSeparator())
+        }
+    }
+
+    @Test
+    fun `an MCP server's stdout is the protocol's on a first run too`() {
+        PostHogStandIn().use { postHog ->
+            assertThat(client("mcp", "--no-viewer", postHog = postHog, stdin = "").exitCode).isEqualTo(0)
+
+            assertThat(Files.readString(stdout)).isEmpty()
+            assertThat(Files.readString(stderr)).startsWith("Anonymous analytics enabled.")
+            assertThat(postHog.events().map { it.name to it.properties["command"] }).containsExactly("maestro_cli_command_run" to "mcp")
+        }
+    }
+
+    @Test
+    fun `whoever opted out of analytics is told nothing, and nothing is sent`() {
+        PostHogStandIn().use { postHog ->
+            client("test", "flow.yaml", postHog = postHog, environment = mapOf("MAESTRO_CLI_NO_ANALYTICS" to "1"))
+
+            assertThat(Files.readString(stdout)).isEmpty()
+            assertThat(postHog.events()).isEmpty()
+        }
     }
 
     @Test
@@ -237,8 +341,9 @@ class ClientProcessTest {
         engine: String = "",
         environment: Map<String, String> = emptyMap(),
         stdin: String? = null,
+        postHog: PostHogStandIn? = null,
     ): Exited {
-        val process = start(*arguments, engine = engine, environment = environment, stdin = stdin)
+        val process = start(*arguments, engine = engine, environment = environment, stdin = stdin, postHog = postHog)
         check(process.waitFor(60, TimeUnit.SECONDS)) { "the client did not exit" }
         return Exited(process.exitValue())
     }
@@ -248,12 +353,18 @@ class ClientProcessTest {
         engine: String = "",
         environment: Map<String, String> = emptyMap(),
         stdin: String? = null,
+        /** Where analytics go. Without it they are off, as for someone who opted out. */
+        postHog: PostHogStandIn? = null,
     ): Process {
         val windows = System.getProperty("os.name").startsWith("Windows")
         val java = Paths.get(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java").toString()
         val rest = listOf(
             "-classpath", System.getProperty("java.class.path"),
             "-Dmaestro.engine2.dir=$engineDir",
+            "-Duser.home=${dir.resolve("home")}",
+            // Should the client ever lose track of where it was told to send analytics, they still go nowhere.
+            "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=9",
+        ) + listOfNotNull(postHog?.let { "-Dmaestro.analytics.host=${it.url}" }) + listOf(
             "maestro.cli.MainKt",
         ) + arguments
         val builder = ProcessBuilder(listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest)
@@ -264,9 +375,12 @@ class ClientProcessTest {
             builder.redirectInput(Files.writeString(dir.resolve("stdin.txt"), stdin).toFile())
         }
         builder.environment().apply {
-            keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS"))
+            keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS", "MAESTRO_CLOUD_API_KEY", "MAESTRO_API_URL", "MAESTRO_CLI_NO_ANALYTICS"))
             put("FAKE_ENGINE_REPORT", report.toString())
             put("FAKE_ENGINE_ACTION", engine)
+            put("MAESTRO_DISABLE_UPDATE_CHECK", "true")
+            put("XDG_STATE_HOME", dir.resolve("state").toString())
+            if (postHog == null) put("MAESTRO_CLI_NO_ANALYTICS", "1")
             putAll(environment)
         }
         return builder.start()

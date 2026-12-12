@@ -27,23 +27,32 @@ internal class EngineProcess(
         return listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest
     }
 
+    /**
+     * Runs the engine and returns its exit code. It does not return once this process has been told to stop:
+     * then the run was cut short, and this process ends with the engine, with nothing more to do or to say.
+     */
     fun run(arguments: List<String>): Int {
         val process = ProcessBuilder(command(arguments)).inheritIO().start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
-        return process.waitFor()
+        val exitCode = process.waitFor()
+        while (stopping) Thread.sleep(Long.MAX_VALUE)
+        return exitCode
     }
 
     /**
      * Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr.
-     * [clientCommand] and [arguments] are what this process is running, the name of its command and the command
-     * line as it was typed, which the engine reports as the command that ran.
+     * [arguments] are the command line this process was given, which the Maestro 2 engine attaches to what its
+     * cloud tools report to analytics, for as long as it has those.
      */
-    fun startApi(clientCommand: String, arguments: List<String>): Process {
+    fun startApi(arguments: List<String>): Process {
         val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
-        return ProcessBuilder(command(listOf(clientCommand) + arguments, mainClass))
+        return ProcessBuilder(command(arguments, mainClass))
             .redirectError(ProcessBuilder.Redirect.INHERIT)
             .start()
     }
+
+    @Volatile
+    private var stopping = false
 
     /**
      * Runs when this process is told to stop while the engine is still going.
@@ -54,6 +63,7 @@ internal class EngineProcess(
      * the engine is still closing its session and writing its last output.
      */
     private fun stop(process: Process) {
+        stopping = true
         if (!process.isAlive) return
         // On Windows destroy() does not ask, it kills, and the engine would lose its own shutdown. What stops a
         // console process there is a console event, and the engine has had the same one.
