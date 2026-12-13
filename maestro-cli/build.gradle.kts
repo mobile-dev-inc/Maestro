@@ -225,6 +225,8 @@ tasks.named<JavaExec>("run") {
     // Run from the build tree, the client has no installation to find the engine in.
     inputs.files(engine2)
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dmaestro.engine2.dir=${engine2.singleFile}") })
+    // EngineConformanceTest checks more, or another engine, when it is asked to from outside: see there.
+    outputs.upToDateWhen { System.getenv().keys.none { it.startsWith("MAESTRO_CONFORMANCE_") } }
 }
 
 /** The source that was used to create JvmVersion is here. It was compiled with JDK 1.1

@@ -87,8 +87,9 @@ private fun devices(options: JsonObject): JsonObject {
     }
 }
 
+/** The screen as the device gives it when asked for a small picture: a PNG from some, a JPEG from others. */
 private fun screenshot(sessions: DeviceSessions, deviceId: String, options: JsonObject): JsonObject {
-    val png = try {
+    val image = try {
         sessions.withSession(deviceId, options) { session ->
             val buffer = Buffer()
             runBlocking { session.maestro.takeScreenshot(buffer, true) }
@@ -97,5 +98,5 @@ private fun screenshot(sessions: DeviceSessions, deviceId: String, options: Json
     } catch (e: Exception) {
         throw EngineApiError("Failed to take screenshot: ${e::class.simpleName}: ${e.message}")
     }
-    return buildJsonObject { put("png", Base64.getEncoder().encodeToString(png)) }
+    return buildJsonObject { put("image", Base64.getEncoder().encodeToString(image)) }
 }

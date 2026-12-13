@@ -1,0 +1,5 @@
+appId: com.example.conformance
+tags:
+  - smoke
+---
+- runScript: scripts/greet.js

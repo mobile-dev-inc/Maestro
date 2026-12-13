@@ -105,7 +105,7 @@ public class FakeEngineApi {
             case "screenshot":
                 ByteArrayOutputStream png = new ByteArrayOutputStream();
                 ImageIO.write(new BufferedImage(3000, 1500, BufferedImage.TYPE_INT_RGB), "png", png);
-                result(id, "{\"png\":\"" + Base64.getEncoder().encodeToString(png.toByteArray()) + "\"}");
+                result(id, "{\"image\":\"" + Base64.getEncoder().encodeToString(png.toByteArray()) + "\"}");
                 break;
             case "run":
                 run(id, request);

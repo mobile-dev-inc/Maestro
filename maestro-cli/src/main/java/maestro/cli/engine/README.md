@@ -13,7 +13,7 @@ An engine is one program. The client starts it as a process with `api` as its fi
 it over its stdin and stdout, one JSON object a line:
 
     -> {"id": 1, "method": "screenshot", "params": {"device": "emulator-5554"}}
-    <- {"id": 1, "result": {"png": "..."}}
+    <- {"id": 1, "result": {"image": "..."}}
 
     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
     <- {"id": 2, "error": {"message": "Failed to take screenshot: Device with id nope is not connected"}}
@@ -72,7 +72,8 @@ Takes `options`. Answers `devices`, in the order the engine finds them, each wit
 
 ### `screenshot`
 
-Takes `device` and `options`. Answers `png`, the screen as a PNG in base64.
+Takes `device` and `options`. Answers `image`, the screen as a PNG or a JPEG, in base64. Which of the two is
+the engine's to choose, and may differ from one device to the next.
 
 ### `hierarchy`
 
@@ -215,3 +216,19 @@ engine runs whole, and options that mean something to one engine only, which the
 
 The client turns down a command or an option that the engine in use does not have, before it starts the
 engine. `EngineSupportTest` lists what is marked.
+
+## Holding an engine to this
+
+`EngineConformanceTest`, among the tests of `maestro-cli`, asks an engine for each of these methods the way
+the client does, and checks what it answers against this file. It runs with the other tests, against the
+engine this build ships:
+
+    ./gradlew :maestro-cli:test --tests '*EngineConformanceTest'
+
+What takes a device is skipped unless one is named, and another engine can be put in its place:
+
+| Variable                     | What it is                                                                   |
+|------------------------------|------------------------------------------------------------------------------|
+| `MAESTRO_CONFORMANCE_DEVICE` | A device that is up, to check `screenshot`, `hierarchy` and `run` on. The flows it runs open no app |
+| `MAESTRO_CONFORMANCE_ENGINE` | The folder another engine is installed in, the one with its `engine.properties` |
+| `MAESTRO_CONFORMANCE_FLOWS`  | Flows for an engine that reads them written another way: see `src/test/resources/conformance` |

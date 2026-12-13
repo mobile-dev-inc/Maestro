@@ -1,0 +1,6 @@
+# Passes on any device, without an app, when it is given GREETING=hello.
+appId: com.example.conformance
+name: Passing
+---
+- evalScript: ${output.greeting = GREETING}
+- assertTrue: ${output.greeting == 'hello'}

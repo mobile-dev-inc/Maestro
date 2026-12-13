@@ -1,0 +1,5 @@
+# Has `first` run before the others, and the others left out when it fails.
+executionOrder:
+  continueOnFailure: false
+  flowsOrder:
+    - first

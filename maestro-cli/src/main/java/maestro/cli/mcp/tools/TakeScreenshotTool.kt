@@ -47,10 +47,10 @@ object TakeScreenshotTool {
                 }
 
                 val screenshot = engine.call("screenshot", buildJsonObject { put("device", deviceId) })
-                val png = Base64.getDecoder().decode(screenshot.getValue("png").jsonPrimitive.content)
+                val image = Base64.getDecoder().decode(screenshot.getValue("image").jsonPrimitive.content)
 
                 val imageContent = ImageContent(
-                    data = Base64.getEncoder().encodeToString(toJpeg(png)),
+                    data = Base64.getEncoder().encodeToString(toJpeg(image)),
                     mimeType = "image/jpeg"
                 )
 
