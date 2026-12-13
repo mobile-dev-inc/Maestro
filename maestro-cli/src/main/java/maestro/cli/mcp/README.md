@@ -48,7 +48,7 @@ npm run dev
 
 For the CLI distribution, Gradle runs `npm run build`, which compiles the React app and inlines the generated JavaScript and CSS into one HTML resource at `maestro-cli/mcp-viewer/build/raw/index.html`.
 
-What a run is doing reaches the viewer as events from the engine (the `viewer` events of the engine API, see below), which the server streams to connected browsers with `GET /api/events/stream` as the engine wrote them. Keep the payloads small and generic until the MCP server and Maestro driver event boundaries are more settled.
+What a run is doing reaches the viewer as events from the engine: the `flow`, `command` and `action` events of a `run`, and `connected` (see the engine API, below). `ViewerEvents` puts them the way the page reads them, and the server streams that to connected browsers with `GET /api/events/stream`. Keep the payloads small and generic until the MCP server and Maestro driver event boundaries are more settled.
 
 ## Developing
 
@@ -77,10 +77,11 @@ The [official MCP Kotlin SDK](https://github.com/modelcontextprotocol/kotlin-sdk
 
 ### Where the MCP server runs
 
-The server, its tools and the viewer are part of `maestro-cli`, the `maestro` command itself, which links against no engine. What a tool does on a device (`list_devices`, `inspect_screen`, `take_screenshot`, `run`) it asks of an engine through the engine API: the engine runs as a second process for the length of the session, and the two exchange one JSON object a line over the engine's stdin and stdout. The methods and events are described where the engine serves them, in `maestro-2/src/main/java/maestro/cli/engineapi/EngineApi.kt`.
+The server, its tools and the viewer are part of `maestro-cli`, the `maestro` command itself, which links against no engine. What a tool does on a device (`list_devices`, `inspect_screen`, `take_screenshot`, `run`) it asks of an engine through the engine API: the engine runs as a second process for the length of the session, and the two exchange one JSON object a line over the engine's stdin and stdout. The methods and events are laid down in `maestro-cli/src/main/java/maestro/cli/engine/README.md`.
 
 - **One server, any engine:** the server depends on the API, not on the code behind it, so it can serve whichever engine a call needs.
-- **Small contract:** an engine offers a handful of methods and one kind of event. It needs no MCP SDK and no knowledge of MCP.
+- **Small contract:** an engine offers a handful of methods, and says what a run is doing as it goes. It needs no MCP SDK and no knowledge of MCP or of the viewer.
+- **One flow a run:** an engine runs one flow at a time. The `run` tool runs files one after another, and asks the engine which flows a folder holds and in what order (`plan`).
 - **Cloud tools:** `list_cloud_devices`, `run_on_cloud`, `get_cloud_run_status` and `describe_cloud_run` talk to Maestro Cloud from here, as `maestro cloud` does. `run_on_cloud` asks the engine which flows it is given and which files they need (`plan`), and packages them itself.
 
 ### Potential Future Improvements

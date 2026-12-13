@@ -78,7 +78,13 @@ class McpSessionTest {
 
     @AfterEach
     fun stop() {
-        if (::server.isInitialized) server.destroyForcibly()
+        if (::server.isInitialized) {
+            // The engine ends when the server does, and writes down that it did. The folder it writes in is
+            // removed after the test, so it is waited for.
+            val engines = server.descendants().toList()
+            server.destroyForcibly()
+            engines.forEach { engine -> runCatching { engine.onExit().get(10, TimeUnit.SECONDS) } }
+        }
         cloud.close()
     }
 
@@ -109,8 +115,86 @@ class McpSessionTest {
         assertThat(hierarchy.text).isEqualTo("""{"elements":[]}""")
 
         val run = call("run") { put("device_id", "fake-1"); put("yaml", "- tapOn: Search") }
-        assertThat(run.isError).isTrue()
-        assertThat(run.text).isEqualTo("""{"success":false,"device_id":"fake-1","message":"Some flows failed to execute"}""")
+        assertThat(run.isError).isFalse()
+        val ran = Json.parseToJsonElement(run.text).jsonObject
+        // The flow's commands, of which the first is its configuration.
+        assertThat(ran.without("env_vars").toString())
+            .isEqualTo("""{"success":true,"device_id":"fake-1","commands_executed":3,"message":"Flow executed successfully"}""")
+    }
+
+    @Test
+    fun `flows are run one at a time, in the order the engine plans them, and the tool says what came of each`() {
+        for (folder in listOf("flows", "ordered-flows")) {
+            val flows = Files.createDirectories(dir.resolve(folder))
+            listOf("a-login.yaml", "b-failing.yaml", "c-logout.yaml").forEach { Files.writeString(flows.resolve(it), "a flow") }
+        }
+        startSession("mcp", "--no-viewer")
+        fun JsonObject.flows() = getValue("results").jsonArray.map { result ->
+            result as JsonObject
+            Paths.get(result.getValue("file").jsonPrimitive.content).fileName.toString() to result.without("file").toString()
+        }
+
+        // What a flow is given is what the agent named and the MAESTRO variables of the server's environment.
+        val inline = call("run") {
+            put("device_id", "fake-1")
+            put("yaml", "- tapOn: Search")
+            putJsonObject("env") { put("GREETING", "hi") }
+        }
+        val given = Json.parseToJsonElement(inline.text).jsonObject.getValue("env_vars").jsonObject
+        assertThat(given.getValue("GREETING").jsonPrimitive.content).isEqualTo("hi")
+        assertThat(given.getValue("MAESTRO_CLI_NO_ANALYTICS").jsonPrimitive.content).isEqualTo("1")
+        val asked = Json.parseToJsonElement(Files.readAllLines(requests).single()).jsonObject.getValue("params").jsonObject
+        assertThat(asked.getValue("env").jsonObject).isEqualTo(given)
+        assertThat(asked.keys).containsExactly("device", "yaml", "env")
+
+        // A flow that fails, or that cannot be read, fails the tool with what was wrong.
+        val failed = call("run") { put("device_id", "fake-1"); put("yaml", "failing") }
+        assertThat(failed.isError).isTrue()
+        assertThat(failed.text).isEqualTo("Failed to run flow: Element not found: Search")
+        val unreadable = call("run") { put("device_id", "fake-1"); put("yaml", "unreadable") }
+        assertThat(unreadable.text).isEqualTo("Failed to run flow: Config Section Required")
+        val noDevice = call("run") { put("device_id", "missing"); put("yaml", "- tapOn: Search") }
+        assertThat(noDevice.text).isEqualTo("Failed to run flow: Device with id missing is not connected")
+
+        // Files are run in the order given, each as a run of its own.
+        val files = call("run") {
+            put("device_id", "fake-1")
+            putJsonArray("files") { add("flows/c-logout.yaml"); add("flows/b-failing.yaml") }
+        }
+        assertThat(files.isError).isTrue()
+        val ofFiles = Json.parseToJsonElement(files.text).jsonObject
+        assertThat(ofFiles.without("results", "env_vars").toString()).isEqualTo(
+            """{"success":false,"device_id":"fake-1","total_flows":2,"total_commands_executed":3,"message":"Some flows failed to execute"}"""
+        )
+        assertThat(ofFiles.flows()).containsExactly(
+            "c-logout.yaml" to """{"success":true,"commands_executed":3,"message":"Flow executed successfully"}""",
+            "b-failing.yaml" to """{"success":false,"error":"Element not found: Search","message":"Flow execution failed"}""",
+        ).inOrder()
+
+        // A file that is not there is the tool's to find: the engine is not asked.
+        val before = Files.readAllLines(requests).size
+        val missing = call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("flows/nowhere.yaml") } }
+        assertThat(missing.isError).isTrue()
+        assertThat(missing.text).startsWith("Files not found: ")
+        assertThat(missing.text).endsWith(Paths.get("flows", "nowhere.yaml").toString())
+        assertThat(Files.readAllLines(requests)).hasSize(before)
+
+        // A folder's flows are the engine's to name, and run past one that fails unless the engine says to stop there.
+        val folder = Json.parseToJsonElement(call("run") { put("device_id", "fake-1"); put("dir", "flows") }.text).jsonObject
+        assertThat(folder.flows().map { it.first }).containsExactly("a-login.yaml", "b-failing.yaml", "c-logout.yaml").inOrder()
+        val ordered = Json.parseToJsonElement(call("run") { put("device_id", "fake-1"); put("dir", "ordered-flows") }.text).jsonObject
+        assertThat(ordered.flows().map { it.first }).containsExactly("a-login.yaml", "b-failing.yaml").inOrder()
+        assertThat(ordered.getValue("total_flows").jsonPrimitive.content).isEqualTo("2")
+        assertThat(Files.readAllLines(requests).drop(before).map { Json.parseToJsonElement(it).jsonObject.getValue("method").jsonPrimitive.content })
+            .containsExactly("plan", "run", "run", "run", "plan", "run", "run").inOrder()
+
+        val passing = Files.createDirectories(dir.resolve("passing-flows"))
+        Files.writeString(passing.resolve("a-login.yaml"), "a flow")
+        val passed = call("run") { put("device_id", "fake-1"); put("dir", "passing-flows") }
+        assertThat(passed.isError).isFalse()
+        assertThat(Json.parseToJsonElement(passed.text).jsonObject.without("results", "env_vars").toString()).isEqualTo(
+            """{"success":true,"device_id":"fake-1","total_flows":1,"total_commands_executed":3,"message":"All flows executed successfully"}"""
+        )
     }
 
     @Test
@@ -196,13 +280,13 @@ class McpSessionTest {
         startSession("mcp", "--no-viewer", "--working-dir", workspace.toString())
 
         Files.writeString(workspace.resolve("app.zip"), "an app")
-        Files.createDirectories(workspace.resolve("flows"))
+        Files.writeString(Files.createDirectories(workspace.resolve("flows")).resolve("login.yaml"), "a flow")
 
         call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("flows/login.yaml") } }
         call("run_on_cloud") { put("app_file", "app.zip"); put("flows", "flows"); put("project_id", "proj_1") }
 
         val asked = Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("params").jsonObject }
-        assertThat(asked[0].getValue("files").jsonArray.single().jsonPrimitive.content)
+        assertThat(asked[0].getValue("flow").jsonPrimitive.content)
             .isEqualTo(workspace.resolve("flows").resolve("login.yaml").toString())
         assertThat(asked[1].getValue("flows").jsonArray.single().jsonPrimitive.content).isEqualTo(workspace.resolve("flows").toString())
     }
@@ -225,10 +309,43 @@ class McpSessionTest {
         val events = (URL("$viewer/api/events/stream").openConnection() as HttpURLConnection).apply { readTimeout = 30_000 }
         events.inputStream.bufferedReader().use { stream ->
             assertThat(stream.readLine()).isEqualTo(": ready")
-            call("run") { put("device_id", "fake-1"); put("yaml", "- tapOn: Search") }
-            val event = generateSequence { stream.readLine() }.first { it.startsWith("data: ") }
-            assertThat(event).isEqualTo(
-                "data: " + """{"type":"maestro.flow_state","commands":[{"commandId":"1","yaml":"- tapOn: Search","depth":0,"status":"failed","errorMessage":"not found"}]}"""
+            /** What the page is told, up to the first event that holds [last]. */
+            fun toldUntil(last: String): List<String> {
+                val told = mutableListOf<String>()
+                do {
+                    told += generateSequence { stream.readLine() }.first { it.startsWith("data: ") }.removePrefix("data: ")
+                } while (last !in told.last())
+                return told
+            }
+            fun row(id: Int, yaml: String, depth: Int, status: String, error: String? = null) =
+                """{"commandId":"$id","yaml":"$yaml","depth":$depth,"status":"$status","errorMessage":${error?.let { "\"$it\"" }}}"""
+
+            // A browser, which the viewer shows no screen of. The page reads the run as snapshots of the
+            // commands that were written in the flow, and the tap as something to draw.
+            call("run") { put("device_id", "chromium"); put("yaml", "- tapOn: Search") }
+            val passing = toldUntil(row(2, "runFlow: back.yaml", 0, "completed"))
+            assertThat(passing.take(3)).containsExactly(
+                """{"type":"maestro.connected","platform":"web","deviceType":null,"deviceId":"chromium"}""",
+                """{"type":"maestro.flow_state","commands":[${row(1, "tapOn: Search", 0, "pending")},""" +
+                    """${row(2, "runFlow: back.yaml", 0, "pending")},${row(3, "back", 1, "pending")}]}""",
+                """{"type":"maestro.flow_state","commands":[${row(1, "tapOn: Search", 0, "started")},""" +
+                    """${row(2, "runFlow: back.yaml", 0, "pending")},${row(3, "back", 1, "pending")}]}""",
+            ).inOrder()
+            assertThat(passing).containsAtLeast(
+                """{"type":"driver.tap","status":"started","point":{"x":0.5,"y":0.25}}""",
+                """{"type":"driver.tap","status":"completed","point":{"x":0.5,"y":0.25}}""",
+            ).inOrder()
+            assertThat(passing.last()).isEqualTo(
+                """{"type":"maestro.flow_state","commands":[${row(1, "tapOn: Search", 0, "completed")},""" +
+                    """${row(2, "runFlow: back.yaml", 0, "completed")},${row(3, "back", 1, "completed")}]}"""
+            )
+
+            // The next run's commands are numbered on from the last one's, and what a failure leaves unrun is skipped.
+            call("run") { put("device_id", "chromium"); put("yaml", "failing") }
+            val failing = toldUntil(""""status":"failed"""")
+            assertThat(failing.last()).isEqualTo(
+                """{"type":"maestro.flow_state","commands":[${row(4, "tapOn: Search", 0, "failed", "Element not found: Search")},""" +
+                    """${row(5, "runFlow: back.yaml", 0, "skipped")},${row(6, "back", 1, "skipped")}]}"""
             )
         }
     }
@@ -272,6 +389,8 @@ class McpSessionTest {
             .contains("Usage: maestro mcp [--no-viewer] [--viewer-port=<viewerPort>] [--working-dir=<workingDir>]")
         assertThat(server.inputStream.readAllBytes()).isEmpty()
     }
+
+    private fun JsonObject.without(vararg keys: String) = JsonObject(filterKeys { it !in keys })
 
     private class ToolAnswer(val text: String, val isError: Boolean)
 

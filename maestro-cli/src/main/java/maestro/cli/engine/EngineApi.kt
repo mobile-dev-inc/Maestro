@@ -20,6 +20,12 @@ import kotlin.concurrent.thread
 internal class EngineApiException(message: String) : Exception(message)
 
 /**
+ * Something an engine tells that is not an answer: what a request is doing while it is carried out, in which
+ * case it names the [request], or something that happened beside any request.
+ */
+internal class EngineEvent(val name: String, val request: Long?, val data: JsonObject)
+
+/**
  * An engine's API: what the client asks of an engine to serve a command of its own, where handing the whole
  * invocation over would not do. The MCP server is such a command: it is one process for the whole session, and
  * the engine does the work on devices. `cloud` is another: the upload is the client's to make, and which
@@ -32,7 +38,7 @@ internal class EngineApiException(message: String) : Exception(message)
  *     -> {"id": 1, "method": "hierarchy", "params": {"device": "emulator-5554"}}
  *     <- {"id": 1, "result": {"hierarchy": "..."}}
  *     <- {"id": 2, "error": {"message": "..."}}
- *     <- {"event": "viewer", "data": {...}}
+ *     <- {"event": "command", "request": 3, "data": {...}}
  *
  * The methods and events are laid down in `README.md`, beside this file, for any engine.
  */
@@ -41,9 +47,7 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
     /** The API of [engine], as it is installed. */
     constructor(engine: Engine) : this({ EngineProcess(engine).startApi() })
 
-    private class Listener(val event: String, val receive: (JsonObject) -> Unit)
-
-    private val listeners = CopyOnWriteArrayList<Listener>()
+    private val listeners = CopyOnWriteArrayList<(EngineEvent) -> Unit>()
     private val lock = Any()
     private var connection: Connection? = null
     private var closed = false
@@ -55,16 +59,21 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
 
     /**
      * Asks the engine for [method] and waits for its answer, however long that takes: a run lasts as long as
-     * its flows. Throws [EngineApiException] with the engine's message when it answers with an error.
+     * its flow. Throws [EngineApiException] with the engine's message when it answers with an error.
+     *
+     * [onEvent] is told what the engine says about this request while it carries it out, in the order it says
+     * it, and has been told all of it by the time the answer is returned.
      */
-    fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonObject =
-        connection().call(method, params)
+    fun call(
+        method: String,
+        params: JsonObject = JsonObject(emptyMap()),
+        onEvent: ((EngineEvent) -> Unit)? = null,
+    ): JsonObject = connection().call(method, params, onEvent)
 
-    /** Calls [receive] with the data of every [event] the engine sends, in the order they are sent. */
-    fun onEvent(event: String, receive: (JsonObject) -> Unit): AutoCloseable {
-        val listener = Listener(event, receive)
-        listeners += listener
-        return AutoCloseable { listeners -= listener }
+    /** Calls [receive] with every event the engine sends, whichever request it is about, in the order they are sent. */
+    fun onEvent(receive: (EngineEvent) -> Unit): AutoCloseable {
+        listeners += receive
+        return AutoCloseable { listeners -= receive }
     }
 
     /** Starts the engine without waiting for it, so that the first request does not have to. */
@@ -99,6 +108,7 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
     private inner class Connection(private val process: Process) {
         private val writer = process.outputStream.bufferedWriter(Charsets.UTF_8)
         private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
+        private val told = ConcurrentHashMap<Long, (EngineEvent) -> Unit>()
         private val ids = AtomicLong()
 
         @Volatile
@@ -121,10 +131,11 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
             }
         }
 
-        fun call(method: String, params: JsonObject): JsonObject {
+        fun call(method: String, params: JsonObject, onEvent: ((EngineEvent) -> Unit)?): JsonObject {
             val id = ids.incrementAndGet()
             val answer = CompletableFuture<JsonObject>()
             pending[id] = answer
+            onEvent?.let { told[id] = it }
             // The reader may have seen the engine go just before this request was added.
             if (!alive) pending.remove(id)?.completeExceptionally(stopped())
 
@@ -141,6 +152,7 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
                 }
             } catch (e: IOException) {
                 pending.remove(id)
+                told.remove(id)
                 throw stopped()
             }
 
@@ -148,6 +160,8 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
                 answer.get()
             } catch (e: ExecutionException) {
                 throw e.cause ?: e
+            } finally {
+                told.remove(id)
             }
             (response["error"] as? JsonObject)?.let { error ->
                 throw EngineApiException((error["message"] as? JsonPrimitive)?.contentOrNull ?: "The Maestro engine failed")
@@ -170,8 +184,13 @@ internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable
             when {
                 message != null && id != null -> pending.remove(id)?.complete(message)
                 message != null && event != null -> {
-                    val data = message["data"] as? JsonObject ?: JsonObject(emptyMap())
-                    listeners.filter { it.event == event }.forEach { it.receive(data) }
+                    val request = (message["request"] as? JsonPrimitive)?.longOrNull
+                    val said = EngineEvent(event, request, message["data"] as? JsonObject ?: JsonObject(emptyMap()))
+                    // A listener that fails is no reason to stop hearing the engine.
+                    (listOfNotNull(request?.let { told[it] }) + listeners).forEach { tell ->
+                        runCatching { tell(said) }
+                            .onFailure { System.err.println("Could not take in what the Maestro engine said ($event): $it") }
+                    }
                 }
                 // Not the API's: something in the engine printed straight to its stdout. It was meant for a
                 // person, so it goes where the engine's other output goes.

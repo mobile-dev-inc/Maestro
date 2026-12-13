@@ -14,8 +14,11 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.Executors
 
-/** One method of the API: it is given the request's params and returns the result. */
-internal typealias EngineApiMethod = (params: JsonObject) -> JsonObject
+/** Tells the client something that happens while a request is carried out: an event, which names the request. */
+internal typealias EngineApiEmit = (event: String, data: JsonObject) -> Unit
+
+/** One method of the API: it is given the request's params and a way to say what happens meanwhile, and returns the result. */
+internal typealias EngineApiMethod = (params: JsonObject, emit: EngineApiEmit) -> JsonObject
 
 /** A failure whose message is what the caller should be told, as it is. */
 internal class EngineApiError(message: String) : Exception(message)
@@ -52,16 +55,25 @@ internal class EngineApiServer(
         }
     }
 
-    /** Tells the client something it did not ask for. [data] is JSON already. */
-    fun emit(event: String, data: String) {
-        send("""{"event":${JsonPrimitive(event)},"data":$data}""")
+    /** Tells the client something that is not about any one request. */
+    fun emit(event: String, data: JsonObject) {
+        send(buildJsonObject {
+            put("event", event)
+            put("data", data)
+        }.toString())
     }
 
     private fun answer(id: JsonElement, request: JsonObject): String {
         val response = try {
             val name = (request["method"] as? JsonPrimitive)?.contentOrNull
             val method = methods[name] ?: throw EngineApiError("Unknown method: $name")
-            val result = method(request["params"] as? JsonObject ?: JsonObject(emptyMap()))
+            val result = method(request["params"] as? JsonObject ?: JsonObject(emptyMap())) { event, data ->
+                send(buildJsonObject {
+                    put("event", event)
+                    put("request", id)
+                    put("data", data)
+                }.toString())
+            }
             buildJsonObject {
                 put("id", id)
                 put("result", result)

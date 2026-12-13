@@ -4,6 +4,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import kotlinx.serialization.json.*
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.FlowEnv
+import maestro.cli.engine.FlowPlan
+import maestro.cli.engine.FlowRun
 import maestro.cli.util.WorkingDirectory
 import java.io.File
 
@@ -49,6 +52,11 @@ object RunTool {
         }
     }
 
+    /**
+     * Runs what the agent named, one flow at a time, which is how an engine runs flows. Which flows a folder
+     * holds, and in what order they run, is the engine's to say. Running them in that order, and saying what
+     * came of it, is this tool's.
+     */
     internal fun handle(
         request: CallToolRequest,
         engine: EngineApi,
@@ -59,36 +67,100 @@ object RunTool {
         }
 
         return try {
-            // What happened is the engine's to tell, flow by flow, and is passed on as it tells it.
-            val result = engine.call("run", engineRequest(args))
-
-            CallToolResult(
-                content = listOf(TextContent(result.getValue("output").toString())),
-                isError = !result.getValue("success").jsonPrimitive.boolean,
-            )
+            when (val input = args.input) {
+                is RunInput.InlineYaml -> runInline(engine, args, input.yaml)
+                is RunInput.Files -> {
+                    // Paths are relative to this server's working directory, which the engine knows nothing of.
+                    val files = input.paths.map { WorkingDirectory.resolve(it) }
+                    val missing = files.filter { !it.exists() }
+                    if (missing.isNotEmpty()) {
+                        return errorResult("Files not found: ${missing.joinToString(", ") { it.absolutePath }}")
+                    }
+                    runFlows(engine, args, listOf(FlowGroup(files.map { it.absoluteFile }, stopOnFailure = false)))
+                }
+                is RunInput.Directory -> {
+                    val plan = FlowPlan.ask(
+                        engine,
+                        FlowPlan.Request(
+                            flows = listOf(WorkingDirectory.resolve(input.path)),
+                            includeTags = input.includeTags,
+                            excludeTags = input.excludeTags,
+                        ),
+                    )
+                    runFlows(engine, args, plan.groups.map { group -> FlowGroup(group.flows.map { it.path.toFile() }, group.stopOnFailure) })
+                }
+            }
         } catch (e: Exception) {
             failureResult("Failed to run flow", e)
         }
     }
 
-    /**
-     * What the engine is asked to run. Paths are made absolute here: they are relative to this server's
-     * working directory, which the engine knows nothing of.
-     */
-    internal fun engineRequest(args: RunToolArgs): JsonObject = buildJsonObject {
-        put("device", args.deviceId)
-        when (val input = args.input) {
-            is RunInput.InlineYaml -> put("yaml", input.yaml)
-            is RunInput.Files -> putJsonArray("files") {
-                input.paths.forEach { add(WorkingDirectory.resolve(it).absolutePath) }
-            }
-            is RunInput.Directory -> {
-                put("dir", WorkingDirectory.resolve(input.path).absolutePath)
-                putJsonArray("include_tags") { input.includeTags.forEach { add(it) } }
-                putJsonArray("exclude_tags") { input.excludeTags.forEach { add(it) } }
+    private class FlowGroup(val flows: List<File>, val stopOnFailure: Boolean)
+
+    private fun runInline(engine: EngineApi, args: RunToolArgs, yaml: String): CallToolResult {
+        val env = FlowEnv.withShell(args.env)
+        val (run, commands) = run(engine, FlowRun.Request(device = args.deviceId, yaml = yaml, env = env))
+        if (!run.passed) return errorResult("Failed to run flow: ${run.error?.message}")
+
+        return CallToolResult(content = listOf(TextContent(buildJsonObject {
+            put("success", true)
+            put("device_id", args.deviceId)
+            put("commands_executed", commands)
+            put("message", "Flow executed successfully")
+            if (env.isNotEmpty()) putJsonObject("env_vars") { env.forEach { (name, value) -> put(name, value) } }
+        }.toString())))
+    }
+
+    private fun runFlows(engine: EngineApi, args: RunToolArgs, groups: List<FlowGroup>): CallToolResult {
+        class Ran(val file: File, val run: FlowRun, val commands: Int)
+
+        val env = FlowEnv.withShell(args.env)
+        val ran = mutableListOf<Ran>()
+        for (group in groups) {
+            for (flow in group.flows) {
+                val (run, commands) = run(engine, FlowRun.Request(device = args.deviceId, flow = flow, env = env))
+                ran += Ran(flow, run, commands)
+                // The flows of a group that come after one that failed are left out, when the group says so.
+                if (!run.passed && group.stopOnFailure) break
             }
         }
-        putJsonObject("env") { args.env.forEach { (key, value) -> put(key, value) } }
+
+        val allPassed = ran.all { it.run.passed }
+        val output = buildJsonObject {
+            put("success", allPassed)
+            put("device_id", args.deviceId)
+            put("total_flows", ran.size)
+            put("total_commands_executed", ran.filter { it.run.passed }.sumOf { it.commands })
+            putJsonArray("results") {
+                ran.forEach { flow ->
+                    addJsonObject {
+                        put("file", flow.file.absolutePath)
+                        put("success", flow.run.passed)
+                        if (flow.run.passed) {
+                            put("commands_executed", flow.commands)
+                            put("message", "Flow executed successfully")
+                        } else {
+                            put("error", flow.run.error?.message ?: "Unknown error")
+                            put("message", "Flow execution failed")
+                        }
+                    }
+                }
+            }
+            if (env.isNotEmpty()) putJsonObject("env_vars") { env.forEach { (name, value) -> put(name, value) } }
+            put("message", if (allPassed) "All flows executed successfully" else "Some flows failed to execute")
+        }
+        return CallToolResult(content = listOf(TextContent(output.toString())), isError = !allPassed)
+    }
+
+    /** Runs one flow, and counts the commands it holds, which is what the tool reports of a flow that passed. */
+    private fun run(engine: EngineApi, request: FlowRun.Request): Pair<FlowRun, Int> {
+        var commands = 0
+        val run = FlowRun.run(engine, request, object : FlowRun.Listener {
+            override fun onFlow(flow: FlowRun.Flow) {
+                commands = flow.commands.size
+            }
+        })
+        return run to commands
     }
 
     private fun buildInputSchema(): ToolSchema = ToolSchema(

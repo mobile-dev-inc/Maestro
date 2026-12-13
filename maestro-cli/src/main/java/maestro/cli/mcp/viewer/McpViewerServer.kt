@@ -146,18 +146,20 @@ internal class McpViewerServer private constructor(
                         }
                 }
 
-            // What a run is doing, as the engine reports it: the flow's commands and their state, and the
-            // taps, swipes and text sent to the device. The events go to the page as the engine wrote them.
-            // The one this server acts on itself is a device being connected to, which starts its stream.
-            val eventRegistration = engine.onEvent("viewer") { event ->
-                val json = event.toString()
-                scope.launch(eventDispatcher) {
-                    events.publishJson(json)
+            // What a run is doing, as the engine tells it: the flow's commands and their state, and the taps,
+            // swipes and text sent to the device. The page is told in its own terms. A device being connected
+            // to is what this server acts on itself: it starts showing that device's screen.
+            val viewerEvents = ViewerEvents()
+            val eventRegistration = engine.onEvent { event ->
+                viewerEvents.forPage(event)?.let { json ->
+                    scope.launch(eventDispatcher) {
+                        events.publishJson(json)
+                    }
                 }
-                if (event.string("type") == "maestro.connected") {
-                    val platform = event.string("platform")
-                    val deviceType = event.string("deviceType")?.let { runCatching { StreamDeviceType.fromWire(it) }.getOrNull() }
-                    val deviceId = event.string("deviceId")
+                if (event.name == "connected") {
+                    val platform = event.data.string("platform")
+                    val deviceType = StreamDeviceType.forDevice(platform, event.data.string("type"))
+                    val deviceId = event.data.string("device_id")
                     if (platform != null && deviceType != null && deviceId != null) {
                         scope.launch {
                             deviceStream.start(platform, deviceType, deviceId)

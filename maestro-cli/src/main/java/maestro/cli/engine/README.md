@@ -18,9 +18,13 @@ The client starts the engine as a process, the class that `api-main-class` names
     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
     <- {"id": 2, "error": {"message": "Failed to take screenshot: Device with id nope is not connected"}}
 
-    <- {"event": "viewer", "data": {...}}
+    -> {"id": 3, "method": "run", "params": {"device": "emulator-5554", "flow": "/flows/login.yaml", "env": {}}}
+    <- {"event": "command", "request": 3, "data": {"id": "2", "status": "running"}}
+    <- {"id": 3, "result": {"status": "passed", "duration_ms": 4210}}
 
 - Requests are answered as they finish, in any order. An answer carries the `id` of its request.
+- While it carries out a request, an engine may say what it is doing, as events. An event names its
+  `request` and comes before that request's answer. An event that is about no request names none.
 - An error is a message, written for the person or agent who asked, and is shown to them as it is.
 - Paths are absolute. Where a file is named as the user named it, the request says which folder that is from.
 - stdout carries the API and nothing else. What an engine prints for a person to read goes to stderr, which
@@ -37,7 +41,7 @@ The client starts the engine as a process, the class that `api-main-class` names
 | `hierarchy`    | The screen of a device, as text                                       |
 | `plan`         | Which flows a selection holds and in what order they run              |
 | `check_syntax` | What is wrong with the syntax of flow files                           |
-| `run`          | Runs flows on a device                                                |
+| `run`          | Runs one flow on one device                                           |
 
 Some of what a method takes and answers is the engine's own. `options` is such a place: the client passes on
 what the user asked for without reading it. So is text that is printed or handed on as it is, such as the
@@ -101,11 +105,57 @@ some, or `unreadable` when a file could not be read. The client prints the one a
 
 ### `run`
 
-Takes `device`, `env`, and the flows to run: `yaml`, the text of one, `files`, or `dir` with
-`include_tags` and `exclude_tags`. Answers `success` and `output`, what happened flow by flow.
+Runs one flow on one device. Which flows to run, in what order and on which devices is the client's to
+decide: it asks for one run after another, and tells people what came of them.
 
-While it runs, `viewer` events say what it is doing: the commands of the flow and their state, and the taps,
-swipes and text sent to the device.
+| Param    | What it is                                                                                  |
+|----------|---------------------------------------------------------------------------------------------|
+| `device` | The device to run on                                                                        |
+| `flow`   | The flow, as a file                                                                         |
+| `yaml`   | The text of a flow that is in no file. A request has one of `flow` and `yaml`               |
+| `env`    | What the flow is given, by name. The engine adds only what it knows of the run itself       |
+
+Answers `status`, `passed` or `failed`, and `duration_ms`. A flow that failed has an `error`: its
+`message`, and a `detail` when there is more to tell a person than the message does, to show in its place.
+A flow that cannot be read has failed, as one whose command failed has. The request itself is an error only
+when no flow could be run at all, such as when the device cannot be connected to.
+
+While the flow runs, three events say what it is doing.
+
+`flow` comes once, before anything runs. It has the `name` of the flow and its `commands`, as a tree:
+
+| Field                     | What it is                                                                  |
+|---------------------------|-----------------------------------------------------------------------------|
+| `id`                      | What `command` events call it                                               |
+| `text`                    | What describes it to a person                                               |
+| `yaml`                    | How it was written, when it was written in a file                           |
+| `hidden`                  | `true` when it is not for showing, such as the configuration a flow starts with |
+| `commands`                | The commands it runs, when it runs others                                   |
+| `on_start`, `on_complete` | What the flow it runs has before and after its commands                     |
+
+The flow itself has `on_start` and `on_complete` beside its `commands` in the same way.
+
+`command` comes each time something about a command changes, with its `id` and only what is new:
+
+| Field         | What it is                                                                          |
+|---------------|-------------------------------------------------------------------------------------|
+| `status`      | `pending`, `running`, `completed`, `failed`, `warned` or `skipped`. A command that runs again is `pending` once more |
+| `error`       | What failed it                                                                      |
+| `duration_ms` | How long it ran, once it has ended                                                  |
+| `text`        | What describes it once its scripts are evaluated                                    |
+| `runs`        | How many times it has run                                                           |
+| `logs`        | What it logged                                                                      |
+| `insight`     | Something worth telling about it, as a `level` and a `message`                      |
+
+`action` comes as something is done to the screen, and again as it ends, for a viewer to draw. It has a
+`type` and a `status`, `started`, `completed` or `failed`. A `tap` has its `point`, a `swipe` its `start`,
+`end` and `duration_ms`, and `input_text` its `text_length`. Points are fractions of the screen, `x` and `y`
+from 0 to 1.
+
+## Events about no request
+
+`connected` says that the engine has connected to a device: its `device_id`, `platform` and `type`, as
+`devices` gives them.
 
 ## Commands an engine runs whole
 

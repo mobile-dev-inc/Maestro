@@ -1,10 +1,9 @@
 package maestro.cli.engineapi
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import maestro.cli.Dependencies
 import maestro.cli.DisableAnsiMixin
-import maestro.cli.mcp.McpMaestroSessionManager
-import maestro.cli.mcp.viewer.McpViewerEvents
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import org.jline.jansi.Ansi
@@ -23,7 +22,9 @@ import kotlin.system.exitProcess
  *     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
  *     <- {"id": 2, "error": {"message": "Failed to take screenshot: CliError: Device with id nope is not connected"}}
  *
- *     <- {"event": "viewer", "data": {"type": "driver.tap", ...}}
+ *     -> {"id": 3, "method": "run", "params": {"device": "emulator-5554", "flow": "/flows/login.yaml"}}
+ *     <- {"event": "command", "request": 3, "data": {"id": "2", "status": "running"}}
+ *     <- {"id": 3, "result": {"status": "passed", "duration_ms": 4210}}
  *
  * What the client asks and what an engine answers is the client's to lay down, for any engine: see
  * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
@@ -48,14 +49,18 @@ fun main() {
     System.setProperty("apple.awt.UIElement", "true")
     Dependencies.install()
 
-    val sessions = McpMaestroSessionManager()
+    val sessions = DeviceSessions()
     val server = EngineApiServer(System.`in`, channel, engineApiMethods(sessions))
-    val json = jacksonObjectMapper()
-    val viewerEvents = McpViewerEvents.register { event -> server.emit("viewer", json.writeValueAsString(event)) }
+    sessions.onConnected = { session ->
+        server.emit("connected", buildJsonObject {
+            put("device_id", session.deviceId)
+            put("platform", session.platform)
+            put("type", session.type)
+        })
+    }
     try {
         server.serve()
     } finally {
-        viewerEvents.close()
         sessions.close()
     }
     DebugLogStore.finalizeRun()

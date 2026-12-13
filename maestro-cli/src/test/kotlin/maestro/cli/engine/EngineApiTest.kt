@@ -74,14 +74,45 @@ class EngineApiTest {
     }
 
     @Test
-    fun `events arrive in order, ahead of the answer to the request that caused them`() {
-        val events = CopyOnWriteArrayList<JsonObject>()
-        api.onEvent("viewer") { events += it }
-        api.onEvent("other") { error("not an event of this name") }
+    fun `what the engine tells of a request reaches whoever made it, in order and before the answer`() {
+        val told = CopyOnWriteArrayList<EngineEvent>()
 
-        api.call("run", buildJsonObject { put("device", "fake-1") })
+        val result = api.call("run", buildJsonObject { put("device", "fake-1"); put("yaml", "- tapOn: Search") }) { told += it }
 
-        assertThat(events.map { it.getValue("type").toString() }).containsExactly("\"maestro.flow_state\"")
+        // The answer comes after everything said about the request.
+        assertThat(result.toString()).isEqualTo("""{"status":"passed","duration_ms":9}""")
+        assertThat(told.map { it.name }.distinct()).containsExactly("flow", "command", "action").inOrder()
+        assertThat(told.map { it.request }.distinct()).containsExactly(1L)
+        assertThat(told.filter { it.name == "command" }.last().data.toString())
+            .isEqualTo("""{"id":"3","status":"completed","duration_ms":2}""")
+    }
+
+    @Test
+    fun `every event reaches whoever listens to them all, whichever request it is about`() {
+        val all = CopyOnWriteArrayList<EngineEvent>()
+        val listening = api.onEvent { all += it }
+
+        api.call("run", buildJsonObject { put("device", "fake-1"); put("yaml", "- tapOn: Search") })
+        api.call("run", buildJsonObject { put("device", "fake-1"); put("yaml", "failing") })
+
+        // The device is connected to once, which is about no request.
+        assertThat(all.filter { it.name == "connected" }.map { it.request to it.data.toString() })
+            .containsExactly(null to """{"device_id":"fake-1","platform":"android","type":"emulator"}""")
+        assertThat(all.filter { it.name == "flow" }.map { it.request }).containsExactly(1L, 2L).inOrder()
+
+        listening.close()
+        api.call("run", buildJsonObject { put("device", "fake-1"); put("yaml", "- tapOn: Search") })
+        assertThat(all.filter { it.name == "flow" }).hasSize(2)
+    }
+
+    @Test
+    fun `a listener that fails does not cost the answer, nor the next request`() {
+        api.onEvent { error("this listener fails") }
+
+        val result = api.call("run", buildJsonObject { put("device", "fake-1"); put("yaml", "- tapOn: Search") }) { error("so does this one") }
+
+        assertThat(result.toString()).isEqualTo("""{"status":"passed","duration_ms":9}""")
+        assertThat(api.call("hierarchy", buildJsonObject { put("device", "fake-1") }).toString()).contains("elements")
     }
 
     @Test

@@ -1,15 +1,25 @@
-package maestro.cli.mcp.viewer
+package maestro.cli.engineapi
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import maestro.Driver
 import maestro.Point
 import maestro.SwipeDirection
 
-// Wraps a Driver to publish the spatial events the viewer overlays consume:
-// tap (dot), swipe (arrow), inputText (text length pill). Every other Driver
-// method passes through untouched — they are not visualized.
-internal class McpViewerDriver(
+/**
+ * Tells [report] of what is done to the screen: each tap, swipe and text that is typed, as it starts and as it
+ * ends. They are the `action` events of a run, which is what lets a viewer draw them over the screen. Every
+ * other [Driver] method passes through untouched.
+ *
+ * Points are given as fractions of the screen, from 0 to 1.
+ */
+internal class ActionReportingDriver(
     private val delegate: Driver,
     private val platform: String,
+    private val report: (JsonObject) -> Unit,
 ) : Driver by delegate {
 
     private val screenDimensions: Pair<Int, Int> by lazy {
@@ -17,56 +27,60 @@ internal class McpViewerDriver(
         info.widthGrid to info.heightGrid
     }
 
-    override fun tap(point: Point) = emit({ status ->
-        ViewerEvent.Tap(status = status, point = point.normalize())
-    }) {
+    override fun tap(point: Point) = reporting("tap", { putPoint("point", point) }) {
         delegate.tap(point)
     }
 
-    override fun swipe(start: Point, end: Point, durationMs: Long) = emit({ status ->
-        ViewerEvent.Swipe(
-            status = status,
-            start = start.normalize(),
-            end = end.normalize(),
-            durationMs = durationMs,
-        )
-    }) {
+    override fun swipe(start: Point, end: Point, durationMs: Long) = reporting("swipe", { putSwipe(start, end, durationMs) }) {
         delegate.swipe(start, end, durationMs)
     }
 
     override fun swipe(swipeDirection: SwipeDirection, durationMs: Long) {
         val (start, end) = swipePoints(swipeDirection)
-        emit({ status ->
-            ViewerEvent.Swipe(status, start.normalize(), end.normalize(), durationMs)
-        }) {
+        reporting("swipe", { putSwipe(start, end, durationMs) }) {
             delegate.swipe(swipeDirection, durationMs)
         }
     }
 
     override fun swipe(elementPoint: Point, direction: SwipeDirection, durationMs: Long) {
         val end = swipeEndPoint(elementPoint, direction)
-        emit({ status ->
-            ViewerEvent.Swipe(status, elementPoint.normalize(), end.normalize(), durationMs)
-        }) {
+        reporting("swipe", { putSwipe(elementPoint, end, durationMs) }) {
             delegate.swipe(elementPoint, direction, durationMs)
         }
     }
 
-    override fun inputText(text: String) = emit({ status ->
-        ViewerEvent.InputText(status = status, textLength = text.length)
-    }) {
+    override fun inputText(text: String) = reporting("input_text", { put("text_length", text.length) }) {
         delegate.inputText(text)
     }
 
-    private fun <T> emit(buildEvent: (DriverStatus) -> ViewerEvent, call: () -> T): T {
-        McpViewerEvents.publish(buildEvent(DriverStatus.STARTED))
+    private fun <T> reporting(type: String, describe: JsonObjectBuilder.() -> Unit, call: () -> T): T {
+        fun report(status: String) = report(buildJsonObject {
+            put("type", type)
+            put("status", status)
+            describe()
+        })
+        report("started")
         return try {
             val result = call()
-            McpViewerEvents.publish(buildEvent(DriverStatus.COMPLETED))
+            report("completed")
             result
         } catch (error: Throwable) {
-            McpViewerEvents.publish(buildEvent(DriverStatus.FAILED))
+            report("failed")
             throw error
+        }
+    }
+
+    private fun JsonObjectBuilder.putSwipe(start: Point, end: Point, durationMs: Long) {
+        putPoint("start", start)
+        putPoint("end", end)
+        put("duration_ms", durationMs)
+    }
+
+    private fun JsonObjectBuilder.putPoint(key: String, point: Point) {
+        val (width, height) = screenDimensions
+        putJsonObject(key) {
+            put("x", point.x.toDouble() / width)
+            put("y", point.y.toDouble() / height)
         }
     }
 
@@ -96,9 +110,4 @@ internal class McpViewerDriver(
     }
 
     private fun Double.asPercentOf(total: Int): Int = (this * total).toInt()
-
-    private fun Point.normalize(): Point2D {
-        val (width, height) = screenDimensions
-        return Point2D(x.toDouble() / width, y.toDouble() / height)
-    }
 }

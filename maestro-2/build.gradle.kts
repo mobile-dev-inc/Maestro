@@ -104,6 +104,8 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.google.truth)
     testImplementation(libs.system.stubs.jupiter)
+    // A device that is not there, to run flows on.
+    testImplementation(project(":maestro-test"))
 }
 
 tasks.named<Test>("test") {

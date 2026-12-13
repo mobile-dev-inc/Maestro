@@ -44,6 +44,15 @@ import maestro.cli.util.ScreenshotUtils
 import maestro.utils.Insight
 import java.nio.file.Path
 
+/** Is told what happens to each command of a run, as it happens. */
+interface CommandListener {
+    /** [command] is now [status]. [error] is what failed it. */
+    fun onStatus(command: MaestroCommand, status: CommandStatus, error: Throwable? = null)
+
+    /** More is known about [command]: how it reads once its scripts are evaluated, what it logged. */
+    fun onMetadata(command: MaestroCommand, metadata: Orchestra.CommandMetadata)
+}
+
 /**
  * Knows how to run a list of Maestro commands and update the UI.
  *
@@ -63,7 +72,8 @@ object MaestroCommandRunner {
         aiOutput: FlowAIOutput,
         apiKey: String? = null,
         analyze: Boolean = false,
-        artifactsDir: Path? = null
+        artifactsDir: Path? = null,
+        listener: CommandListener? = null,
     ): Orchestra.FlowResult {
         val config = YamlCommandReader.getConfig(commands)
         val onFlowComplete = config?.onFlowComplete
@@ -117,6 +127,7 @@ object MaestroCommandRunner {
                 )
 
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.RUNNING)
             },
             onCommandComplete = { _, command ->
                 logger.info("${command.description()} COMPLETED")
@@ -126,6 +137,7 @@ object MaestroCommandRunner {
                     calculateDuration()
                 }
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.COMPLETED)
             },
             onCommandFailed = { _, command, e ->
                 debugOutput.commands[command]?.apply {
@@ -143,6 +155,7 @@ object MaestroCommandRunner {
                 logger.info("${command.description()} FAILED")
                 commandStatuses[command] = CommandStatus.FAILED
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.FAILED, e)
                 Orchestra.ErrorResolution.FAIL
             },
             onCommandSkipped = { _, command ->
@@ -152,6 +165,7 @@ object MaestroCommandRunner {
                     status = CommandStatus.SKIPPED
                 }
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.SKIPPED)
             },
             onCommandWarned = { _, command ->
                 logger.info("${command.description()} WARNED")
@@ -160,6 +174,7 @@ object MaestroCommandRunner {
                     status = CommandStatus.WARNED
                 }
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.WARNED)
             },
             onCommandReset = { command ->
                 logger.info("${command.description()} PENDING")
@@ -168,6 +183,7 @@ object MaestroCommandRunner {
                     status = CommandStatus.PENDING
                 }
                 refreshUi()
+                listener?.onStatus(command, CommandStatus.PENDING)
             },
             onCommandMetadataUpdate = { command, metadata ->
                 logger.info("${command.description()} metadata $metadata")
@@ -175,6 +191,7 @@ object MaestroCommandRunner {
                 // Update debug output with evaluated command for interpolated labels
                 debugOutput.commands[command]?.evaluatedCommand = metadata.evaluatedCommand
                 refreshUi()
+                listener?.onMetadata(command, metadata)
             },
             onCommandGeneratedOutput = { command, defects, screenshot ->
                 logger.info("${command.description()} generated output")

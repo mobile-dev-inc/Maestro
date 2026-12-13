@@ -13,8 +13,10 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.Base64;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -30,6 +32,8 @@ public class FakeEngineApi {
 
     private static final Pattern ID = Pattern.compile("\"id\":(\\d+)");
     private static final Pattern METHOD = Pattern.compile("\"method\":\"([a-z_]+)\"");
+    private static final Pattern DEVICE = Pattern.compile("\"device\":\"([^\"]*)\"");
+    private static final Set<String> CONNECTED = new HashSet<>();
     private static final Pattern FLOWS = Pattern.compile("\"flows\":\\[\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private static PrintStream out;
@@ -96,9 +100,7 @@ public class FakeEngineApi {
                 result(id, "{\"png\":\"" + Base64.getEncoder().encodeToString(png.toByteArray()) + "\"}");
                 break;
             case "run":
-                say("{\"event\":\"viewer\",\"data\":{\"type\":\"maestro.flow_state\",\"commands\":"
-                    + "[{\"commandId\":\"1\",\"yaml\":\"- tapOn: Search\",\"depth\":0,\"status\":\"failed\",\"errorMessage\":\"not found\"}]}}");
-                result(id, "{\"success\":false,\"output\":{\"success\":false,\"device_id\":\"fake-1\",\"message\":\"Some flows failed to execute\"}}");
+                run(id, request);
                 break;
             // Flows are told apart by where they are: this engine reads none of them.
             case "plan":
@@ -133,8 +135,54 @@ public class FakeEngineApi {
     }
 
     /**
+     * Every flow is the same one: its configuration, a tap, and a flow it runs that goes back. Flows are told
+     * apart by what they are called or hold, since this engine reads none of them: one with `failing` in it
+     * fails at the tap, and one with `unreadable` in it cannot be read.
+     */
+    private static void run(String id, String request) {
+        String device = find(DEVICE, request);
+        if (device.equals("missing")) {
+            error(id, "Failed to run flow: Device with id missing is not connected");
+            return;
+        }
+        if (CONNECTED.add(device)) {
+            String kind = device.equals("chromium") ? "\"platform\":\"web\",\"type\":\"browser\"" : "\"platform\":\"android\",\"type\":\"emulator\"";
+            say("{\"event\":\"connected\",\"data\":{\"device_id\":\"" + device + "\"," + kind + "}}");
+        }
+        if (request.contains("unreadable")) {
+            result(id, "{\"status\":\"failed\",\"duration_ms\":0,\"error\":{\"message\":\"Config Section Required\","
+                + "\"detail\":\"> Config Section Required\\n\\nA flow starts with its configuration\"}}");
+            return;
+        }
+        event(id, "flow", "{\"name\":\"Fake flow\",\"commands\":["
+            + "{\"id\":\"1\",\"text\":\"Apply configuration\",\"hidden\":true},"
+            + "{\"id\":\"2\",\"text\":\"Tap on Search\",\"yaml\":\"tapOn: Search\"},"
+            + "{\"id\":\"3\",\"text\":\"Run flow\",\"yaml\":\"runFlow: back.yaml\",\"commands\":["
+            + "{\"id\":\"4\",\"text\":\"Press back\",\"yaml\":\"back\"}]}]}");
+        event(id, "command", "{\"id\":\"1\",\"status\":\"running\"}");
+        event(id, "command", "{\"id\":\"1\",\"status\":\"completed\",\"duration_ms\":1}");
+        event(id, "command", "{\"id\":\"2\",\"status\":\"running\"}");
+        event(id, "command", "{\"id\":\"2\",\"text\":\"Tap on Search, the first\"}");
+        if (request.contains("failing")) {
+            event(id, "command", "{\"id\":\"2\",\"status\":\"failed\",\"error\":\"Element not found: Search\",\"duration_ms\":5}");
+            result(id, "{\"status\":\"failed\",\"duration_ms\":7,\"error\":{\"message\":\"Element not found: Search\","
+                + "\"detail\":\"Element not found: Search\\n\\nNothing on the screen reads Search\"}}");
+            return;
+        }
+        event(id, "action", "{\"type\":\"tap\",\"status\":\"started\",\"point\":{\"x\":0.5,\"y\":0.25}}");
+        event(id, "action", "{\"type\":\"tap\",\"status\":\"completed\",\"point\":{\"x\":0.5,\"y\":0.25}}");
+        event(id, "command", "{\"id\":\"2\",\"status\":\"completed\",\"duration_ms\":5}");
+        event(id, "command", "{\"id\":\"3\",\"status\":\"running\"}");
+        event(id, "command", "{\"id\":\"4\",\"status\":\"running\"}");
+        event(id, "command", "{\"id\":\"4\",\"status\":\"completed\",\"duration_ms\":1}");
+        event(id, "command", "{\"id\":\"3\",\"status\":\"completed\",\"duration_ms\":2}");
+        result(id, "{\"status\":\"passed\",\"duration_ms\":9}");
+    }
+
+    /**
      * Every file of the folder that was given is a flow, in one group, or the one file that was given is. A
-     * flow is for a browser when it is somewhere called `browser-flows`.
+     * flow is for a browser when it is somewhere called `browser-flows`, and the flows of somewhere called
+     * `ordered-flows` end at the first that fails.
      */
     private static String plan(Path given, String request) throws Exception {
         Path root = Files.isDirectory(given) ? given : given.getParent();
@@ -150,7 +198,7 @@ public class FakeEngineApi {
         String flows = files.stream()
             .map(file -> "{\"path\":\"" + json(file.toString()) + "\"" + url + "}")
             .collect(Collectors.joining(","));
-        String plan = "{\"groups\":[{\"stop_on_failure\":false,\"flows\":[" + flows + "]}]";
+        String plan = "{\"groups\":[{\"stop_on_failure\":" + request.contains("ordered-flows") + ",\"flows\":[" + flows + "]}]";
         if (request.contains("\"workspace\":true")) {
             plan += ",\"workspace\":{\"root\":\"" + json(root.toString()) + "\",\"files\":["
                 + files.stream().map(file -> "\"" + json(file.toString()) + "\"").collect(Collectors.joining(","))
@@ -161,6 +209,11 @@ public class FakeEngineApi {
 
     private static void result(String id, String result) {
         say("{\"id\":" + id + ",\"result\":" + result + "}");
+    }
+
+    /** Something a request is doing, said while it is carried out. */
+    private static void event(String id, String name, String data) {
+        say("{\"event\":\"" + name + "\",\"request\":" + id + ",\"data\":" + data + "}");
     }
 
     private static void error(String id, String message) {

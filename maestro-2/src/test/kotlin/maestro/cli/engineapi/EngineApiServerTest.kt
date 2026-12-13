@@ -47,7 +47,7 @@ class EngineApiServerTest {
 
     @Test
     fun `a request is answered with the result of its method`() {
-        serve(mapOf("greet" to { params -> buildJsonObject { put("greeting", "hello " + params.string("name")) } }))
+        serve(mapOf("greet" to { params, _ -> buildJsonObject { put("greeting", "hello " + params.string("name")) } }))
 
         send("""{"id": 7, "method": "greet", "params": {"name": "you"}}""")
 
@@ -58,8 +58,8 @@ class EngineApiServerTest {
     fun `a method that fails is answered with its message`() {
         serve(
             mapOf(
-                "refuse" to { _ -> throw EngineApiError("Failed to inspect screen: no such device") },
-                "break" to { _ -> throw IllegalStateException("something broke") },
+                "refuse" to { _, _ -> throw EngineApiError("Failed to inspect screen: no such device") },
+                "break" to { _, _ -> throw IllegalStateException("something broke") },
             )
         )
 
@@ -84,8 +84,8 @@ class EngineApiServerTest {
         val release = CountDownLatch(1)
         serve(
             mapOf(
-                "slow" to { _ -> release.await(); JsonObject(emptyMap()) },
-                "fast" to { _ -> JsonObject(emptyMap()) },
+                "slow" to { _, _ -> release.await(); JsonObject(emptyMap()) },
+                "fast" to { _, _ -> JsonObject(emptyMap()) },
             )
         )
 
@@ -98,27 +98,36 @@ class EngineApiServerTest {
     }
 
     @Test
-    fun `events go out between answers, each a line of its own`() {
+    fun `what a method tells meanwhile goes out ahead of its answer, and names its request`() {
         serve(
             mapOf(
-                "run" to { _ ->
-                    server.emit("viewer", """{"type":"driver.tap","status":"started"}""")
-                    server.emit("viewer", """{"type":"driver.tap","status":"completed"}""")
-                    buildJsonObject { put("success", true) }
+                "run" to { _, emit ->
+                    emit("command", buildJsonObject { put("id", "1"); put("status", "running") })
+                    emit("command", buildJsonObject { put("id", "1"); put("status", "completed") })
+                    buildJsonObject { put("status", "passed") }
                 },
             )
         )
 
-        send("""{"id": 1, "method": "run"}""")
+        send("""{"id": 4, "method": "run"}""")
 
-        assertThat(answers.readLine()).isEqualTo("""{"event":"viewer","data":{"type":"driver.tap","status":"started"}}""")
-        assertThat(answers.readLine()).isEqualTo("""{"event":"viewer","data":{"type":"driver.tap","status":"completed"}}""")
-        assertThat(answers.readLine()).isEqualTo("""{"id":1,"result":{"success":true}}""")
+        assertThat(answers.readLine()).isEqualTo("""{"event":"command","request":4,"data":{"id":"1","status":"running"}}""")
+        assertThat(answers.readLine()).isEqualTo("""{"event":"command","request":4,"data":{"id":"1","status":"completed"}}""")
+        assertThat(answers.readLine()).isEqualTo("""{"id":4,"result":{"status":"passed"}}""")
+    }
+
+    @Test
+    fun `what is not about any one request goes out as an event that names none`() {
+        serve(mapOf("ping" to { _, _ -> JsonObject(emptyMap()) }))
+
+        server.emit("connected", buildJsonObject { put("device_id", "emulator-5554") })
+
+        assertThat(answers.readLine()).isEqualTo("""{"event":"connected","data":{"device_id":"emulator-5554"}}""")
     }
 
     @Test
     fun `a line that is not a request is passed over`() {
-        serve(mapOf("ping" to { _ -> JsonObject(emptyMap()) }))
+        serve(mapOf("ping" to { _, _ -> JsonObject(emptyMap()) }))
 
         send("not json")
         send("""{"method": "ping"}""")

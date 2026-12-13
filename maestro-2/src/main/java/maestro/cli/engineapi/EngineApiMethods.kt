@@ -9,7 +9,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import maestro.cli.mcp.McpMaestroSessionManager
 import maestro.cli.mcp.tools.ViewHierarchyFormatters
 import maestro.device.Device
 import maestro.device.DeviceService
@@ -17,13 +16,13 @@ import okio.Buffer
 import java.io.File
 import java.util.Base64
 
-internal fun engineApiMethods(sessions: McpMaestroSessionManager): Map<String, EngineApiMethod> = mapOf<String, EngineApiMethod>(
-    "devices" to { _ -> devices() },
-    "hierarchy" to { params -> hierarchy(sessions, params.device()) },
-    "screenshot" to { params -> screenshot(sessions, params.device()) },
-    "run" to { params -> RunMethod.run(sessions, params) },
-    "plan" to { params -> PlanMethod.plan(params) },
-    "check_syntax" to { params -> CheckSyntaxMethod.check(params) },
+internal fun engineApiMethods(sessions: DeviceSessions): Map<String, EngineApiMethod> = mapOf<String, EngineApiMethod>(
+    "devices" to { _, _ -> devices() },
+    "hierarchy" to { params, _ -> hierarchy(sessions, params.device()) },
+    "screenshot" to { params, _ -> screenshot(sessions, params.device()) },
+    "run" to { params, emit -> RunMethod.run(sessions, params, emit) },
+    "plan" to { params, _ -> PlanMethod.plan(params) },
+    "check_syntax" to { params, _ -> CheckSyntaxMethod.check(params) },
 )
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -79,7 +78,7 @@ private fun devices(): JsonObject {
     }
 }
 
-private fun hierarchy(sessions: McpMaestroSessionManager, deviceId: String): JsonObject {
+private fun hierarchy(sessions: DeviceSessions, deviceId: String): JsonObject {
     val hierarchy = try {
         sessions.withSession(deviceId) { session ->
             val viewHierarchy = runBlocking { session.maestro.viewHierarchy() }
@@ -91,7 +90,7 @@ private fun hierarchy(sessions: McpMaestroSessionManager, deviceId: String): Jso
     return buildJsonObject { put("hierarchy", hierarchy) }
 }
 
-private fun screenshot(sessions: McpMaestroSessionManager, deviceId: String): JsonObject {
+private fun screenshot(sessions: DeviceSessions, deviceId: String): JsonObject {
     val png = try {
         sessions.withSession(deviceId) { session ->
             val buffer = Buffer()
