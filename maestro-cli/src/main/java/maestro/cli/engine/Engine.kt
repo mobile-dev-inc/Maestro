@@ -29,7 +29,7 @@ internal class Engine(
     companion object {
         const val MANIFEST = "engine.properties"
 
-        /** The Maestro 2 engine, which the `maestro-2` module builds. */
+        /** The Maestro 2 engine, which the `maestro-engine-2` module builds. */
         const val MAESTRO_2 = "maestro-2"
 
         /** The engine installed in [dir], which the caller knows to be the one called [name]. */

@@ -125,7 +125,7 @@ curl -sSL -X GET localhost:22087/swipe -d '
 
 ### Artifacts and the CLI
 
-`maestro-2` depends on both `maestro-ios-driver` and `maestro-client`. This is how the CLI gets these artifacts.
+`maestro-engine-2` depends on both `maestro-ios-driver` and `maestro-client`. This is how the CLI gets these artifacts.
 
 ## Linting
 
@@ -154,7 +154,7 @@ If you made changes to the iOS XCUITest driver, rebuild it by running `./maestro
 | Module | Purpose |
 |--------|---------|
 | `maestro-cli` | The `maestro` command and its distribution. Defines the command line, sends analytics, talks to Maestro Cloud (`login`, `cloud`), runs the MCP server and the commands that need no engine (`download-samples`), starts the engine for the other commands |
-| `maestro-2` | Maestro 2 engine: user-facing commands, and the engine API that the MCP server and `cloud` call |
+| `maestro-engine-2` | Maestro 2 engine: user-facing commands, and the engine API that the MCP server and `cloud` call |
 | `maestro-client` | `Maestro` class, `Driver` interface, core API |
 | `maestro-orchestra` | Flow execution, YAML parsing, scripting |
 | `maestro-orchestra-models` | Command data classes (serializable) |

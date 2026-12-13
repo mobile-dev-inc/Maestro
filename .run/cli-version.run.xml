@@ -1,7 +1,7 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="CLI | version" type="JetRunConfigurationType">
     <option name="MAIN_CLASS_NAME" value="maestro.cli.AppKt" />
-    <module name="maestro.maestro-2.main" />
+    <module name="maestro.maestro-engine-2.main" />
     <option name="PROGRAM_PARAMETERS" value="-version" />
     <shortenClasspath name="NONE" />
     <method v="2">

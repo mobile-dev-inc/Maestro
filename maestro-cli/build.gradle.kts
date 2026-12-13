@@ -28,7 +28,7 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-// The Maestro 2 engine: its jars and the manifest that says how to start it, built by `maestro-2`. The
+// The Maestro 2 engine: its jars and the manifest that says how to start it, built by `maestro-engine-2`. The
 // client does not link against it. It ships the directory and starts the engine as a JVM of its own.
 val engine2 by configurations.creating {
     isCanBeConsumed = false
@@ -38,7 +38,7 @@ val engine2 by configurations.creating {
 // What the client's own commands need, and what it does around every command: analytics, and the check for
 // a newer Maestro. There is no engine code here: for work on devices the client asks an engine, through its API.
 dependencies {
-    engine2(project(path = ":maestro-2", configuration = "engine"))
+    engine2(project(path = ":maestro-engine-2", configuration = "engine"))
 
     implementation(project(":maestro-utils"))
     implementation(libs.picocli)

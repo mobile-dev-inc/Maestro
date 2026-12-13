@@ -55,7 +55,7 @@ What a run is doing reaches the viewer as events from the engine: the `flow`, `c
 ## Extending the MCP Server
 
 To add a new tool:
-1. Create a new file in `maestro-cli/src/main/java/maestro/cli/mcp/tools/` following the same patterns as the other tools. A tool that works on a device asks the engine for it through `EngineApi`; if the engine API has no method for what the tool needs, add one in `maestro-2/src/main/java/maestro/cli/engineapi/`.
+1. Create a new file in `maestro-cli/src/main/java/maestro/cli/mcp/tools/` following the same patterns as the other tools. A tool that works on a device asks the engine for it through `EngineApi`; if the engine API has no method for what the tool needs, add one in `maestro-engine-2/src/main/java/maestro/cli/engineapi/`.
 2. Add your tool to the `addTools` call in `McpServer.kt`
 3. Build the CLI with `./gradlew :maestro-cli:installDist`
 4. Test your tool by running `./maestro-cli/src/test/mcp/test-single-mcp-tool.sh` with appropriate args for your tool
