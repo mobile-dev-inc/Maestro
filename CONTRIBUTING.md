@@ -153,8 +153,8 @@ If you made changes to the iOS XCUITest driver, rebuild it by running `./maestro
 
 | Module | Purpose |
 |--------|---------|
-| `maestro-cli` | The `maestro` command and its distribution. Defines the command line, sends analytics, talks to Maestro Cloud (`login`, `cloud`), runs the MCP server and the commands that need no engine (`download-samples`), starts the engine for the other commands |
-| `maestro-engine-2` | Maestro 2 engine: user-facing commands, and the engine API that the MCP server and `cloud` call |
+| `maestro-cli` | The `maestro` command and its distribution. Defines the command line and runs every command: sends analytics, talks to Maestro Cloud (`login`, `cloud`), runs flows (`test`, `record`) and the MCP server, and asks the engine for what takes a device or a flow |
+| `maestro-engine-2` | Maestro 2 engine: serves the engine API, which is what the commands of `maestro-cli` ask of it. It has no command line of its own |
 | `maestro-client` | `Maestro` class, `Driver` interface, core API |
 | `maestro-orchestra` | Flow execution, YAML parsing, scripting |
 | `maestro-orchestra-models` | Command data classes (serializable) |

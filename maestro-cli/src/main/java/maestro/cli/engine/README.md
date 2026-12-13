@@ -10,8 +10,8 @@ by command and option by option. See "What only some engines have".
 
 ## How the two talk
 
-An engine is one program. The client starts it as a process with `api` as its first argument, and talks to
-it over its stdin and stdout, one JSON object a line:
+An engine is one program, which serves this API and nothing else. The client starts it as a process, and
+talks to it over its stdin and stdout, one JSON object a line:
 
     -> {"id": 1, "method": "screenshot", "params": {"device": "emulator-5554"}}
     <- {"id": 1, "result": {"image": "..."}}

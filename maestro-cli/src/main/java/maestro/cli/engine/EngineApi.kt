@@ -27,10 +27,10 @@ internal class EngineApiException(message: String) : Exception(message)
 internal class EngineEvent(val name: String, val request: Long?, val data: JsonObject)
 
 /**
- * An engine's API: what the client asks of an engine to serve a command of its own, where handing the whole
- * invocation over would not do. The MCP server is such a command: it is one process for the whole session, and
- * the engine does the work on devices. `cloud` is another: the upload is the client's to make, and which
- * flows there are and what they need is the engine's to say.
+ * An engine's API: what the client asks of an engine for the part of a command that takes flows or devices,
+ * and the only way into an engine. `test` asks which flows there are, and for one run after another. The MCP
+ * server is one process for the whole session, and the engine does the work on devices. For `cloud` the
+ * upload is the client's to make, and which flows there are and what they need is the engine's to say.
  *
  * The engine runs as a process, started by the first request and kept for the ones after it, so that it stays
  * connected to the devices it has been asked about. The two talk over the engine's stdin and stdout, one JSON

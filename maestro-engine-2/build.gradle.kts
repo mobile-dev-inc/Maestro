@@ -18,8 +18,8 @@ version = CLI_VERSION
 
 // How the engine is started. The maestro client (`maestro-cli`) reads these from the manifest written by
 // `engineManifest` below, so this is the one place they are set.
-// Started with `api` in the place of a command, it serves the engine API. See maestro.engine.api.
-val engineMainClass = "maestro.cli.AppKt"
+// The engine is a program that serves the engine API, over its stdin and stdout. See maestro.engine.api.
+val engineMainClass = "maestro.engine.api.EngineApiKt"
 
 // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading their native
 // library. Anyone launching the jars with `java` directly will still see the warning on Java 24+ unless
@@ -34,7 +34,7 @@ tasks.named<Jar>("jar") {
 
 tasks.register<JavaExec>("run") {
     group = "application"
-    description = "Runs the Maestro 2 engine on its own, without the maestro client in front of it."
+    description = "Runs the Maestro 2 engine on its own, without the maestro client in front of it: it serves the engine API on stdin and stdout."
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set(engineMainClass)
     jvmArgs(engineJvmArgs)
@@ -44,13 +44,11 @@ tasks.register<JavaExec>("run") {
 
 dependencies {
     implementation(project(path = ":maestro-utils"))
-    annotationProcessor(libs.picocli.codegen)
 
     implementation(project(":maestro-orchestra"))
     implementation(project(":maestro-client"))
     implementation(project(":maestro-ios"))
     implementation(project(":maestro-ios-driver"))
-    implementation(libs.picocli)
     implementation(libs.jackson.core.databind)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.dataformat.yaml)

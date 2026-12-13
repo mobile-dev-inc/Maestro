@@ -21,27 +21,16 @@ package maestro.cli.runner
 
 import maestro.Maestro
 import maestro.MaestroException
-import maestro.device.Device
 import maestro.cli.report.SingleScreenFlowAIOutput
 import maestro.cli.report.FlowAIOutput
-import maestro.cli.runner.resultview.ResultView
-import maestro.cli.runner.resultview.UiState
-import maestro.cli.util.PrintUtils
-import maestro.orchestra.ApplyConfigurationCommand
-import maestro.orchestra.CompositeCommand
 import maestro.orchestra.MaestroCommand
 import maestro.orchestra.Orchestra
 import maestro.orchestra.debug.CommandDebugMetadata
 import maestro.orchestra.debug.CommandStatus
 import maestro.orchestra.debug.FlowDebugOutput
-
-import maestro.orchestra.yaml.YamlCommandReader
 import maestro.utils.CliInsights
 import org.slf4j.LoggerFactory
-import java.io.File
-import java.util.IdentityHashMap
 import maestro.cli.util.ScreenshotUtils
-import maestro.utils.Insight
 import java.nio.file.Path
 
 /** Is told what happens to each command of a run, as it happens. */
@@ -54,19 +43,16 @@ interface CommandListener {
 }
 
 /**
- * Knows how to run a list of Maestro commands and update the UI.
+ * Runs a list of Maestro commands, and tells a listener what happens to each.
  *
- * Should not know what a "flow" is (apart from knowing a name, for display purposes).
+ * Should not know what a "flow" is.
  */
 object MaestroCommandRunner {
 
     private val logger = LoggerFactory.getLogger(MaestroCommandRunner::class.java)
 
     suspend fun runCommands(
-        flowName: String,
         maestro: Maestro,
-        device: Device?,
-        view: ResultView,
         commands: List<MaestroCommand>,
         debugOutput: FlowDebugOutput,
         aiOutput: FlowAIOutput,
@@ -80,39 +66,6 @@ object MaestroCommandRunner {
          */
         logMetadata: Boolean = true,
     ): Orchestra.FlowResult {
-        val config = YamlCommandReader.getConfig(commands)
-        val onFlowComplete = config?.onFlowComplete
-        val onFlowStart = config?.onFlowStart
-
-        val commandStatuses = IdentityHashMap<MaestroCommand, CommandStatus>()
-        val commandMetadata = IdentityHashMap<MaestroCommand, Orchestra.CommandMetadata>()
-
-        fun refreshUi() {
-            view.setState(
-                UiState.Running(
-                    flowName = flowName,
-                    device = device,
-                    onFlowStartCommands = toCommandStates(
-                        onFlowStart?.commands ?: emptyList(),
-                        commandStatuses,
-                        commandMetadata
-                    ),
-                    onFlowCompleteCommands = toCommandStates(
-                        onFlowComplete?.commands ?: emptyList(),
-                        commandStatuses,
-                        commandMetadata
-                    ),
-                    commands = toCommandStates(
-                        commands,
-                        commandStatuses,
-                        commandMetadata
-                    )
-                )
-            )
-        }
-
-        refreshUi()
-
         var commandSequenceNumber = 0
 
         val orchestra = Orchestra(
@@ -124,24 +77,19 @@ object MaestroCommandRunner {
             insights = CliInsights,
             onCommandStart = { _, command ->
                 logger.info("${command.description()} RUNNING")
-                commandStatuses[command] = CommandStatus.RUNNING
                 debugOutput.commands[command] = CommandDebugMetadata(
                     timestamp = System.currentTimeMillis(),
                     status = CommandStatus.RUNNING,
                     sequenceNumber = commandSequenceNumber++
                 )
-
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.RUNNING)
             },
             onCommandComplete = { _, command ->
                 logger.info("${command.description()} COMPLETED")
-                commandStatuses[command] = CommandStatus.COMPLETED
                 debugOutput.commands[command]?.apply {
                     status = CommandStatus.COMPLETED
                     calculateDuration()
                 }
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.COMPLETED)
             },
             onCommandFailed = { _, command, e ->
@@ -158,44 +106,34 @@ object MaestroCommandRunner {
                 }
 
                 logger.info("${command.description()} FAILED")
-                commandStatuses[command] = CommandStatus.FAILED
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.FAILED, e)
                 Orchestra.ErrorResolution.FAIL
             },
             onCommandSkipped = { _, command ->
                 logger.info("${command.description()} SKIPPED")
-                commandStatuses[command] = CommandStatus.SKIPPED
                 debugOutput.commands[command]?.apply {
                     status = CommandStatus.SKIPPED
                 }
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.SKIPPED)
             },
             onCommandWarned = { _, command ->
                 logger.info("${command.description()} WARNED")
-                commandStatuses[command] = CommandStatus.WARNED
                 debugOutput.commands[command]?.apply {
                     status = CommandStatus.WARNED
                 }
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.WARNED)
             },
             onCommandReset = { command ->
                 logger.info("${command.description()} PENDING")
-                commandStatuses[command] = CommandStatus.PENDING
                 debugOutput.commands[command]?.apply {
                     status = CommandStatus.PENDING
                 }
-                refreshUi()
                 listener?.onStatus(command, CommandStatus.PENDING)
             },
             onCommandMetadataUpdate = { command, metadata ->
                 if (logMetadata) logger.info("${command.description()} metadata $metadata")
-                commandMetadata[command] = metadata
                 // Update debug output with evaluated command for interpolated labels
                 debugOutput.commands[command]?.evaluatedCommand = metadata.evaluatedCommand
-                refreshUi()
                 listener?.onMetadata(command, metadata)
             },
             onCommandGeneratedOutput = { command, defects, screenshot ->
@@ -212,35 +150,5 @@ object MaestroCommandRunner {
         )
 
         return orchestra.runFlow(commands)
-    }
-
-    private fun toCommandStates(
-        commands: List<MaestroCommand>,
-        commandStatuses: MutableMap<MaestroCommand, CommandStatus>,
-        commandMetadata: IdentityHashMap<MaestroCommand, Orchestra.CommandMetadata>,
-    ): List<CommandState> {
-        return commands
-            // Don't render configuration commands
-            .filter { it.asCommand() !is ApplyConfigurationCommand }
-            .mapIndexed { _, command ->
-                CommandState(
-                    command = commandMetadata[command]?.evaluatedCommand ?: command,
-                    subOnStartCommands = (command.asCommand() as? CompositeCommand)
-                        ?.config()
-                        ?.onFlowStart
-                        ?.let { toCommandStates(it.commands, commandStatuses, commandMetadata) },
-                    subOnCompleteCommands = (command.asCommand() as? CompositeCommand)
-                        ?.config()
-                        ?.onFlowComplete
-                        ?.let { toCommandStates(it.commands, commandStatuses, commandMetadata) },
-                    status = commandStatuses[command] ?: CommandStatus.PENDING,
-                    numberOfRuns = commandMetadata[command]?.numberOfRuns,
-                    subCommands = (command.asCommand() as? CompositeCommand)
-                        ?.subCommands()
-                        ?.let { toCommandStates(it, commandStatuses, commandMetadata) },
-                    logMessages = commandMetadata[command]?.logMessages ?: emptyList(),
-                    insight = commandMetadata[command]?.insight ?: Insight("", Insight.Level.NONE)
-                )
-            }
     }
 }

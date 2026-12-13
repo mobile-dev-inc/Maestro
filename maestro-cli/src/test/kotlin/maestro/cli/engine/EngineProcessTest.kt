@@ -9,7 +9,7 @@ class EngineProcessTest {
     private val engine = Engine(
         name = Engine.MAESTRO_2,
         classpath = "/opt/maestro/lib/maestro-engine-2/*",
-        mainClass = "maestro.cli.AppKt",
+        mainClass = "maestro.engine.api.EngineApiKt",
         jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),
     )
 
@@ -23,43 +23,43 @@ class EngineProcessTest {
     }
 
     @Test
-    fun `puts the engine's options first, then the user's, then the arguments as they came`() {
+    fun `puts the engine's options first, then the user's, then what the engine is started with`() {
         val environment = mapOf("JAVA_OPTS" to "-Xmx4g", "MAESTRO_OPTS" to "-Dname='a b'")
 
-        val command = process(windows = false, environment).command(listOf("test", "my flow.yaml", "*.yaml", ""))
+        val command = process(windows = false, environment).command(listOf("--logs", "my runs/today", "*.yaml", ""))
 
         assertThat(command.drop(1)).containsExactly(
             "--enable-native-access=ALL-UNNAMED",
             "-Xmx4g",
             "-Dname=a b",
             "-classpath", "/opt/maestro/lib/maestro-engine-2/*",
-            "maestro.cli.AppKt",
-            "test", "my flow.yaml", "*.yaml", "",
+            "maestro.engine.api.EngineApiKt",
+            "--logs", "my runs/today", "*.yaml", "",
         ).inOrder()
     }
 
     @Test
-    fun `starts the engine for its API with api in the place of a command, and where its log goes after it`() {
+    fun `starts the engine with nothing but where its log goes, when it is to keep or to print one`() {
         val process = process(windows = false, emptyMap())
         val logs = Paths.get("/runs/today")
 
-        assertThat(process.apiCommand().takeLast(2)).containsExactly("maestro.cli.AppKt", "api").inOrder()
-        assertThat(process.apiCommand(logs = logs, verbose = true).takeLast(5))
-            .containsExactly("maestro.cli.AppKt", "api", "--logs", logs.toAbsolutePath().toString(), "--verbose").inOrder()
+        assertThat(process.apiCommand().last()).isEqualTo("maestro.engine.api.EngineApiKt")
+        assertThat(process.apiCommand(logs = logs, verbose = true).takeLast(4))
+            .containsExactly("maestro.engine.api.EngineApiKt", "--logs", logs.toAbsolutePath().toString(), "--verbose").inOrder()
     }
 
     @Test
     fun `on Windows quotes what java would otherwise read differently`() {
         val environment = mapOf("MAESTRO_OPTS" to """-Dname="a b"""")
 
-        val command = process(windows = true, environment).command(listOf("test", "my flow.yaml", """{"a":1}""", ""))
+        val command = process(windows = true, environment).command(listOf("--logs", "my runs/today", """{"a":1}""", ""))
 
         assertThat(command.drop(1)).containsExactly(
             "--enable-native-access=ALL-UNNAMED",
             "\"-Dname=a b\"",
             "-classpath", "\"/opt/maestro/lib/maestro-engine-2/*\"",
-            "maestro.cli.AppKt",
-            "test", "\"my flow.yaml\"", """"{\"a\":1}"""", "\"\"",
+            "maestro.engine.api.EngineApiKt",
+            "--logs", "\"my runs/today\"", """"{\"a\":1}"""", "\"\"",
         ).inOrder()
     }
 }

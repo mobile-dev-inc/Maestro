@@ -7,8 +7,6 @@ import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Properties
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 object EnvUtils {
     val OS_NAME: String = System.getProperty("os.name")
@@ -23,29 +21,6 @@ object EnvUtils {
         }
 
         return Paths.get(System.getProperty("user.home"), ".maestro")
-    }
-
-    /**
-     * @return true, if we're executing from Windows Linux shell (WSL)
-     */
-    fun isWSL(): Boolean {
-        try {
-            val p1 = ProcessBuilder("printenv", "WSL_DISTRO_NAME").start()
-            if (!p1.waitFor(20, TimeUnit.SECONDS)) throw TimeoutException()
-            if (p1.exitValue() == 0 && String(p1.inputStream.readBytes()).trim().isNotEmpty()) {
-                return true
-            }
-
-            val p2 = ProcessBuilder("printenv", "IS_WSL").start()
-            if (!p2.waitFor(20, TimeUnit.SECONDS)) throw TimeoutException()
-            if (p2.exitValue() == 0 && String(p2.inputStream.readBytes()).trim().isNotEmpty()) {
-                return true
-            }
-        } catch (ignore: Exception) {
-            // ignore
-        }
-
-        return false
     }
 
     fun isWindows(): Boolean {

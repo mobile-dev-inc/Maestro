@@ -25,8 +25,8 @@ internal class EngineProcess(
     }
 
     /**
-     * Starts the engine for its API, which it serves when `api` is its first argument. What the engine prints
-     * for a person to read still goes to this process's stderr.
+     * Starts the engine, which serves its API. What the engine prints for a person to read still goes to this
+     * process's stderr.
      *
      * [logs] is a folder for the engine to keep its log in, and [verbose] has it print the log as well.
      */
@@ -36,12 +36,6 @@ internal class EngineProcess(
             .start()
 
     fun apiCommand(logs: Path? = null, verbose: Boolean = false): List<String> {
-        val arguments = listOfNotNull("--logs".takeIf { logs != null }, logs?.toAbsolutePath()?.toString(), "--verbose".takeIf { verbose })
-        return command(listOf(API_MODE) + arguments)
-    }
-
-    companion object {
-        /** What an engine is started with, in the place of a command, to serve its API. */
-        const val API_MODE = "api"
+        return command(listOfNotNull("--logs".takeIf { logs != null }, logs?.toAbsolutePath()?.toString(), "--verbose".takeIf { verbose }))
     }
 }

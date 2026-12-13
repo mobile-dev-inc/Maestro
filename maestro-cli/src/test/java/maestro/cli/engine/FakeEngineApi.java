@@ -14,7 +14,6 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
@@ -50,10 +49,6 @@ public class FakeEngineApi {
             System.out.println("Installing the fake image");
             Files.createFile(Paths.get(args[1]));
             return;
-        }
-        // An engine serves its API when "api" comes in the place of a command.
-        if (args.length > 0 && args[0].equals("api")) {
-            args = Arrays.copyOfRange(args, 1, args.length);
         }
 
         String report = System.getenv("FAKE_ENGINE_REPORT");

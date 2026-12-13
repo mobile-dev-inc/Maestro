@@ -28,7 +28,7 @@ import maestro.Driver
 import maestro.Maestro
 import maestro.device.Device
 import maestro.cli.CliError
-import maestro.cli.device.PickDeviceInteractor
+import maestro.device.DeviceService
 import maestro.device.Platform
 import maestro.utils.CliInsights
 import maestro.cli.report.TestDebugReporter
@@ -36,7 +36,6 @@ import maestro.drivers.AndroidDriver
 import maestro.drivers.CdpWebDriver
 import maestro.drivers.IOSDriver
 import maestro.orchestra.WorkspaceConfig.PlatformConfiguration
-import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.utils.TempFileHandler
 import org.slf4j.LoggerFactory
 import util.IOSDeviceType
@@ -61,38 +60,6 @@ object MaestroSessionManager {
     private val executor = Executors.newScheduledThreadPool(1)
     private val logger = LoggerFactory.getLogger(MaestroSessionManager::class.java)
 
-
-    fun <T> newSession(
-        host: String?,
-        port: Int?,
-        driverHostPort: Int?,
-        deviceId: String?,
-        teamId: String? = null,
-        platform: String? = null,
-        isStudio: Boolean = false,
-        isHeadless: Boolean = false,
-        screenSize: String? = null,
-        reinstallDriver: Boolean = true,
-        deviceIndex: Int? = null,
-        executionPlan: WorkspaceExecutionPlanner.ExecutionPlan? = null,
-        block: (MaestroSession) -> T,
-    ): T = block(
-        openSession(
-            host = host,
-            port = port,
-            driverHostPort = driverHostPort,
-            deviceId = deviceId,
-            teamId = teamId,
-            platform = platform,
-            isStudio = isStudio,
-            isHeadless = isHeadless,
-            screenSize = screenSize,
-            reinstallDriver = reinstallDriver,
-            deviceIndex = deviceIndex,
-            platformConfiguration = executionPlan?.workspaceConfig?.platform,
-        ).session
-    )
-
     /** A session that [openSession] opened, and the kind of device it is on. */
     class OpenSession(
         val session: MaestroSession,
@@ -101,8 +68,9 @@ object MaestroSessionManager {
     )
 
     /**
-     * Opens a session on a device, which stays open until this process ends: it is then closed, unless another
-     * Maestro is still using the device.
+     * Opens a session on the device [deviceId] names, which stays open until this process ends: it is then
+     * closed, unless another Maestro is still using the device. Which device to use is the client's to choose,
+     * so one that is not up is an error, and nobody is asked.
      *
      * [wrapDriver] stands between Maestro and the device's driver, for a caller that wants to see what is done
      * to the device.
@@ -111,14 +79,13 @@ object MaestroSessionManager {
         host: String?,
         port: Int?,
         driverHostPort: Int?,
-        deviceId: String?,
+        deviceId: String,
         teamId: String? = null,
         platform: String? = null,
         isStudio: Boolean = false,
         isHeadless: Boolean = false,
         screenSize: String? = null,
         reinstallDriver: Boolean = true,
-        deviceIndex: Int? = null,
         platformConfiguration: PlatformConfiguration? = null,
         wrapDriver: ((Driver, Platform) -> Driver)? = null,
     ): OpenSession {
@@ -129,7 +96,6 @@ object MaestroSessionManager {
             deviceId = deviceId,
             teamId = teamId,
             platform = if(!platform.isNullOrEmpty()) Platform.fromString(platform) else null,
-            deviceIndex = deviceIndex,
         )
         val sessionId = UUID.randomUUID().toString()
         val effectiveDeviceId = selectedDevice.device?.instanceId
@@ -183,10 +149,9 @@ object MaestroSessionManager {
         host: String?,
         port: Int?,
         driverHostPort: Int?,
-        deviceId: String?,
+        deviceId: String,
         platform: Platform? = null,
         teamId: String? = null,
-        deviceIndex: Int? = null,
     ): SelectedDevice {
 
         if (deviceId == "chromium" || platform == Platform.WEB) {
@@ -197,7 +162,7 @@ object MaestroSessionManager {
         }
 
         if (host == null) {
-            val device = PickDeviceInteractor.pickDevice(deviceId, driverHostPort, platform, deviceIndex)
+            val device = connected(deviceId)
 
             if (device.deviceType == Device.DeviceType.REAL && device.platform == Platform.IOS) {
                 // Physical iOS devices are not yet supported. The driver for them
@@ -220,7 +185,7 @@ object MaestroSessionManager {
 
         if (isAndroid(host, port)) {
             val deviceType = when {
-                deviceId?.startsWith("emulator") == true -> Device.DeviceType.EMULATOR
+                deviceId.startsWith("emulator") -> Device.DeviceType.EMULATOR
                 else -> Device.DeviceType.REAL
             }
             return SelectedDevice(
@@ -293,7 +258,7 @@ object MaestroSessionManager {
 
             selectedDevice.platform == Platform.IOS -> MaestroSession(
                 maestro = pickIOSDevice(
-                    deviceId = selectedDevice.deviceId,
+                    deviceId = requireNotNull(selectedDevice.deviceId) { "An iOS device has to be named" },
                     openDriver = !connectToExistingSession,
                     driverHostPort = driverHostPort ?: defaultXcTestPort,
                     reinstallDriver = reinstallDriver,
@@ -311,6 +276,11 @@ object MaestroSessionManager {
             else -> error("Unable to create Maestro session")
         }
     }
+
+    /** The device that is up under [deviceId]. */
+    private fun connected(deviceId: String): Device.Connected =
+        DeviceService.listConnectedDevices().find { it.instanceId.equals(deviceId, ignoreCase = true) }
+            ?: throw CliError("Device with id $deviceId is not connected")
 
     private fun Driver.wrapped(platform: Platform, wrapDriver: ((Driver, Platform) -> Driver)?): Driver =
         wrapDriver?.invoke(this, platform) ?: this
@@ -367,14 +337,14 @@ object MaestroSessionManager {
     }
 
     private fun pickIOSDevice(
-        deviceId: String?,
+        deviceId: String,
         openDriver: Boolean,
         driverHostPort: Int,
         reinstallDriver: Boolean,
         platformConfiguration: PlatformConfiguration?,
         wrapDriver: ((Driver, Platform) -> Driver)? = null,
     ): Maestro {
-        val device = PickDeviceInteractor.pickDevice(deviceId, driverHostPort)
+        val device = connected(deviceId)
         return createIOS(
             device.instanceId,
             openDriver,

@@ -13,8 +13,6 @@ import maestro.cli.report.FlowAIOutput
 import maestro.cli.report.HtmlAITestSuiteReporter
 import maestro.cli.report.TestDebugReporter
 import maestro.cli.runner.MaestroCommandRunner
-import maestro.cli.runner.resultview.ResultView
-import maestro.cli.runner.resultview.UiState
 import maestro.cli.view.ErrorViewUtils
 import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.util.Env.withDefaultEnvVars
@@ -135,10 +133,7 @@ internal object RunMethod {
                     session.reportingActions({ emit("action", it) }) {
                         runBlocking {
                             MaestroCommandRunner.runCommands(
-                                flowName = flowName,
                                 maestro = session.maestro,
-                                device = null,
-                                view = NoView,
                                 commands = commands.withEnv(given),
                                 debugOutput = debugOutput,
                                 aiOutput = ai,
@@ -222,9 +217,4 @@ internal object RunMethod {
             else -> null
         },
     )
-
-    /** What a run is doing goes out as events, and is drawn by whoever reads them. */
-    private object NoView : ResultView {
-        override fun setState(state: UiState) = Unit
-    }
 }

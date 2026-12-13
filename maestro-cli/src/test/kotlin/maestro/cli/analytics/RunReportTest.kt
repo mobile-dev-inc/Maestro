@@ -45,7 +45,7 @@ class RunReportTest {
     }
 
     @Test
-    fun `a test the engine runs as a suite is a workspace run`() {
+    fun `a test of more than one flow, or with a report, is a workspace run`() {
         for (args in listOf(
             arrayOf("test", folder),
             arrayOf("test", flow, dir.resolve("other.yaml").toString()),
