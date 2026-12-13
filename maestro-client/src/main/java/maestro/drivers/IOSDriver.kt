@@ -98,17 +98,20 @@ class IOSDriver(
     }
 
     override fun close() {
-        metrics.measured("close") {
-            if (proxySet) {
-                resetProxy()
+        try {
+            metrics.measured("close") {
+                if (proxySet) {
+                    resetProxy()
+                }
+                iosDevice.close()
+                appId = null
             }
-            iosDevice.close()
-            appId = null
+        } finally {
+            try { deviceLogStream?.destroy() } catch (e: Exception) { LOGGER.warn("Failed to stop device log stream on close", e) }
+            deviceLogStream = null
+            deviceLogFile?.delete()
+            deviceLogFile = null
         }
-        try { deviceLogStream?.destroy() } catch (e: Exception) { LOGGER.warn("Failed to stop device log stream on close", e) }
-        deviceLogStream = null
-        deviceLogFile?.delete()
-        deviceLogFile = null
     }
 
     override fun deviceInfo(): DeviceInfo {
