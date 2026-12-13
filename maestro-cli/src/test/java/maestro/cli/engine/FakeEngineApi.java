@@ -109,6 +109,16 @@ public class FakeEngineApi {
                     result(id, "{\"hierarchy\":\"{\\\"elements\\\":[]}\"}");
                 }
                 break;
+            case "query":
+                if (request.contains("\"device\":\"missing\"")) {
+                    error(id, "Device with id missing is not connected");
+                } else if (request.contains("\"text\":\"Nothing\"")) {
+                    result(id, "{\"elements\":[]}");
+                } else {
+                    result(id, "{\"elements\":[{\"attributes\":{\"text\":\"Search\"},\"children\":[],\"clickable\":true,\"enabled\":null},"
+                        + "{\"attributes\":{},\"children\":[{\"attributes\":{\"resource-id\":\"search\"},\"children\":[]}]}]}");
+                }
+                break;
             case "screenshot":
                 ByteArrayOutputStream png = new ByteArrayOutputStream();
                 ImageIO.write(new BufferedImage(3000, 1500, BufferedImage.TYPE_INT_RGB), "png", png);

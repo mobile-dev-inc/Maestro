@@ -29,7 +29,7 @@ class EngineSupportTest {
     fun `a command that is handed to an engine whole is marked with the engines that run it`() {
         val whole = maestroCommandLine(maestro2).subcommands.values.filter { it.getCommand<Any>() is EngineCommand }
 
-        assertThat(whole.map { it.commandName }).containsExactly("record", "query")
+        assertThat(whole.map { it.commandName }).containsExactly("record")
         for (command in whole) {
             assertThat(command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java)?.engines?.toList())
                 .containsExactly(Engine.MAESTRO_2)

@@ -20,7 +20,6 @@
 package maestro.cli
 
 import maestro.MaestroException
-import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.engine.api.serveEngineApi
 import maestro.debuglog.DebugLogStore
@@ -45,7 +44,6 @@ import kotlin.system.exitProcess
     name = "maestro",
     subcommands = [
         RecordCommand::class,
-        QueryCommand::class,
     ]
 )
 class App {

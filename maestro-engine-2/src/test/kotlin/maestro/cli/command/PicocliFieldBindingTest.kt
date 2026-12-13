@@ -28,7 +28,7 @@ class PicocliFieldBindingTest {
             .filter { (_, field) -> field.annotations.any { isPicocliAnnotation(it) } }
 
         // Guards the test itself: with few fields found, the assertion below would say little.
-        assertThat(boundFields.size).isGreaterThan(20)
+        assertThat(boundFields.size).isGreaterThan(10)
 
         val finalBoundFields = boundFields
             .filter { (_, field) -> Modifier.isFinal(field.modifiers) }

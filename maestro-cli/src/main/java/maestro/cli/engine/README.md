@@ -221,6 +221,21 @@ terminal, and asks again.
 
 What the engine says of its progress meanwhile is for a person to read, and goes to stderr.
 
+### `query`
+
+The elements on a device's screen that match what is asked for.
+
+| Param     | What it is                                                     |
+|-----------|----------------------------------------------------------------|
+| `device`  | The device, as `devices` calls it                              |
+| `text`    | A regular expression for what an element reads                 |
+| `id`      | A regular expression for what an element is called             |
+| `options` | The engine's own, among them how the device is connected to    |
+
+One of `text` and `id` is required, and an element has to match both when both are there.
+
+Answers `elements`, a list. What an element is made of is the engine's own: the client prints each as JSON.
+
 ## Commands an engine runs whole
 
 Some commands are not asked for through the API. The client hands the invocation to the engine as it was

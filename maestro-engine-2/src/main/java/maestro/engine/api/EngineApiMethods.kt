@@ -25,6 +25,7 @@ internal fun engineApiMethods(sessions: DeviceSessions): Map<String, EngineApiMe
     "plan" to { params, _ -> PlanMethod.plan(params) },
     "check_syntax" to { params, _ -> CheckSyntaxMethod.check(params) },
     "start_device" to { params, _ -> StartDeviceMethod.start(params) },
+    "query" to { params, _ -> QueryMethod.query(sessions, params) },
 )
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

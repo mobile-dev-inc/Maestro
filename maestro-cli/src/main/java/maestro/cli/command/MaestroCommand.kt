@@ -74,7 +74,7 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
         .addSubcommand(CloudCommand(engine))
         .addSubcommand(RecordCommand())
         .addSubcommand(PrintHierarchyCommand(engine))
-        .addSubcommand(QueryCommand())
+        .addSubcommand(QueryCommand(engine))
         .addSubcommand(DownloadSamplesCommand())
         .addSubcommand(LoginCommand())
         .addSubcommand(LogoutCommand())
