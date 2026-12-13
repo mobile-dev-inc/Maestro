@@ -30,7 +30,7 @@ class EngineSupportTest {
         val marked = maestroCommandLine(maestro2).subcommands.values
             .filter { it.getCommand<Any>().javaClass.isAnnotationPresent(EngineOnly::class.java) }
 
-        assertThat(marked.map { it.commandName }).containsExactly("record", "query", "start-device")
+        assertThat(marked.map { it.commandName }).containsExactly("query", "start-device")
         for (command in marked) {
             assertThat(command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java)?.engines?.toList())
                 .containsExactly(Engine.MAESTRO_2)
@@ -56,14 +56,15 @@ class EngineSupportTest {
 
     @Test
     fun `the engine that has it all is turned down nothing`() {
-        assertThat(unsupported(maestro2, "record", "flow.yaml")).isNull()
+        assertThat(unsupported(maestro2, "query", "text=General")).isNull()
+        assertThat(unsupported(maestro2, "start-device", "--platform", "android")).isNull()
         assertThat(unsupported(maestro2, "--host", "10.0.0.2", "test", "--analyze", "--headless", "flows")).isNull()
         assertThat(unsupported(maestro2, "hierarchy", "--compact")).isNull()
     }
 
     @Test
     fun `an engine is turned down the commands and the options it has not`() {
-        assertThat(unsupported(another, "record", "flow.yaml")).isEqualTo("`maestro record` is not available with the another engine.")
+        assertThat(unsupported(another, "query", "text=General")).isEqualTo("`maestro query` is not available with the another engine.")
         assertThat(unsupported(another, "start-device", "--platform", "android"))
             .isEqualTo("`maestro start-device` is not available with the another engine.")
         assertThat(unsupported(another, "test", "--analyze", "flows")).isEqualTo("Option '--analyze' is not available with the another engine.")
@@ -79,6 +80,7 @@ class EngineSupportTest {
         assertThat(unsupported(another, "test", "flows", "--include-tags", "smoke", "-e", "A=b", "--shard-split", "2", "--format", "junit")).isNull()
         assertThat(unsupported(another, "--device", "emulator-5554", "--platform", "android", "hierarchy")).isNull()
         assertThat(unsupported(another, "check-syntax", "flow.yaml")).isNull()
+        assertThat(unsupported(another, "record", "flow.yaml")).isNull()
         assertThat(unsupported(another, "mcp")).isNull()
         assertThat(unsupported(another, "login")).isNull()
         // An option the user did not give is not held against the engine, whatever it defaults to.
@@ -87,11 +89,11 @@ class EngineSupportTest {
 
     @Test
     fun `a command an engine has not is turned down whatever its arguments`() {
-        val record = maestroCommandLine(another).subcommands.getValue("record")
+        val query = maestroCommandLine(another).subcommands.getValue("query")
         val test = maestroCommandLine(another).subcommands.getValue("test")
 
-        assertThat(EngineSupport.unsupportedCommand(record, another)).isEqualTo("`maestro record` is not available with the another engine.")
-        assertThat(EngineSupport.unsupportedCommand(record, maestro2)).isNull()
+        assertThat(EngineSupport.unsupportedCommand(query, another)).isEqualTo("`maestro query` is not available with the another engine.")
+        assertThat(EngineSupport.unsupportedCommand(query, maestro2)).isNull()
         assertThat(EngineSupport.unsupportedCommand(test, another)).isNull()
     }
 }

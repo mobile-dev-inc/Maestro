@@ -49,7 +49,7 @@ internal class FlowRun(
         val artifacts: Path? = null,
         /** What the user asked of the engine in particular, and what its `plan` asked to be handed back. */
         val options: JsonObject = JsonObject(emptyMap()),
-        /** A file to record the screen of the device to while the flow runs. Not every engine records. */
+        /** A file to record the screen of the device to while the flow runs. */
         val recording: Path? = null,
     )
 

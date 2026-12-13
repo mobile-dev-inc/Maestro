@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -80,6 +81,8 @@ class EngineConformanceTest {
     private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     private fun JsonObject.flag(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+
+    private fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull
 
     private fun JsonObject.list(key: String): List<JsonObject> = (this[key] as? JsonArray).orEmpty().map { it.jsonObject }
 
@@ -395,6 +398,72 @@ class EngineConformanceTest {
         assertThat(failedAt).isEqualTo(shown[1])
         assertThat(ran.status(shown[0])).isEqualTo("completed")
         assertThat(ran.status(shown[2])).isNotEqualTo("completed")
+    }
+
+    @Test
+    fun `run records the screen to the file it is given, and says when that began and how long it went on`() {
+        fun recorded(flow: String, status: String) {
+            val file = dir.resolve("$flow.mp4")
+            val asked = System.currentTimeMillis()
+            val ran = run {
+                put("flow", flows.resolve("$flow.yaml").toString())
+                putJsonObject("env") { put("GREETING", "hello") }
+                put("recording", file.toString())
+            }
+            val answered = System.currentTimeMillis()
+
+            assertWithMessage("${ran.answer}").that(ran.answer.text("status")).isEqualTo(status)
+            // The file is whole by now: an MP4 of H.264 video, with what it shows and what describes it.
+            assertWithMessage("$file was written").that(Files.exists(file)).isTrue()
+            val boxes = boxesOf(file)
+            assertWithMessage("the boxes of $file").that(boxes.map { it.kind }).containsAtLeast("ftyp", "moov", "mdat")
+            assertWithMessage("the video of $file is H.264").that(boxes.single { it.kind == "moov" }.holds("avc1", "avc3")).isTrue()
+            val recording = ran.answer.getValue("recording").jsonObject
+            val startedAt = recording.number("started_at")
+            val durationMs = recording.number("duration_ms")
+            assertWithMessage("$recording").that(startedAt).isNotNull()
+            assertWithMessage("$recording").that(durationMs).isNotNull()
+            // It began after it was asked for, and had ended before the answer came.
+            assertWithMessage("$recording").that(startedAt!!).isAtLeast(asked)
+            assertWithMessage("$recording").that(durationMs!!).isAtLeast(0)
+            assertWithMessage("$recording").that(startedAt + durationMs).isAtMost(answered)
+        }
+
+        recorded("passing", "passed")
+        // A flow that failed was recorded all the same.
+        recorded("failing", "failed")
+    }
+
+    /** A box of an MP4 file: its kind, and what is in it. */
+    private class Box(val kind: String, private val content: ByteArray) {
+        /** Whether one of [names] is written somewhere in it. */
+        fun holds(vararg names: String): Boolean = names.any { String(content, Charsets.ISO_8859_1).contains(it) }
+    }
+
+    /** The boxes an MP4 [file] is made of, in order. A file that is no MP4 has none it could be read by. */
+    private fun boxesOf(file: Path): List<Box> {
+        val boxes = mutableListOf<Box>()
+        RandomAccessFile(file.toFile(), "r").use { bytes ->
+            var at = 0L
+            while (at + 8 <= bytes.length()) {
+                bytes.seek(at)
+                val declared = bytes.readInt().toLong() and 0xffffffffL
+                val kind = ByteArray(4).also(bytes::readFully).toString(Charsets.ISO_8859_1)
+                // A size of 1 says the real one follows, in eight bytes, and 0 that the box is the rest of the file.
+                val header = if (declared == 1L) 16 else 8
+                val size = when (declared) {
+                    1L -> if (at + 16 <= bytes.length()) bytes.readLong() else break
+                    0L -> bytes.length() - at
+                    else -> declared
+                }
+                if (size < header || at + size > bytes.length()) break
+                // Only what describes the video is looked into, and that is small.
+                val content = if (kind == "moov") ByteArray((size - header).toInt()).also(bytes::readFully) else ByteArray(0)
+                boxes += Box(kind, content)
+                at += size
+            }
+        }
+        return boxes
     }
 
     @Test

@@ -8,7 +8,6 @@ import maestro.cli.device.DevicePicker
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
-import maestro.cli.engine.EngineOnly
 import maestro.cli.engine.FlowPlan
 import maestro.cli.engine.withEngines
 import maestro.cli.graphics.LocalVideoRenderer
@@ -39,7 +38,6 @@ import java.util.concurrent.Callable
         "Render a beautiful video of your Flow - Great for demos and bug reports"
     ]
 )
-@EngineOnly(Engine.MAESTRO_2)
 internal class RecordCommand(private val engine: Engine) : Callable<Int> {
 
     @CommandLine.ParentCommand
