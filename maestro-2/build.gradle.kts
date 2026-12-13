@@ -97,6 +97,17 @@ dependencies {
     constraints {
         // appdirs, which the drivers use, asks for a JNA from before Windows on ARM. Nothing else here raises it.
         implementation("net.java.dev.jna:jna:5.14.0")
+
+        // The engine used to share a classpath with the MCP server, whose SDK asks for newer versions of these
+        // than the modules the engine is made of. It keeps the versions it has been released with.
+        implementation("org.jetbrains.kotlin:kotlin-stdlib:2.3.10")
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.1.21")
+        implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.1.21")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2")
+        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:1.10.2")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:1.10.0")
+        implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
     }
 
     testImplementation(libs.junit.jupiter.api)

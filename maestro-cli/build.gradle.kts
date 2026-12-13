@@ -71,6 +71,13 @@ dependencies {
     implementation(libs.image.comparison)
     // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
     runtimeOnly(libs.slf4j.nop)
+    constraints {
+        // The client used to share a classpath with the engine, whose libraries ask for newer versions of these
+        // than the client's own do. It keeps the versions it has been released with.
+        implementation("org.jetbrains.kotlin:kotlin-reflect:1.9.20")
+        implementation("com.google.code.gson:gson:2.13.2")
+        implementation("org.jetbrains:annotations:26.1.0")
+    }
 
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
