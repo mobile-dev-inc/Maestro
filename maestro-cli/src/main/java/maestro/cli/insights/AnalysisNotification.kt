@@ -7,6 +7,7 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import maestro.cli.util.CiUtils
 import maestro.cli.util.EnvUtils
+import maestro.cli.view.AnsiOutput
 import maestro.cli.view.box
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -41,8 +42,12 @@ internal object AnalysisNotification {
     private val notificationState: AnalysisNotificationState
         get() = JSON.readValue<AnalysisNotificationState>(notificationStatePath.readText())
 
-    fun maybeNotify() {
+    /** Tells of the feature once. [ansi] is what the command line said about colours, if it said anything. */
+    fun maybeNotify(ansi: Boolean?) {
         if (shouldNotNotify) return
+
+        // Whoever ran the command, what the client says after it is coloured by the client's rule.
+        AnsiOutput.enable(ansi)
 
         println(
             listOf(

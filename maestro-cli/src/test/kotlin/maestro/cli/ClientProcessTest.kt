@@ -111,6 +111,21 @@ class ClientProcessTest : ClientProcess() {
     }
 
     @Test
+    fun `what the client says after a command is not coloured where stdout is no terminal`() {
+        // Whoever answered: the client itself, or the engine.
+        for (arguments in listOf(listOf("--version"), listOf("record", "flow.yaml"))) {
+            val client = client(*arguments.toTypedArray(), environment = mapOf("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "false"))
+
+            assertThat(client.exitCode).isEqualTo(0)
+            val said = Files.readString(stdout)
+            assertThat(said).contains("Try out our new Analyze with Ai feature.")
+            assertThat(said).doesNotContain("\u001B")
+            // It is said once, to someone who has not seen it.
+            dir.resolve("state").toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a command line that names no command is a usage error of the client's`() {
         for ((arguments, error) in listOf(
             listOf<String>() to "Missing required subcommand${System.lineSeparator()}Usage: maestro [-hv]",

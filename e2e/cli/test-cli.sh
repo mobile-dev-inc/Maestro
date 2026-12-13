@@ -53,7 +53,7 @@ check "maestro bugreport gives instruction" \
 check "maestro record still accepts --local" \
   "maestro record --local does-not-exist.yaml" includes "File not found: does-not-exist.yaml"
 
-# Every command runs in the engine, a process of its own behind the maestro command. These check that what
+# `record` is run by the engine, a process of its own behind the maestro command. These check that what
 # goes in and what comes out are passed through as they are.
 check "maestro passes an argument with a space in it through whole" \
   "maestro record --local 'does not exist.yaml'" includes "File not found: does not exist.yaml"

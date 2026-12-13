@@ -177,8 +177,9 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
 
     try {
         val exitCode = commandLine.execute(*args)
-        AnalysisNotification.maybeNotify()
-        printUpdateNotice(ansi = DisableAnsiMixin.asked(commandLine.parseResult))
+        val ansi = DisableAnsiMixin.asked(commandLine.parseResult)
+        AnalysisNotification.maybeNotify(ansi)
+        printUpdateNotice(ansi)
         // After the help, when both were asked for, and after the notice. picocli prints no version where none
         // is declared.
         if (versionAsked) println(EnvUtils.versionString())
