@@ -71,4 +71,12 @@ class JvmOptionsTest {
         assertThat(JvmOptions.fromEnvironment(environment, windows = true)).containsExactly("""-Dp=C:\tmp""")
         assertThat(JvmOptions.fromEnvironment(environment, windows = false)).containsExactly("-Dp=C:tmp")
     }
+
+    @Test
+    fun `the system properties among the options are those -D sets, the last of them for a name`() {
+        val options = listOf("-Xmx4g", "-Duser.home=/elsewhere", "-Dflag", "-Dempty=", "-Dwith=a=b", "-Duser.home=/there", "-D", "-D=x", "-ea")
+
+        assertThat(JvmOptions.systemProperties(options))
+            .containsExactly("user.home", "/there", "flag", "", "empty", "", "with", "a=b")
+    }
 }

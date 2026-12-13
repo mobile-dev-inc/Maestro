@@ -3,9 +3,10 @@ package maestro.cli.engine
 /**
  * The JVM options a user sets in `JAVA_OPTS` and `MAESTRO_OPTS`.
  *
- * The start script used to give these to the one JVM there was. That JVM is now the client, which only passes
- * work on, so the script leaves the variables alone and the client gives the options to the engine: a heap
- * size or a debugger port is meant for the JVM that runs flows, and two JVMs cannot listen on one port.
+ * The start script used to give these to the one JVM there was. That JVM is now the client, so the script
+ * leaves the variables alone and the client gives the options to the engine: a heap size or a debugger port is
+ * meant for the JVM that runs flows, and two JVMs cannot listen on one port. The system properties among them
+ * the client sets for itself too.
  *
  * Each variable is a single string. It is split here the way the script split it: as `xargs` does on Unix, and
  * as `java.exe` reads its command line on Windows.
@@ -19,6 +20,33 @@ internal object JvmOptions {
             val value = environment[name].orEmpty()
             if (windows) splitWindows(value) else splitUnix(value)
         }
+
+    /**
+     * The system properties among [options]: what each `-Dname=value` sets, the last of them for a name.
+     *
+     * These the client takes for itself as well ([takeSystemProperties]). The rest size a JVM or debug it, and
+     * are for the one that runs flows.
+     */
+    fun systemProperties(options: List<String>): Map<String, String> =
+        options.filter { it.startsWith("-D") && it.length > 2 && !it.startsWith("-D=") }.associate { option ->
+            val property = option.removePrefix("-D")
+            property.substringBefore("=") to property.substringAfter("=", "")
+        }
+
+    /**
+     * Sets, in this JVM, the system properties that the user set in [environment].
+     *
+     * Where the home folder is, which proxy the network is reached through and which certificates are trusted
+     * are said this way, and are said of the `maestro` command: the client keeps files in that home and talks
+     * to Maestro Cloud through that proxy, as the engine does. It has to be called before anything reads them.
+     * A property the JVM read as it started, such as the encoding of files, is past changing.
+     */
+    fun takeSystemProperties(
+        environment: Map<String, String> = System.getenv(),
+        windows: Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+    ) {
+        systemProperties(fromEnvironment(environment, windows)).forEach { (name, value) -> System.setProperty(name, value) }
+    }
 
     /** Blanks separate options; single quotes, double quotes and a backslash each keep what they cover as it is. */
     fun splitUnix(value: String): List<String> {

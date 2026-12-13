@@ -314,9 +314,9 @@ tasks.named<CreateStartScripts>("startScripts") {
         val unixExec = "exec \"\$JAVACMD\" \"$@\""
         val windowsExec = "@rem Execute maestro"
 
-        // JAVA_OPTS and MAESTRO_OPTS are for the engine. The client reads them and passes them on (see
-        // JvmOptions.kt); applied to the client as well, a debugger port would be taken before the engine
-        // asks for it.
+        // JAVA_OPTS and MAESTRO_OPTS are for the engine. The client reads them and passes them on, and sets
+        // the system properties among them for itself (see JvmOptions.kt); applied whole to the client as
+        // well, a debugger port would be taken before the engine asks for it.
         unixScript.edit(
             "\"\$DEFAULT_JVM_OPTS \$JAVA_OPTS \$MAESTRO_OPTS\"" to "\"\$DEFAULT_JVM_OPTS\"",
             unixExec to unixMinimumJavaText(minimumJavaVersion) + "\n\n" + unixExec,

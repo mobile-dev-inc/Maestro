@@ -2,6 +2,7 @@ package maestro.cli
 
 import maestro.cli.command.runMaestro
 import maestro.cli.engine.Engine
+import maestro.cli.engine.JvmOptions
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.system.exitProcess
@@ -15,6 +16,7 @@ import kotlin.system.exitProcess
  * engine's exit code becomes this process's. Whichever it is, the client reports the run to analytics and checks for a newer Maestro.
  */
 fun main(args: Array<String>) {
+    JvmOptions.takeSystemProperties()
     val engine = try {
         Engine.load(maestro2Dir())
     } catch (e: Engine.NotInstalled) {

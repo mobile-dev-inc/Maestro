@@ -641,6 +641,29 @@ class ClientProcessTest {
     }
 
     @Test
+    fun `a system property of JAVA_OPTS or MAESTRO_OPTS holds for the client too`() {
+        val elsewhere = dir.resolve("another home")
+        val tokenThere = elsewhere.resolve(".mobiledev").resolve("authtoken")
+        Files.createDirectories(tokenThere.parent)
+        Files.writeString(tokenThere, "a-token")
+        Files.createDirectories(token.parent)
+        Files.writeString(token, "a-token")
+
+        PostHogStandIn().use { postHog ->
+            val client = client(
+                "logout",
+                // No analytics: the address of the stand-in is only where the client asks who the token is.
+                environment = mapOf("MAESTRO_OPTS" to "-Xshare:auto \"-Duser.home=$elsewhere\"", "MAESTRO_API_URL" to postHog.url),
+            )
+
+            assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            // The home the user named is the one the client signed out of.
+            assertThat(Files.exists(tokenThere)).isFalse()
+            assertThat(Files.exists(token)).isTrue()
+        }
+    }
+
+    @Test
     fun `without an engine the client says the installation is incomplete`() {
         Files.delete(engineDir.resolve("engine.properties"))
 
