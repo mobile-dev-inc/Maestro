@@ -22,13 +22,13 @@ import java.util.IdentityHashMap
  * `flow` comes once, before anything runs: the name of the flow and its commands, as a tree. A command has an
  * `id`, the `text` that describes it and, where it was written in a file, its `yaml`. One that is not for
  * showing, such as the configuration a flow starts with, is `hidden`. A command that runs others has them as
- * its `commands`, and what a flow runs before and after its commands is in `on_start` and `on_complete`,
- * for the flow itself and for each flow it runs.
+ * its `commands`, also when there are none, and what a flow runs before and after its commands is in
+ * `on_start` and `on_complete`, for the flow itself and for each flow it runs.
  *
  * `command` comes each time something about a command changes, with its `id` and what is new: its `status`
  * (`pending`, `running`, `completed`, `failed`, `warned` or `skipped`), with the `error` that failed it and
  * the `duration_ms` it ran for; its `text` once its scripts are evaluated; how many `runs` it has had; the
- * `logs` it wrote; an `insight` about it.
+ * `logs` it wrote; an `insight` about it, which has the level `none` once it no longer holds.
  *
  * A command that `flow` did not list is one this engine runs besides those of the file: the variables it
  * defines before anything else. The first event about it says its `text`, and that it is `hidden`.
@@ -37,6 +37,9 @@ internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
 
     private val ids = IdentityHashMap<MaestroCommand, String>()
     private val startedAt = HashMap<String, Long>()
+
+    /** The commands an insight was told of, which is told again once it is gone. */
+    private val withInsight = HashSet<String>()
 
     /** The command the flow failed at: the first to fail, which is the innermost where commands run others. */
     @Volatile
@@ -84,17 +87,21 @@ internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
             metadata.evaluatedCommand?.let { put("text", it.description()) }
             metadata.numberOfRuns?.let { put("runs", it) }
             if (metadata.logMessages.isNotEmpty()) putJsonArray("logs") { metadata.logMessages.forEach { add(it) } }
-            if (metadata.insight.level != Insight.Level.NONE) {
+            val insight = metadata.insight
+            // One that no longer holds is told of once more, where it was told of while it did.
+            val holds = insight.level != Insight.Level.NONE
+            val wasTold = if (holds) !withInsight.add(id) else withInsight.remove(id)
+            if (holds || wasTold) {
                 putJsonObject("insight") {
-                    put("level", metadata.insight.level.name.lowercase())
-                    put("message", metadata.insight.message)
+                    put("level", insight.level.name.lowercase())
+                    put("message", insight.message)
                 }
             }
         })
     }
 
     private fun JsonObjectBuilder.putCommands(key: String, commands: List<MaestroCommand>?) {
-        if (commands.isNullOrEmpty()) return
+        if (commands == null) return
         putJsonArray(key) { commands.forEach { add(describe(it)) } }
     }
 

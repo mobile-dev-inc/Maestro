@@ -172,8 +172,8 @@ internal class TestSuite(
         private val ran = LinkedHashMap<String, Step>()
 
         fun onFlow(flow: FlowRun.Flow) {
-            fun take(commands: List<FlowRun.Command>) {
-                commands.forEach { command ->
+            fun take(commands: List<FlowRun.Command>?) {
+                commands?.forEach { command ->
                     texts[command.id] = command.text
                     take(command.onStart)
                     take(command.commands)

@@ -38,9 +38,9 @@ class ClientProcessTest : ClientProcess() {
     @Test
     fun `a command of the engine's goes to the engine wherever it comes, and whatever else is said`() {
         for (arguments in listOf(
-            listOf("--verbose", "--device", "emulator-5554", "-p", "android", "test", "flow.yaml"),
-            listOf("test", "mcp", "--include-tags", "smoke"),
-            listOf("test", "--device", "mcp", "flow.yaml"),
+            listOf("--verbose", "--device", "emulator-5554", "-p", "android", "record", "flow.yaml"),
+            listOf("record", "mcp", "--local"),
+            listOf("record", "--debug-output", "mcp", "flow.yaml"),
             listOf("hierarchy", "--compact"),
             listOf("start-device", "--platform", "android"),
         )) {
@@ -382,7 +382,7 @@ class ClientProcessTest : ClientProcess() {
 
         PostHogStandIn().use { cloud ->
             val client = client(
-                "test", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml",
+                "test", "--continuous", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml",
                 engine = "analysis $output",
             )
 
@@ -404,7 +404,7 @@ class ClientProcessTest : ClientProcess() {
     @Test
     fun `a run that did not get to its end is not analysed, and exits as the engine did`() {
         PostHogStandIn().use { cloud ->
-            val client = client("test", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml", engine = "exit 1")
+            val client = client("test", "--continuous", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml", engine = "exit 1")
 
             assertThat(client.exitCode).isEqualTo(1)
             assertThat(engineStarted().jvmOptions.count { it.startsWith("-Dmaestro.analysisFiles=") }).isEqualTo(1)
@@ -428,7 +428,7 @@ class ClientProcessTest : ClientProcess() {
 
     @Test
     fun `a run that was not asked to be analysed is told of no file`() {
-        client("test", "flow.yaml")
+        client("test", "--continuous", "flow.yaml")
 
         assertThat(engineStarted().jvmOptions.filter { it.startsWith("-Dmaestro.analysisFiles=") }).isEmpty()
     }
@@ -497,12 +497,12 @@ class ClientProcessTest : ClientProcess() {
     @Test
     fun `the client reports how a run of the engine's started and ended`() {
         PostHogStandIn().use { postHog ->
-            assertThat(client("-p", "android", "test", "flow.yaml", engine = "exit 1", postHog = postHog).exitCode).isEqualTo(1)
+            assertThat(client("-p", "android", "record", "flow.yaml", engine = "exit 1", postHog = postHog).exitCode).isEqualTo(1)
 
             assertThat(postHog.events().map { it.name })
-                .containsExactly("maestro_cli_command_run", "test_run_started", "test_run_finished")
-            val finished = postHog.event("test_run_finished").properties
-            assertThat(finished).containsAtLeast("status", "ERROR", "commandStringUsed", CommandArgsSanitizer.sanitize(arrayOf("-p", "android", "test", "flow.yaml")))
+                .containsExactly("maestro_cli_command_run", "maestro_cli_record_start", "maestro_cli_record_finished")
+            val finished = postHog.event("maestro_cli_record_finished").properties
+            assertThat(finished).containsAtLeast("status", "ERROR", "commandStringUsed", CommandArgsSanitizer.sanitize(arrayOf("-p", "android", "record", "flow.yaml")))
             assertThat((finished.getValue("durationMs") as Number).toLong()).isAtLeast(0)
             // One sender for the lot: the machine's id, which the saved state holds.
             assertThat(postHog.events().map { it.distinctId }.toSet()).hasSize(1)
@@ -558,7 +558,7 @@ class ClientProcessTest : ClientProcess() {
     @Test
     fun `whoever opted out of analytics is told nothing, and nothing is sent`() {
         PostHogStandIn().use { postHog ->
-            client("test", "flow.yaml", postHog = postHog, environment = mapOf("MAESTRO_CLI_NO_ANALYTICS" to "1"))
+            client("record", "flow.yaml", postHog = postHog, environment = mapOf("MAESTRO_CLI_NO_ANALYTICS" to "1"))
 
             assertThat(Files.readString(stdout)).isEmpty()
             assertThat(postHog.events()).isEmpty()
@@ -567,7 +567,7 @@ class ClientProcessTest : ClientProcess() {
 
     @Test
     fun `the engine writes to the client's stdout and stderr`() {
-        client("test", "flow.yaml", engine = "say hi")
+        client("record", "flow.yaml", engine = "say hi")
 
         assertThat(Files.readString(stdout).trim()).isEqualTo("out: hi")
         assertThat(Files.readString(stderr).trim()).isEqualTo("err: hi")
@@ -575,27 +575,27 @@ class ClientProcessTest : ClientProcess() {
 
     @Test
     fun `the engine reads the client's stdin`() {
-        client("test", "flow.yaml", engine = "cat", stdin = "first line\nsecond line\n")
+        client("record", "flow.yaml", engine = "cat", stdin = "first line\nsecond line\n")
 
         assertThat(Files.readString(stdout)).isEqualTo("first line\nsecond line\n")
     }
 
     @Test
     fun `the client exits with the engine's exit code`() {
-        assertThat(client("test", "flow.yaml", engine = "exit 0").exitCode).isEqualTo(0)
-        assertThat(client("test", "flow.yaml", engine = "exit 7").exitCode).isEqualTo(7)
+        assertThat(client("record", "flow.yaml", engine = "exit 0").exitCode).isEqualTo(0)
+        assertThat(client("record", "flow.yaml", engine = "exit 7").exitCode).isEqualTo(7)
     }
 
     @Test
     fun `the engine runs in the directory the client was started in`() {
-        client("test", "flow.yaml")
+        client("record", "flow.yaml")
 
         assertThat(Paths.get(engineStarted().workingDirectory).toRealPath()).isEqualTo(dir.toRealPath())
     }
 
     @Test
     fun `the engine gets its own JVM options, then JAVA_OPTS, then MAESTRO_OPTS`() {
-        client("test", "flow.yaml", environment = mapOf("JAVA_OPTS" to "-Dfrom.java=1 -Dspaced=\"a b\"", "MAESTRO_OPTS" to "-Dfrom.maestro=2"))
+        client("record", "flow.yaml", environment = mapOf("JAVA_OPTS" to "-Dfrom.java=1 -Dspaced=\"a b\"", "MAESTRO_OPTS" to "-Dfrom.maestro=2"))
 
         assertThat(engineStarted().jvmOptions)
             .containsExactly("-Dengine.default=yes", "-Dfrom.java=1", "-Dspaced=a b", "-Dfrom.maestro=2").inOrder()
@@ -628,7 +628,7 @@ class ClientProcessTest : ClientProcess() {
     fun `without an engine the client says the installation is incomplete`() {
         Files.delete(engineDir.resolve("engine.properties"))
 
-        val client = client("test", "flow.yaml")
+        val client = client("record", "flow.yaml")
 
         assertThat(client.exitCode).isEqualTo(1)
         assertThat(Files.readString(stderr)).contains("This Maestro installation is incomplete")
@@ -640,7 +640,7 @@ class ClientProcessTest : ClientProcess() {
     @DisabledOnOs(OS.WINDOWS, disabledReason = "Windows has no signal to send to one process")
     fun `a client told to stop tells the engine, and stays until the engine has shut down`() {
         val stopped = dir.resolve("engine-stopped.txt")
-        val client = start("test", "flow.yaml", engine = "wait $stopped")
+        val client = start("record", "flow.yaml", engine = "wait $stopped")
         waitUntil { Files.exists(stdout) && Files.readString(stdout).contains("ready") }
         val engine = client.children().findFirst().get()
 
@@ -665,7 +665,7 @@ class ClientProcessTest : ClientProcess() {
         )
         assumeTrue(runCatching { ProcessBuilder("perl", "-e", "1").start().waitFor() == 0 }.getOrDefault(false), "perl is not installed")
         val stopped = dir.resolve("engine-stopped.txt")
-        val underPerl = start("test", "flow.yaml", engine = "wait $stopped", under = perl)
+        val underPerl = start("record", "flow.yaml", engine = "wait $stopped", under = perl)
         waitUntil { Files.exists(stdout) && Files.readString(stdout).contains("ready") }
         val client = underPerl.children().findFirst().get()
         val engine = client.children().findFirst().get()

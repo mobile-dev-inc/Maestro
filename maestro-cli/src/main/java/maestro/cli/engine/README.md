@@ -159,7 +159,7 @@ While the flow runs, three events say what it is doing.
 | `text`                    | What describes it to a person                                               |
 | `yaml`                    | How it was written, when it was written in a file                           |
 | `hidden`                  | `true` when it is not for showing, such as the configuration a flow starts with |
-| `commands`                | The commands it runs, when it runs others                                   |
+| `commands`                | The commands it runs, when it runs others: an empty list when it has none   |
 | `on_start`, `on_complete` | What the flow it runs has before and after its commands                     |
 
 The flow itself has `on_start` and `on_complete` beside its `commands` in the same way.
@@ -175,6 +175,9 @@ The flow itself has `on_start` and `on_complete` beside its `commands` in the sa
 | `runs`        | How many times it has run                                                           |
 | `logs`        | What it logged                                                                      |
 | `insight`     | Something worth telling about it, as a `level` and a `message`                      |
+
+An `insight` has the level `info` or `warning`. One that no longer holds comes once more, with the level
+`none`.
 
 An engine may run commands besides those of the flow, such as one that sets the flow's variables. `flow`
 does not list them. The first `command` event about one says its `text`, and `hidden` when it is not for

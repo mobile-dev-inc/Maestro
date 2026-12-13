@@ -59,20 +59,22 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
     /**
      * A command of a flow. [text] describes it, and [yaml] is how it was written, when it was written in a
      * file. One that is [hidden] is not for showing, such as the configuration a flow starts with. A command
-     * that runs others has them as its [commands], with what the flow it runs has before and after them.
+     * that runs others has them as its [commands], which one that runs no others has none of, with what the
+     * flow it runs has before and after them, [onStart] and [onComplete], when it has such.
      */
     class Command(
         val id: String,
         val text: String,
         val yaml: String?,
         val hidden: Boolean,
-        val onStart: List<Command>,
-        val commands: List<Command>,
-        val onComplete: List<Command>,
+        val onStart: List<Command>?,
+        val commands: List<Command>?,
+        val onComplete: List<Command>?,
     )
 
     enum class Status { PENDING, RUNNING, COMPLETED, FAILED, WARNED, SKIPPED }
 
+    /** Something worth telling about a command. Its [level] is `info` or `warning`, or `none` once it no longer holds. */
     class Insight(val level: String, val message: String)
 
     /**
@@ -130,9 +132,9 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
         /** The flow a `flow` event tells of. */
         fun flow(data: JsonObject): Flow = Flow(
             name = data.text("name").orEmpty(),
-            onStart = data.commands("on_start"),
-            commands = data.commands("commands"),
-            onComplete = data.commands("on_complete"),
+            onStart = data.commands("on_start").orEmpty(),
+            commands = data.commands("commands").orEmpty(),
+            onComplete = data.commands("on_complete").orEmpty(),
         )
 
         /** What a `command` event tells of, or null when it names no command. */
@@ -151,8 +153,8 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
             )
         }
 
-        private fun JsonObject.commands(key: String): List<Command> =
-            (this[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { command ->
+        private fun JsonObject.commands(key: String): List<Command>? =
+            (this[key] as? JsonArray)?.filterIsInstance<JsonObject>()?.map { command ->
                 Command(
                     id = command.text("id").orEmpty(),
                     text = command.text("text").orEmpty(),

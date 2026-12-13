@@ -17,9 +17,13 @@ import maestro.cli.promotion.CloudPromotion
 import maestro.cli.report.ReporterFactory
 import maestro.cli.runner.ShardPlan
 import maestro.cli.runner.TestDevices
+import maestro.cli.runner.TestFlow
 import maestro.cli.runner.TestOutput
 import maestro.cli.runner.TestSuite
+import maestro.cli.runner.resultview.AnsiResultView
+import maestro.cli.runner.resultview.PlainTextResultView
 import maestro.cli.util.PrintUtils
+import maestro.cli.view.AnsiOutput
 import maestro.cli.view.box
 import maestro.utils.isSingleFile
 import okio.sink
@@ -32,14 +36,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.io.path.absolutePathString
 
 /**
  * `maestro test`: runs flows on the devices of this machine.
  *
- * Flows that are run as a suite, which is more than one flow, or one that a report is wanted of, are run by
- * the client: it asks an engine which flows there are, runs them one after another through the engine's API,
- * on each device with an engine of its own, and says how they went. One flow on its own is run by the engine,
- * with the view of its commands that the engine draws ([runsOneFlow]).
+ * The client runs them: it asks an engine which flows there are, and runs them one at a time through the
+ * engine's API. More than one flow, or one that a report is wanted of, is a suite: the flows run one after
+ * another, on each device with an engine of its own, and the client says how each went. One flow on its own
+ * ([runsOneFlow]) has its commands shown as they run. Only a flow that is run again each time it changes
+ * ([runsContinuously]) is still handed to the engine.
  */
 @CommandLine.Command(
     name = "test",
@@ -193,12 +199,14 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
     var driverHostPort: Int? = null
 
     /**
-     * Whether what was asked for is run as one flow, by the engine, rather than as a suite: one file, no
-     * report, and not the same file on every device.
+     * Whether what was asked for is run as one flow, with its commands shown as they run, rather than as a
+     * suite: one file, no report, and not the same file on every device.
      */
     fun runsOneFlow(): Boolean = flowFiles.isSingleFile && format == ReportFormat.NOOP && (shardAll ?: 1) <= 1
 
-    /** Runs the flows as a suite. */
+    /** Whether the flow is run again each time it changes, which is still the engine's to do. */
+    fun runsContinuously(): Boolean = continuous && runsOneFlow()
+
     override fun call(): Int {
         if (shardSplit != null && shardAll != null) {
             throw CliError("Options --shard-split and --shard-all are mutually exclusive.")
@@ -232,7 +240,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         }
 
         try {
-            return runSuite(output, ::newEngine)
+            return run(output, ::newEngine)
         } catch (e: Throwable) {
             // The run was cut short, and what failed is the engines going away. This process ends with them,
             // with nothing more to say.
@@ -244,7 +252,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
     }
 
     /** Runs the flows on engines that [newEngine] starts, and returns the exit code. */
-    private fun runSuite(output: TestOutput, newEngine: () -> EngineApi): Int {
+    private fun run(output: TestOutput, newEngine: () -> EngineApi): Int {
         val first = newEngine()
         val plan = asking {
             FlowPlan.ask(
@@ -277,6 +285,9 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         shards.notice?.let { PrintUtils.info(it) }
         if (shards.flowCount > 5) CloudPromotion.fasterResults()
 
+        val options = engineOptions(plan, folder)
+        if (runsOneFlow()) return runFlow(first, devices.first(), plan.flows.first(), options, folder)
+
         if (continuous) {
             throw CommandLine.ParameterException(
                 commandSpec.commandLine(),
@@ -284,7 +295,6 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
             )
         }
 
-        val options = engineOptions(plan, folder)
         val sharded = shards.shards.size > 1
         val summaries = inParallel(shards.shards.mapIndexed { index, groups ->
             {
@@ -310,6 +320,24 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         // The analysis is Maestro Cloud's, which is the client's to ask.
         if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).use { it.analyze(folder) }
         return if (passed == total) 0 else 1
+    }
+
+    /** One flow on its own: its commands are shown as they run, and where its files are is said when it failed. */
+    private fun runFlow(engine: EngineApi, device: EngineDevice, flow: FlowPlan.Flow, options: JsonObject, folder: Path): Int {
+        val passed = TestFlow(engine, device, env, options, folder) {
+            if (AnsiOutput.ansiEnabled) AnsiResultView() else PlainTextResultView()
+        }.run(flow)
+
+        if (!passed) {
+            println()
+            println("==== Debug output (logs & screenshots) ====")
+            PrintUtils.message(folder.absolutePathString())
+        }
+        if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
+        if (!passed) CloudPromotion.debug()
+        // The analysis is Maestro Cloud's, which is the client's to ask.
+        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).use { it.analyze(folder) }
+        return if (passed) 0 else 1
     }
 
     /** What the engine says is wrong is the user's to read. */

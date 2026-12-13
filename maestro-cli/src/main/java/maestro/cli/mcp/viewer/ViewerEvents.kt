@@ -57,7 +57,7 @@ internal class ViewerEvents {
         if (command.yaml != null) {
             rows[command.id] = Row(nextCommandId.incrementAndGet().toString(), command.yaml, depth)
         }
-        command.commands.forEach { seed(rows, it, depth + 1) }
+        command.commands?.forEach { seed(rows, it, depth + 1) }
     }
 
     private fun command(event: EngineEvent): String? {

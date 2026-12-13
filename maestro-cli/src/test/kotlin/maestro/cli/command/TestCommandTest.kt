@@ -13,8 +13,8 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
- * `maestro test` with flows that run as a suite, which the client runs itself: it asks the engine which flows
- * there are and on which devices, and for one run after another. The engine is a fake one. See [ClientProcess].
+ * `maestro test`, which the client runs itself: it asks the engine which flows there are and on which devices,
+ * and for one run after another. The engine is a fake one. See [ClientProcess].
  */
 class TestCommandTest : ClientProcess() {
 
@@ -437,6 +437,140 @@ class TestCommandTest : ClientProcess() {
         // The run did not fail: it was stopped, and there is nothing to say about that.
         assertThat(clientErrors()).isEmpty()
         assertThat(said()).doesNotContain("[Failed]")
+    }
+
+    @Test
+    fun `one flow on its own has its commands shown as they run`() {
+        flows("flows", "a")
+
+        val client = test("flows/a.yaml", "-e", "GREETING=hi")
+
+        assertWithMessage(clientErrors()).that(client.exitCode).isEqualTo(0)
+        // What the engine has to say of a command once its scripts are evaluated comes after the command was
+        // printed, and what it runs besides the flow's commands is not printed at all.
+        assertThat(said()).isEqualTo(
+            """
+            Running on Fake Phone
+             > Flow A
+            Tap on Search... COMPLETED
+            Run flow...
+              Press back... COMPLETED
+            Run flow... COMPLETED
+
+            """.trimIndent()
+        )
+        assertThat(clientErrors()).isEmpty()
+        assertThat(engineAsked()).containsExactly("plan", "devices", "run").inOrder()
+        // The engine is asked through its API, and is not handed the command.
+        assertThat(engineStarted().arguments).containsExactly("--logs", run().toString()).inOrder()
+        val run = asked("run").single()
+        assertThat(run).contains("\"device\":\"fake-1\"")
+        assertThat(run).contains("\"artifacts\":${jsonText(run().resolve("A").toString())}")
+        assertThat(run).contains("\"GREETING\":\"hi\"")
+        assertThat(run).contains("\"MAESTRO_SHARD_ID\":\"1\",\"MAESTRO_SHARD_INDEX\":\"0\"")
+        assertThat(run).contains("\"ai_output\":${jsonText(run().toString())}")
+    }
+
+    @Test
+    fun `one flow that failed says why under its commands, and where its files are`() {
+        flows("flows", "failing-a")
+
+        val client = test("flows/failing-a.yaml")
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(said()).startsWith(
+            """
+            Running on Fake Phone
+             > Flow FAILING-A
+            Tap on Search... FAILED
+
+            Element not found: Search
+
+            Nothing on the screen reads Search
+
+            ==== Debug output (logs & screenshots) ====
+
+            ${run()}
+
+            """.trimIndent()
+        )
+        // Someone whose flow failed is told about the cloud, as they are after a suite.
+        assertThat(said()).contains("Debug tests faster by easy access to test recordings")
+        assertThat(clientErrors()).isEmpty()
+    }
+
+    @Test
+    fun `one flow that stopped for another reason than a command says the reason in full`() {
+        flows("flows", "crashing-a")
+
+        val client = test("flows/crashing-a.yaml")
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(said()).startsWith(
+            "Running on Fake Phone\n > Flow CRASHING-A\nTap on Search...TypeError: no such thing\n\tat a script\n\n" +
+                "==== Debug output (logs & screenshots) ====\n\n${run()}\n"
+        )
+        assertThat(clientErrors()).isEmpty()
+    }
+
+    @Test
+    fun `one flow that cannot be read is an error, with nothing of it to show`() {
+        flows("flows", "unreadable")
+
+        val client = test("flows/unreadable.yaml")
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(said()).isEqualTo("\n")
+        assertThat(clientErrors()).isEqualTo("> Config Section Required\n\n  A flow starts with its configuration\n")
+    }
+
+    @Test
+    fun `one flow is drawn over and over where the output can be drawn over`() {
+        flows("flows", "a")
+
+        val client = client("--ansi", "test", "flows/a.yaml", environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()))
+
+        assertWithMessage(clientErrors()).that(client.exitCode).isEqualTo(0)
+        // The output is a file, so that the codes that move the cursor are left out, and the frames follow each other.
+        val frames = said().split("Running on Fake Phone\n").map { frame -> frame.lines().map { it.trimEnd() }.filter { it.isNotEmpty() } }
+        assertThat(frames[1]).containsExactly(" ║", " ║  > Flow: A", " ║", " ║    🔲   Tap on Search", " ║    🔲   Run flow", " ║").inOrder()
+        assertThat(frames.last()).containsExactly(" ║", " ║  > Flow: A", " ║", " ║    ✅   Tap on Search, the first", " ║    ✅   Run flow", " ║").inOrder()
+        // What a command runs is shown while it runs.
+        assertThat(frames).contains(listOf(" ║", " ║  > Flow: A", " ║", " ║    ✅   Tap on Search, the first", " ║    ⏳   Run flow", " ║      ⏳   Press back", " ║"))
+    }
+
+    @Test
+    fun `one flow is reported as a run of one flow, and analysed when asked`() {
+        flows("flows", "failing-a")
+
+        PostHogStandIn().use { postHog ->
+            assertThat(test("flows/failing-a.yaml", postHog = postHog).exitCode).isEqualTo(1)
+
+            assertThat(postHog.events().map { it.name }).containsExactly("maestro_cli_command_run", "test_run_started", "test_run_finished")
+            assertThat(postHog.event("test_run_finished").properties).containsAtLeast("status", "ERROR")
+        }
+
+        PostHogStandIn().use { cloud ->
+            val kept = Files.createDirectories(dir.resolve("kept")).toRealPath()
+            Files.writeString(kept.resolve("maestro.log"), "a log")
+
+            val client = test("--analyze", "--api-url", cloud.url, "--api-key", "the-key", "--debug-output", kept.toString(), "--flatten-debug-output", "flows/failing-a.yaml")
+
+            assertThat(client.exitCode).isEqualTo(1)
+            assertThat(asked("run").last()).contains("\"analyze\":true")
+            assertThat(cloud.analyses().single().authorization).isEqualTo("Bearer the-key")
+            assertThat(said()).contains("The analysis is at file://${kept.resolve("insights-report.html")}")
+        }
+    }
+
+    @Test
+    fun `one flow that is run again as it changes is still the engine's to run`() {
+        flows("flows", "a")
+
+        val client = client("test", "--continuous", "flows/a.yaml", engine = "exit 5")
+
+        assertThat(client.exitCode).isEqualTo(5)
+        assertThat(engineStarted().arguments).containsExactly("test", "--continuous", "flows/a.yaml").inOrder()
     }
 
     /** How a suite's duration is printed: this one took next to no time. */

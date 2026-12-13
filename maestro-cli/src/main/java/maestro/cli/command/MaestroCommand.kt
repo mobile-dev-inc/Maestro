@@ -128,8 +128,8 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         val answered = CommandLine.executeHelpRequest(parsed)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
-            // Flows that run as a suite are run by the client, one at a time through the engine's API.
-            asked is TestCommand && !asked.runsOneFlow() -> {
+            // Flows are run by the client, one at a time through the engine's API.
+            asked is TestCommand && !asked.runsContinuously() -> {
                 ranHere = true
                 AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
                 val run = { CommandLine.RunLast().execute(parsed) }

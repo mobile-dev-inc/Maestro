@@ -143,8 +143,8 @@ public class FakeEngineApi {
     /**
      * Every flow is the same one: its configuration, a tap, and a flow it runs that goes back. Flows are told
      * apart by what they are called or hold, since this engine reads none of them: one with `failing` in it
-     * fails at the tap, one with `unreadable` in it cannot be read, and one with `waiting` in it starts and then
-     * waits for the test.
+     * fails at the tap, one with `crashing` in it stops there for a reason that is not the tap's, one with
+     * `unreadable` in it cannot be read, and one with `waiting` in it starts and then waits for the test.
      */
     private static void run(String id, String request) {
         String device = find(DEVICE, request);
@@ -197,6 +197,11 @@ public class FakeEngineApi {
             event(id, "command", "{\"id\":\"2\",\"status\":\"failed\",\"error\":\"Element not found: Search\",\"duration_ms\":5}");
             result(id, "{\"status\":\"failed\",\"duration_ms\":7,\"error\":{\"message\":\"Element not found: Search\","
                 + "\"command\":\"2\",\"hint\":\"Nothing on the screen reads Search\"}}");
+            return;
+        }
+        if (request.contains("crashing")) {
+            result(id, "{\"status\":\"failed\",\"duration_ms\":7,\"error\":{\"message\":\"TypeError: no such thing\","
+                + "\"detail\":\"TypeError: no such thing\\n\\tat a script\"}}");
             return;
         }
         event(id, "action", "{\"type\":\"tap\",\"status\":\"started\",\"point\":{\"x\":0.5,\"y\":0.25}}");
