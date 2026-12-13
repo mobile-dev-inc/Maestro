@@ -27,15 +27,6 @@ class EngineTest {
     }
 
     @Test
-    fun `reads which main class serves the engine API, when the engine has one`() {
-        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.cli.AppKt\napi-main-class=maestro.cli.ApiKt\n")
-        assertThat(Engine.load(dir).apiMainClass).isEqualTo("maestro.cli.ApiKt")
-
-        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.cli.AppKt\n")
-        assertThat(Engine.load(dir).apiMainClass).isNull()
-    }
-
-    @Test
     fun `the classpath is every jar in the directory`() {
         Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.cli.AppKt\n")
 

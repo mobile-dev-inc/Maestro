@@ -14,8 +14,8 @@ import kotlin.system.exitProcess
  * The engine API: what the maestro client asks of an engine to serve a command of its own, such as the MCP
  * server, `cloud` or `check-syntax`, where handing the whole invocation to the engine would not do.
  *
- * The client starts this as a process, named by `api-main-class` in `engine.properties`, and talks to it
- * over stdin and stdout, one JSON object a line:
+ * The client starts the engine with `api` as its first argument, and talks to it over stdin and stdout, one
+ * JSON object a line:
  *
  *     -> {"id": 1, "method": "hierarchy", "params": {"device": "emulator-5554"}}
  *     <- {"id": 1, "result": {"hierarchy": "..."}}
@@ -31,13 +31,13 @@ import kotlin.system.exitProcess
  * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
  *
  * What is this engine's own in them: `check_syntax` takes `format` among its `options`, `TEXT` or `JSON`
- * (see [CheckSyntaxMethod]), `hierarchy` answers with the compact JSON that the MCP server's
- * `inspect_screen` describes, and the `options` of the methods that work on a device say how it is
- * connected to (see [DeviceSessions]) and how a flow is run (see [RunMethod]).
+ * (see [CheckSyntaxMethod]), `hierarchy` has forms of its own for a screen (see [HierarchyMethod]), and the
+ * `options` of the methods that work on a device say how it is connected to (see [DeviceSessions]) and how a
+ * flow is run (see [RunMethod]).
  *
  * The client reports each run to analytics itself, and the engine reports nothing.
  */
-fun main(args: Array<String>) {
+internal fun serveEngineApi(args: List<String>) {
     // stdout carries the API and nothing else. Whatever prints from here on, this process's own notices or
     // a library's banner, goes to stderr, which the client leaves on the terminal.
     val channel = System.out

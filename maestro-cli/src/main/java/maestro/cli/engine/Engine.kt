@@ -17,8 +17,6 @@ internal class Engine(
     val mainClass: String,
     /** The JVM options the engine is always started with, ahead of any the user adds. */
     val jvmArgs: List<String>,
-    /** The main class that serves the engine's API, for the commands the client runs itself. See [EngineApi]. */
-    val apiMainClass: String? = null,
 ) {
 
     class NotInstalled(dir: Path) : Exception(
@@ -39,7 +37,6 @@ internal class Engine(
                 classpath = dir.toString() + File.separator + "*",
                 mainClass = properties.getProperty("main-class") ?: throw NotInstalled(dir),
                 jvmArgs = properties.getProperty("jvm-args").orEmpty().split(' ').filter { it.isNotEmpty() },
-                apiMainClass = properties.getProperty("api-main-class"),
             )
         }
     }

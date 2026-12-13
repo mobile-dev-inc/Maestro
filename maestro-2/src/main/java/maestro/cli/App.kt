@@ -24,6 +24,7 @@ import maestro.cli.command.DriverCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.cli.command.StartDeviceCommand
+import maestro.cli.engineapi.serveEngineApi
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import picocli.CommandLine
@@ -33,7 +34,8 @@ import java.util.*
 import kotlin.system.exitProcess
 
 /**
- * The commands this engine runs, and the options that may come before one.
+ * The commands this engine runs, and the options that may come before one. Started with `api` in the place
+ * of a command, the engine serves the engine API instead: see [serveEngineApi].
  *
  * The maestro client defines the command line and hands a command here as it was typed, so each command is
  * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
@@ -97,6 +99,9 @@ private fun printVersion() {
 }
 
 fun main(args: Array<String>) {
+    // The client asks for the engine API with `api`, and then talks to this process instead of handing it a command.
+    if (args.firstOrNull() == "api") return serveEngineApi(args.drop(1))
+
     // Establish a consistent logging baseline for every command before any init
     // logging fires. Without this, commands that don't call TestDebugReporter.install()
     // fall back to log4j's default console-at-ERROR config and silently ignore the

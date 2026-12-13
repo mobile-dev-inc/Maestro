@@ -9,8 +9,8 @@ nowhere: the client holds that, command by command.
 
 ## How the two talk
 
-The client starts the engine as a process, the class that `api-main-class` names in the engine's
-`engine.properties`, and talks to it over its stdin and stdout, one JSON object a line:
+An engine is one program. The client starts it as a process with `api` as its first argument, and talks to
+it over its stdin and stdout, one JSON object a line:
 
     -> {"id": 1, "method": "screenshot", "params": {"device": "emulator-5554"}}
     <- {"id": 1, "result": {"png": "..."}}
@@ -200,7 +200,6 @@ from 0 to 1.
 ## Commands an engine runs whole
 
 Some commands are not asked for through the API. The client hands the invocation to the engine as it was
-typed: it starts the class that `main-class` names, with the user's arguments and the terminal, and exits
-with its exit code. `EngineCommand` marks them. The client still defines such a command, and prints its
+typed: it starts the engine with the user's arguments and the terminal, and exits with its exit code. `EngineCommand` marks them. The client still defines such a command, and prints its
 help; the engine declares it a second time to read its arguments, and `CommandDefinitionsTest` holds the two
 together.

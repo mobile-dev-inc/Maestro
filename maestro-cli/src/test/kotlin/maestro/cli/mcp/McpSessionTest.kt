@@ -64,7 +64,7 @@ class McpSessionTest {
         Files.createDirectories(engineDir)
         Files.writeString(
             engineDir.resolve("engine.properties"),
-            "main-class=${FakeEngine::class.java.name}\napi-main-class=${FakeEngineApi::class.java.name}\n",
+            "main-class=${FakeEngine::class.java.name}\n",
         )
         JarOutputStream(Files.newOutputStream(engineDir.resolve("fake-engine.jar"))).use { jar ->
             for (type in listOf(FakeEngine::class.java, FakeEngineApi::class.java)) {

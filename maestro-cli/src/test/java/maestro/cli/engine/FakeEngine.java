@@ -5,16 +5,24 @@ import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.Properties;
 
 /**
- * Stands in for an engine in ClientProcessTest. It writes down how it was started, then does what
- * FAKE_ENGINE_ACTION says: an action, and after a space what the action is given. One class of plain Java, so
+ * Stands in for an engine in ClientProcessTest. Started for its API, it is FakeEngineApi. Started with a
+ * command, it writes down how it was started, then does what FAKE_ENGINE_ACTION says: an action, and after a
+ * space what the action is given. One class of plain Java, so
  * that the test can pack it into a jar of its own.
  */
 public class FakeEngine extends Thread {
 
     public static void main(String[] args) throws Exception {
+        // An engine is one program: started with "api" in the place of a command, it serves its API.
+        if (args.length > 0 && args[0].equals("api")) {
+            FakeEngineApi.main(Arrays.copyOfRange(args, 1, args.length));
+            return;
+        }
+
         String report = System.getenv("FAKE_ENGINE_REPORT");
         if (report != null) {
             Properties started = new Properties();

@@ -40,7 +40,7 @@ abstract class ClientProcess {
         Files.createDirectories(engineDir)
         Files.writeString(
             engineDir.resolve("engine.properties"),
-            "main-class=${FakeEngine::class.java.name}\napi-main-class=${FakeEngineApi::class.java.name}\njvm-args=-Dengine.default=yes\n",
+            "main-class=${FakeEngine::class.java.name}\njvm-args=-Dengine.default=yes\n",
         )
         JarOutputStream(Files.newOutputStream(engineDir.resolve("fake-engine.jar"))).use { jar ->
             for (type in listOf(FakeEngine::class.java, FakeEngineApi::class.java)) {

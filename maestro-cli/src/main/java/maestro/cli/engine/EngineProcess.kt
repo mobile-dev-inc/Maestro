@@ -1,6 +1,5 @@
 package maestro.cli.engine
 
-import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -18,11 +17,11 @@ internal class EngineProcess(
     private val javaHome: Path = Paths.get(System.getProperty("java.home")),
 ) {
 
-    fun command(arguments: List<String>, mainClass: String = engine.mainClass): List<String> {
+    fun command(arguments: List<String>): List<String> {
         val java = javaHome.resolve("bin").resolve(if (windows) "java.exe" else "java").toString()
         val rest = engine.jvmArgs +
             JvmOptions.fromEnvironment(environment, windows) +
-            listOf("-classpath", engine.classpath, mainClass) +
+            listOf("-classpath", engine.classpath, engine.mainClass) +
             arguments
         return listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest
     }
@@ -41,7 +40,8 @@ internal class EngineProcess(
     }
 
     /**
-     * Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr.
+     * Starts the engine for its API, which it serves when `api` is its first argument. What the engine prints
+     * for a person to read still goes to this process's stderr.
      *
      * [logs] is a folder for the engine to keep its log in, and [verbose] has it print the log as well.
      */
@@ -51,13 +51,17 @@ internal class EngineProcess(
             .start()
 
     fun apiCommand(logs: Path? = null, verbose: Boolean = false): List<String> {
-        val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
         val arguments = listOfNotNull("--logs".takeIf { logs != null }, logs?.toAbsolutePath()?.toString(), "--verbose".takeIf { verbose })
-        return command(arguments, mainClass)
+        return command(listOf(API_MODE) + arguments)
     }
 
     @Volatile
     private var stopping = false
+
+    companion object {
+        /** What an engine is started with, in the place of a command, to serve its API. */
+        const val API_MODE = "api"
+    }
 
     /**
      * Runs when this process is told to stop while the engine is still going.
