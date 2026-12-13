@@ -15,7 +15,6 @@ import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.add
 import maestro.cli.analytics.PostHogStandIn
 import maestro.cli.cloud.writeIosApp
-import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
 import org.junit.jupiter.api.AfterEach
@@ -64,15 +63,13 @@ class McpSessionTest {
         Files.createDirectories(engineDir)
         Files.writeString(
             engineDir.resolve("engine.properties"),
-            "main-class=${FakeEngine::class.java.name}\n",
+            "main-class=${FakeEngineApi::class.java.name}\n",
         )
         JarOutputStream(Files.newOutputStream(engineDir.resolve("fake-engine.jar"))).use { jar ->
-            for (type in listOf(FakeEngine::class.java, FakeEngineApi::class.java)) {
-                val classFile = type.name.replace('.', '/') + ".class"
-                jar.putNextEntry(JarEntry(classFile))
-                type.classLoader.getResourceAsStream(classFile)!!.use { it.copyTo(jar) }
-                jar.closeEntry()
-            }
+            val classFile = FakeEngineApi::class.java.name.replace('.', '/') + ".class"
+            jar.putNextEntry(JarEntry(classFile))
+            FakeEngineApi::class.java.classLoader.getResourceAsStream(classFile)!!.use { it.copyTo(jar) }
+            jar.closeEntry()
         }
     }
 

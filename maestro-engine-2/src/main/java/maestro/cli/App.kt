@@ -20,7 +20,6 @@
 package maestro.cli
 
 import maestro.MaestroException
-import maestro.cli.command.RecordCommand
 import maestro.engine.api.serveEngineApi
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
@@ -31,21 +30,11 @@ import java.util.*
 import kotlin.system.exitProcess
 
 /**
- * The commands this engine runs, and the options that may come before one. Started with `api` in the place
- * of a command, the engine serves the engine API instead: see [serveEngineApi].
- *
- * The maestro client defines the command line and hands a command here as it was typed, so each command is
- * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
- * the client's. The client answers `--help` and `--version` itself, and has commands of its own that are
- * not here: `test`, `hierarchy`, `mcp`, and those that talk to Maestro Cloud. It also reports each run to analytics, and checks
- * for a newer Maestro.
+ * The options that may come before a command. This engine has no commands left: the maestro client runs
+ * them all, and asks the engine for its part through the engine API, which the engine serves when started
+ * with `api` in the place of a command: see [serveEngineApi].
  */
-@Command(
-    name = "maestro",
-    subcommands = [
-        RecordCommand::class,
-    ]
-)
+@Command(name = "maestro")
 class App {
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null

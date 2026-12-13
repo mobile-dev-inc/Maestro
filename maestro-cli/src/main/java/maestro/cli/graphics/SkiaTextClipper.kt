@@ -13,7 +13,7 @@ import org.jetbrains.skia.paragraph.RectWidthMode
 import org.jetbrains.skia.paragraph.TextStyle
 import kotlin.math.min
 
-class SkiaTextClipper {
+internal class SkiaTextClipper {
 
     // Built once: a FontCollection caches font lookups, and building one per frame repeats the
     // system font search every frame.

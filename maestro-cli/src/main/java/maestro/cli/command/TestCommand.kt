@@ -11,7 +11,7 @@ import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.EngineDevice
 import maestro.cli.engine.EngineOnly
 import maestro.cli.engine.FlowPlan
-import maestro.cli.engine.dieOfInterrupt
+import maestro.cli.engine.withEngines
 import maestro.cli.insights.TestAnalysis
 import maestro.cli.model.TestExecutionSummary
 import maestro.cli.promotion.CloudPromotion
@@ -37,7 +37,6 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.absolutePathString
 
 /**
@@ -233,28 +232,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int> {
         val engines = CopyOnWriteArrayList<EngineApi>()
         // Each engine keeps its log with the files of the run, and prints it as well when asked to.
         fun newEngine(): EngineApi = EngineApi(engine, output.logs, parent?.verbose == true).also { engines += it }
-        // Whether this process is ending: then the engines go away under the run, which is no failure of it.
-        val leaving = AtomicBoolean()
-        Runtime.getRuntime().addShutdownHook(Thread({ leaving.set(true) }, "leaving"))
-        // An interrupt ends this process as it ends one that does not handle it, once the engines have closed
-        // their devices: a shell then stops the loop it runs maestro in.
-        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
-            dieOfInterrupt(after = {
-                leaving.set(true)
-                engines.forEach { it.close() }
-            })
-        }
-
-        try {
-            return run(output, ::newEngine, leaving::get)
-        } catch (e: Throwable) {
-            // The run was cut short, and what failed is the engines going away. This process ends with them,
-            // with nothing more to say.
-            while (leaving.get()) Thread.sleep(Long.MAX_VALUE)
-            throw e
-        } finally {
-            engines.forEach { it.close() }
-        }
+        return withEngines(close = { engines.forEach { it.close() } }) { leaving -> run(output, ::newEngine, leaving) }
     }
 
     /** Runs the flows on engines that [newEngine] starts, and returns the exit code. [leaving] says whether this process is ending. */

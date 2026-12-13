@@ -7,6 +7,8 @@ import maestro.cli.engine.FlowRun
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.time.Instant
+import java.util.Base64
 
 /** What the two views print of a flow, given what an engine says of it as it runs. */
 class ResultViewTest {
@@ -198,6 +200,35 @@ class ResultViewTest {
     }
 
     private fun progress() = FlowProgress(FlowRun.flow(Json.parseToJsonElement(flow).jsonObject), "Fake Phone")
+
+    @Test
+    fun `each screen that is drawn is kept for a video, where one is made`() {
+        val recorder = FrameRecorder()
+
+        val printed = printed { show(AnsiResultView(frameRecorder = recorder), passing.take(3)) }
+
+        // The flow as it starts, and each time the engine said something of one of its commands.
+        val screens = recorder.screens()
+        assertThat(screens).hasSize(4)
+        assertThat(screens.last()).contains("Run script")
+        // What is kept is what was drawn.
+        screens.forEach { assertThat(printed).contains(it) }
+    }
+
+    @Test
+    fun `a view that draws for the video only prints nothing`() {
+        val recorder = FrameRecorder()
+
+        val printed = printed { show(AnsiResultView(frameRecorder = recorder, printToTerminal = false), passing) }
+
+        assertThat(printed).isEmpty()
+        // The commands as a terminal that can be drawn over shows them, whatever this one can do.
+        assertThat(recorder.screens().last()).contains("✅")
+        assertThat(recorder.screens().last()).contains("Tap on Pay")
+    }
+
+    private fun FrameRecorder.screens(): List<String> =
+        getFrames(startedAt = Instant.EPOCH).map { String(Base64.getDecoder().decode(it.content), Charsets.UTF_8) }
 
     private fun update(json: String) = FlowRun.update(Json.parseToJsonElement(json).jsonObject)!!
 

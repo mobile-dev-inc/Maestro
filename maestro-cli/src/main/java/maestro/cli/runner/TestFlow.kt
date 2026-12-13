@@ -27,9 +27,15 @@ internal class TestFlow(
     private val options: JsonObject,
     /** Where the files of the run go. The flow gets a folder of its own in it. */
     private val folder: Path,
+    /** A file to have the screen of the device recorded to while the flow runs. */
+    private val recording: Path? = null,
     /** Makes what shows the flow, once there is a flow to show. */
     private val newView: () -> ResultView,
 ) {
+
+    /** The recording of the screen during the flow that ran last, when one was asked for and made. */
+    var recorded: FlowRun.Recording? = null
+        private set
 
     /**
      * Whether the flow passed. What went wrong with one that did not is said under its commands.
@@ -49,6 +55,7 @@ internal class TestFlow(
                     env = FlowEnv.forShard(FlowEnv.withShell(env), shardIndex = null),
                     artifacts = TestOutput.flowFolder(folder, flow.name, shardIndex = null),
                     options = options,
+                    recording = recording,
                 ),
                 object : FlowRun.Listener {
                     override fun onFlow(flow: FlowRun.Flow) {
@@ -67,6 +74,7 @@ internal class TestFlow(
         } catch (e: EngineApiException) {
             throw CliError(e.message.orEmpty())
         }
+        recorded = run.recording
         if (run.passed) return true
 
         val error = run.error

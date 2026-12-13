@@ -11,13 +11,17 @@ import org.jline.jansi.Ansi
 internal class AnsiResultView(
     /** A line under the commands that says what the user may do, when there is such a thing. */
     private val prompt: String? = null,
+    /** Keeps each screen that is drawn, for a video of the run. */
+    private val frameRecorder: FrameRecorder? = null,
+    /** False draws for the recorder only, where the terminal shows the flow another way. */
+    private val printToTerminal: Boolean = true,
 ) : ResultView {
 
     // The screen last printed, so the next one can blank it out first.
     private var previousFrame: String? = null
 
     init {
-        println(Ansi.ansi().eraseScreen())
+        if (printToTerminal) println(Ansi.ansi().eraseScreen())
     }
 
     override fun setState(state: UiState) {
@@ -187,11 +191,13 @@ internal class AnsiResultView(
     }
 
     private fun renderFrame(block: Ansi.() -> Any) {
-        printFrame(StringBuilder().apply {
+        val frame = StringBuilder().apply {
             val ansi = Ansi().cursor(0, 0)
             ansi.block()
             append(ansi)
-        }.toString())
+        }.toString()
+        frameRecorder?.record(frame)
+        if (printToTerminal) printFrame(frame)
     }
 
     private fun printFrame(frame: String) {

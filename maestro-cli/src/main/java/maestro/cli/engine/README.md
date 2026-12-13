@@ -4,8 +4,9 @@ The `maestro` client defines the command line and talks to people, to Maestro Cl
 engine knows flows and devices: it reads flows, finds devices and runs the one on the other. This is what the
 client asks of an engine, and so what an engine has to answer to be put behind the client.
 
-An engine knows nothing of the cloud, of analytics, of reports or of the terminal. It says what it supports
-nowhere: the client holds that, command by command and option by option. See "What only some engines have".
+An engine knows nothing of the cloud, of analytics, of reports or of the terminal, and has no command line
+of its own: the API is the only way into it. It says what it supports nowhere: the client holds that, command
+by command and option by option. See "What only some engines have".
 
 ## How the two talk
 
@@ -198,7 +199,7 @@ from 0 to 1.
 `connected` says that the engine has connected to a device: its `device_id`, `platform` and `type`, as
 `devices` gives them.
 
-## Methods not every engine has
+## What not every engine has
 
 No engine has to have these. The client knows which engines do, and asks no other: see "What only some
 engines have".
@@ -236,22 +237,20 @@ One of `text` and `id` is required, and an element has to match both when both a
 
 Answers `elements`, a list. What an element is made of is the engine's own: the client prints each as JSON.
 
-## Commands an engine runs whole
+### A `recording` of `run`
 
-Some commands are not asked for through the API. The client hands the invocation to the engine as it was
-typed: it starts the engine with the user's arguments and the terminal, and exits with its exit code.
-`EngineCommand` marks them. The client still defines such a command, and prints its help; the engine
-declares it a second time to read its arguments, and `CommandDefinitionsTest` holds the two together.
-
-No engine has to run commands whole. The methods above are all that is asked of every engine.
+`run` takes `recording`, a file to record the screen of the device to, from before the flow starts until
+it has ended. The file is whole by the time the run is answered, and the answer has a `recording` too:
+`started_at`, when the recording began, in milliseconds since 1970, and `duration_ms`, how long it went on.
+A flow that failed was recorded all the same. A recording that cannot be made is an error of the request.
 
 ## What only some engines have
 
-The command line is one, whichever engine is behind it, and holds more than every engine has: the commands an
-engine runs whole, the commands that take a method not every engine has, and options that mean something to
-one engine only, which the client passes on among the `options` of a method without reading them. Each of
-these is marked with the engines that have it (`EngineOnly`). What is not marked is asked of every engine, or
-is the client's own to do.
+The command line is one, whichever engine is behind it, and holds more than every engine has: the commands
+that take what not every engine has, a method or a part of one, and options that mean something to one engine
+only, which the client passes on among the `options` of a method without reading them. Each of these is
+marked with the engines that have it (`EngineOnly`). What is not marked is asked of every engine, or is the
+client's own to do.
 
 The client turns down a command or an option that the engine in use does not have, before it starts the
 engine. `EngineSupportTest` lists what is marked.

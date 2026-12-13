@@ -21,10 +21,13 @@ import maestro.orchestra.util.Env.withDefaultEnvVars
 import maestro.orchestra.util.Env.withEnv
 import maestro.orchestra.yaml.YamlCommandReader
 import maestro.utils.TempFileHandler
+import okio.sink
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -35,6 +38,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * engine adds what it knows of the run itself, such as `MAESTRO_FILENAME`. `artifacts` is a folder for the
  * files the run leaves. Without it, it leaves none. Which flows run, on which devices and in what order is
  * not this engine's to know: it is asked for one flow on one device.
+ *
+ * `recording` is a file to record the screen of the device to, from before the flow starts until it has
+ * ended. The answer then has a `recording`: `started_at`, when it began, in milliseconds since 1970, and
+ * `duration_ms`, how long it went on. A recording that cannot be made fails the request.
  *
  * It answers `status`, `passed` or `failed`, and `duration_ms`. A flow that failed has an `error`:
  * - `message`: what went wrong, in a line or a few.
@@ -65,6 +72,7 @@ internal object RunMethod {
         val yaml = params.string("yaml")
         if ((flow == null) == (yaml == null)) throw EngineApiError("One of `flow` and `yaml` is required")
         val options = params["options"] as? JsonObject ?: JsonObject(emptyMap())
+        val recording = params.optionalFile("recording")
         val run = Run(
             env = params.stringMap("env"),
             artifacts = params.optionalFile("artifacts")?.toPath(),
@@ -76,10 +84,30 @@ internal object RunMethod {
         TempFileHandler().use { temp ->
             val flowFile = flow ?: temp.createTempFile("maestro-flow", ".yaml").also { it.writeText(yaml.orEmpty()) }
             return try {
-                sessions.withSession(deviceId, options) { session -> run.of(flowFile, session) }
+                sessions.withSession(deviceId, options) { session ->
+                    if (recording == null) run.of(flowFile, session) else recorded(session, recording) { run.of(flowFile, session) }
+                }
             } catch (e: Exception) {
                 throw EngineApiError(e.message ?: e.toString())
             }
+        }
+    }
+
+    /** Records the screen of the device to [file] while [flow] runs, and adds to its answer when that was. */
+    private fun recorded(session: DeviceSessions.Session, file: File, flow: () -> JsonObject): JsonObject {
+        file.sink().use { out ->
+            val recording = runBlocking { session.maestro.startScreenRecording(out) }
+                ?: throw EngineApiError("Screen recording is already in progress on this device session")
+            val startedAt = recording.startedAt
+            var stoppedAt = startedAt
+            // Stopping takes its time, which is none of the recording's.
+            val answer = recording.use { flow().also { stoppedAt = Instant.now() } }
+            return JsonObject(
+                answer + ("recording" to buildJsonObject {
+                    put("started_at", startedAt.toEpochMilli())
+                    put("duration_ms", Duration.between(startedAt, stoppedAt).toMillis())
+                })
+            )
         }
     }
 

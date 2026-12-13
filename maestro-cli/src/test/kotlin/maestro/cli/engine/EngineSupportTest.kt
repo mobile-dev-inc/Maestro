@@ -1,7 +1,6 @@
 package maestro.cli.engine
 
 import com.google.common.truth.Truth.assertThat
-import maestro.cli.command.EngineCommand
 import maestro.cli.command.maestroCommandLine
 import org.junit.jupiter.api.Test
 import picocli.CommandLine
@@ -25,24 +24,17 @@ class EngineSupportTest {
             .map { it.longestName() }
             .sorted()
 
-    @Test
-    fun `a command that is handed to an engine whole is marked with the engines that run it`() {
-        val whole = maestroCommandLine(maestro2).subcommands.values.filter { it.getCommand<Any>() is EngineCommand }
-
-        assertThat(whole.map { it.commandName }).containsExactly("record")
-        for (command in whole) {
-            assertThat(command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java)?.engines?.toList())
-                .containsExactly(Engine.MAESTRO_2)
-        }
-    }
-
-    /** A command the client runs that takes a method only some engines have. A new one belongs here, and gets the mark. */
+    /** A command that takes of an engine what only some engines have. A new one belongs here, and gets the mark. */
     @Test
     fun `the commands that only some engines have are the ones listed here`() {
         val marked = maestroCommandLine(maestro2).subcommands.values
             .filter { it.getCommand<Any>().javaClass.isAnnotationPresent(EngineOnly::class.java) }
 
         assertThat(marked.map { it.commandName }).containsExactly("record", "query", "start-device")
+        for (command in marked) {
+            assertThat(command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java)?.engines?.toList())
+                .containsExactly(Engine.MAESTRO_2)
+        }
     }
 
     /**
@@ -52,7 +44,7 @@ class EngineSupportTest {
     @Test
     fun `the options that only some engines have are the ones listed here`() {
         val maestro = maestroCommandLine(maestro2)
-        val commands = mapOf("maestro" to maestro) + maestro.subcommands.filterValues { it.getCommand<Any>() !is EngineCommand }
+        val commands = mapOf("maestro" to maestro) + maestro.subcommands
 
         assertThat(commands.mapValues { marked(it.value) }.filterValues { it.isNotEmpty() }).containsExactly(
             "maestro", listOf("--driver-host-port", "--host", "--port"),

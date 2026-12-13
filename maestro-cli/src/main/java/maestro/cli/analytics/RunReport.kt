@@ -10,9 +10,8 @@ import java.util.concurrent.TimeUnit
  * long it took and whether it succeeded.
  *
  * An engine reports nothing about what it runs. These events are about the whole command, from its start to
- * its end, and say of the outcome what the exit code says, whether the engine ran the command whole or the
- * client ran it through the engine's API. They do not say how many flows ran on how many devices, nor why a
- * run failed.
+ * its end, and say of the outcome what the exit code says. They do not say how many flows ran on how many
+ * devices, nor why a run failed.
  *
  * Nor do they name the platform of the device. Every event carries a `platform` already, the operating system
  * maestro runs on (see [SuperProperties]), and an event's own property of that name never got past it.

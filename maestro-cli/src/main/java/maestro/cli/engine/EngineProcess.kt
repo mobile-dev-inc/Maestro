@@ -4,10 +4,8 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * Starts an engine as a child JVM, in the same directory and environment as this process.
- *
- * [run] gives it this process's place at the terminal: it reads and writes the same stdin, stdout and stderr,
- * and its exit code is handed back. [startApi] keeps its stdin and stdout for talking to it. See [EngineApi].
+ * Starts an engine as a child JVM, in the same directory and environment as this process, to serve its API:
+ * its stdin and stdout are kept for talking to it. See [EngineApi].
  */
 internal class EngineProcess(
     private val engine: Engine,
@@ -27,19 +25,6 @@ internal class EngineProcess(
     }
 
     /**
-     * Runs the engine and returns its exit code. It does not return once this process has been told to stop:
-     * then the run was cut short, and this process ends with the engine, with nothing more to do or to say.
-     */
-    fun run(arguments: List<String>): Int {
-        val process = ProcessBuilder(command(arguments)).inheritIO().start()
-        Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
-        if (!windows) dieOfInterrupt(after = { stop(process) })
-        val exitCode = process.waitFor()
-        while (stopping) Thread.sleep(Long.MAX_VALUE)
-        return exitCode
-    }
-
-    /**
      * Starts the engine for its API, which it serves when `api` is its first argument. What the engine prints
      * for a person to read still goes to this process's stderr.
      *
@@ -55,28 +40,8 @@ internal class EngineProcess(
         return command(listOf(API_MODE) + arguments)
     }
 
-    @Volatile
-    private var stopping = false
-
     companion object {
         /** What an engine is started with, in the place of a command, to serve its API. */
         const val API_MODE = "api"
-    }
-
-    /**
-     * Runs when this process is told to stop while the engine is still going.
-     *
-     * A Ctrl-C needs no passing on: the terminal sends it to both processes. A signal sent to this process
-     * alone does, or the engine would run on with nothing in front of it. Either way this process stays until
-     * the engine has finished shutting down, so that whoever started `maestro` does not get control back while
-     * the engine is still closing its session and writing its last output.
-     */
-    private fun stop(process: Process) {
-        stopping = true
-        if (!process.isAlive) return
-        // On Windows destroy() does not ask, it kills, and the engine would lose its own shutdown. What stops a
-        // console process there is a console event, and the engine has had the same one.
-        if (!windows) process.destroy()
-        process.waitFor()
     }
 }

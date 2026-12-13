@@ -10,10 +10,10 @@ import kotlin.system.exitProcess
 /**
  * The `maestro` command.
  *
- * The client defines the command line, and answers what takes no engine: help, the version, a command it does
- * not know, and commands such as `login`. It runs `mcp` and a suite of flows itself, asking the engine for the
- * work on devices. Every other command goes, as it was typed, to the Maestro 2 engine that is installed with
- * it, and the engine's exit code becomes this process's. Whichever it is, the client reports the run to analytics and checks for a newer Maestro.
+ * The client defines the command line and runs every command. What takes no engine it answers alone: help,
+ * the version, a command it does not know, and commands such as `login`. For the work on devices and flows
+ * it asks the Maestro 2 engine that is installed with it, through the engine's API. Whatever the command,
+ * the client reports the run to analytics and checks for a newer Maestro.
  */
 fun main(args: Array<String>) {
     JvmOptions.takeSystemProperties()

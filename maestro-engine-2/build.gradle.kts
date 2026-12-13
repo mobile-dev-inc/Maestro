@@ -56,17 +56,9 @@ dependencies {
     implementation(libs.jackson.dataformat.yaml)
     implementation(libs.jansi)
     implementation(libs.jansinative)
-    implementation(libs.jcodec)
-    implementation(libs.jcodec.awt)
     implementation(libs.commons.codec)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.html)
-    implementation(libs.skiko.macos.arm64)
-    implementation(libs.skiko.macos.x64)
-    implementation(libs.skiko.linux.arm64)
-    implementation(libs.skiko.linux.x64)
-    implementation(libs.skiko.windows.arm64)
-    implementation(libs.skiko.windows.x64)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.logging.sl4j)
     implementation(libs.logging.api)
@@ -114,11 +106,6 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
-
-    // The commands as the client defines them, which CommandDefinitionsTest holds this engine's own to.
-    val commandDefinitions = rootProject.layout.projectDirectory.dir("maestro-cli/src/test/resources/commands")
-    inputs.dir(commandDefinitions).withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("maestro.commandDefinitions", commandDefinitions.asFile.path)
 }
 
 tasks.create("createProperties") {

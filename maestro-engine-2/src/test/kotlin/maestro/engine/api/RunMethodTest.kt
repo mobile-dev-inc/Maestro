@@ -211,4 +211,25 @@ class RunMethodTest {
 
         assertThat(connectedWith.map { it.toString() }).containsExactly("""{"reinstall_driver":false}""")
     }
+
+    @Test
+    fun `a run that is asked to records the screen while the flow runs, and says when`() {
+        val recording = dir.resolve("screen.mp4")
+        val before = System.currentTimeMillis()
+
+        val recorded = run { put("yaml", "appId: com.example.app\n---\n- back\n"); put("recording", recording.toString()) }
+        val failed = run { put("yaml", "not a flow"); put("recording", dir.resolve("other.mp4").toString()) }
+        val unrecorded = run { put("yaml", "appId: com.example.app\n---\n- back\n") }
+
+        assertThat(recorded.text("status")).isEqualTo("passed")
+        // What the device recorded is in the file by the time the run is answered.
+        assertThat(Files.readString(recording)).isEqualTo("Screen recording")
+        val said = recorded.getValue("recording").jsonObject
+        assertThat(said.getValue("started_at").jsonPrimitive.long).isAtLeast(before)
+        assertThat(said.getValue("duration_ms").jsonPrimitive.long).isAtLeast(0)
+        // A flow that failed was recorded all the same.
+        assertThat(failed.text("status")).isEqualTo("failed")
+        assertThat(failed).containsKey("recording")
+        assertThat(unrecorded).doesNotContainKey("recording")
+    }
 }

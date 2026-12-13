@@ -6,12 +6,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
@@ -24,9 +27,9 @@ import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 
 /**
- * Stands in for an engine's API in the client's tests. It answers each method with something fixed, and writes
- * down what it was started with and asked. One class of plain Java, with no JSON library, so that a test can
- * pack it into a jar of its own.
+ * Stands in for an engine in the client's tests. It answers each method of the API with something fixed, and
+ * writes down how it was started and what it was asked. One class of plain Java, with no JSON library, so that
+ * a test can pack it into a jar of its own.
  */
 public class FakeEngineApi {
 
@@ -37,6 +40,7 @@ public class FakeEngineApi {
     private static final Pattern FLOWS = Pattern.compile("\"flows\":\\[(.*?)\\](?=[,}])");
     private static final Pattern TEXT = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final Pattern FLOW = Pattern.compile("\"flow\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern RECORDING = Pattern.compile("\"recording\":\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private static PrintStream out;
 
@@ -47,6 +51,10 @@ public class FakeEngineApi {
             Files.createFile(Paths.get(args[1]));
             return;
         }
+        // An engine serves its API when "api" comes in the place of a command.
+        if (args.length > 0 && args[0].equals("api")) {
+            args = Arrays.copyOfRange(args, 1, args.length);
+        }
 
         String report = System.getenv("FAKE_ENGINE_REPORT");
         if (report != null) {
@@ -55,6 +63,7 @@ public class FakeEngineApi {
             for (int i = 0; i < args.length; i++) {
                 started.setProperty("arg." + i, args[i]);
             }
+            started.setProperty("jvm", String.join("\n", ManagementFactory.getRuntimeMXBean().getInputArguments()));
             started.setProperty("cwd", System.getProperty("user.dir"));
             try (OutputStream file = Files.newOutputStream(Paths.get(report))) {
                 started.store(file, null);
@@ -227,7 +236,29 @@ public class FakeEngineApi {
         commands(id, request);
     }
 
+    /**
+     * What a run answers besides how it went, when it was asked to record the screen: the recording the test
+     * made, FAKE_ENGINE_RECORDING, is by then in the file the request named, and began as the run did.
+     */
+    private static String recording(String request, long startedAt) {
+        String file = find(RECORDING, request);
+        if (file.isEmpty()) {
+            return "";
+        }
+        String recorded = System.getenv("FAKE_ENGINE_RECORDING");
+        if (recorded == null) {
+            return "";
+        }
+        try {
+            Files.copy(Paths.get(recorded), Paths.get(text(file)), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return ",\"recording\":{\"started_at\":" + startedAt + ",\"duration_ms\":" + (System.currentTimeMillis() - startedAt) + "}";
+    }
+
     private static void commands(String id, String request) {
+        long startedAt = System.currentTimeMillis();
         // What an engine runs besides the commands of the flow, it did not list with them.
         event(id, "command", "{\"id\":\"5\",\"text\":\"Define variables\",\"hidden\":true,\"status\":\"running\"}");
         event(id, "command", "{\"id\":\"5\",\"status\":\"completed\",\"duration_ms\":0}");
@@ -238,7 +269,7 @@ public class FakeEngineApi {
         if (request.contains("failing")) {
             event(id, "command", "{\"id\":\"2\",\"status\":\"failed\",\"error\":\"Element not found: Search\",\"duration_ms\":5}");
             result(id, "{\"status\":\"failed\",\"duration_ms\":7,\"error\":{\"message\":\"Element not found: Search\","
-                + "\"command\":\"2\",\"hint\":\"Nothing on the screen reads Search\"}}");
+                + "\"command\":\"2\",\"hint\":\"Nothing on the screen reads Search\"}" + recording(request, startedAt) + "}");
             return;
         }
         if (request.contains("crashing")) {
@@ -253,7 +284,7 @@ public class FakeEngineApi {
         event(id, "command", "{\"id\":\"4\",\"status\":\"running\"}");
         event(id, "command", "{\"id\":\"4\",\"status\":\"completed\",\"duration_ms\":1}");
         event(id, "command", "{\"id\":\"3\",\"status\":\"completed\",\"duration_ms\":2}");
-        result(id, "{\"status\":\"passed\",\"duration_ms\":9}");
+        result(id, "{\"status\":\"passed\",\"duration_ms\":9" + recording(request, startedAt) + "}");
     }
 
     /** A flow goes by the name of its file, in capitals: a name of its own, as a flow may declare one. */

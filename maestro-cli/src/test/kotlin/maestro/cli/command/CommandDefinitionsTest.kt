@@ -14,12 +14,8 @@ import java.nio.file.Paths
  * Holds the command line to what is recorded of it in `src/test/resources/commands`: for `maestro` and for
  * each of its commands, the help it prints and every option and parameter it takes.
  *
- * The files under `engine` are the commands an engine runs. The engine's own `CommandDefinitionsTest` holds
- * its declarations of those commands to the same files, which is what keeps the help the client prints true
- * of what the engine accepts.
- *
  * When a change to the command line is meant, record it by running this test with `MAESTRO_RECORD_COMMANDS=1`
- * set, and make the same change in the engine.
+ * set.
  */
 class CommandDefinitionsTest {
 
@@ -31,8 +27,7 @@ class CommandDefinitionsTest {
     private val commands: Map<Path, CommandLine> =
         mapOf(recorded.resolve("maestro.txt") to maestro) +
             maestro.subcommands.filterKeys { it != "generate-completion" }.map { (name, command) ->
-                val dir = if (command.getCommand<Any>() is EngineCommand) recorded.resolve("engine") else recorded
-                dir.resolve("$name.txt") to command
+                recorded.resolve("$name.txt") to command
             }
 
     @Test
@@ -46,7 +41,7 @@ class CommandDefinitionsTest {
 
             assertWithMessage(
                 "`${command.commandSpec.qualifiedName()}` is not as recorded in $file. If the change is meant, run this test " +
-                    "with MAESTRO_RECORD_COMMANDS=1 to record it, and make the same change in the engine"
+                    "with MAESTRO_RECORD_COMMANDS=1 to record it"
             ).that(description).isEqualTo(if (Files.exists(file)) Files.readString(file).replace("\r\n", "\n") else null)
         }
     }

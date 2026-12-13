@@ -7,7 +7,6 @@ import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.RunReport
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineOnly
-import maestro.cli.engine.EngineProcess
 import maestro.cli.engine.EngineSupport
 import maestro.cli.insights.AnalysisNotification
 import maestro.cli.update.Updates
@@ -22,7 +21,7 @@ import java.util.concurrent.Callable
 /**
  * The `maestro` command: the options that may come before a command. [maestroCommandLine] adds the commands.
  *
- * The command line is defined here, in the client, whichever engine ends up running a command: what the
+ * The command line is defined here, in the client, whichever engine does the work on devices: what the
  * commands are called, which options they take and what their help says.
  */
 @CommandLine.Command(name = "maestro")
@@ -64,15 +63,15 @@ internal class MaestroCommand {
 /**
  * `maestro` with every command it has, in the order its help lists them.
  *
- * [engine] is for the commands the client runs that ask an engine, through its API, for what only an engine
- * knows: `mcp` for what it does on devices, `cloud` for what it uploads, `check-syntax` for what is wrong with
- * a flow, `list-devices` for the devices there are, `test` for each flow of a suite.
+ * [engine] is for the commands that ask an engine, through its API, for what only an engine knows or does:
+ * `mcp` and `hierarchy` for what is on a device, `cloud` for what it uploads, `check-syntax` for what is wrong
+ * with a flow, `list-devices` for the devices there are, `test` and `record` for each flow they run.
  */
 internal fun maestroCommandLine(engine: Engine): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
         .addSubcommand(TestCommand(engine))
         .addSubcommand(CloudCommand(engine))
-        .addSubcommand(RecordCommand())
+        .addSubcommand(RecordCommand(engine))
         .addSubcommand(PrintHierarchyCommand(engine))
         .addSubcommand(QueryCommand(engine))
         .addSubcommand(DownloadSamplesCommand())
@@ -97,17 +96,13 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
 /**
  * Runs one invocation of `maestro` and returns its exit code.
  *
- * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
- * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
- * them. The client answers the rest: help and the version, a command line that names no command, the
- * completion script, the commands that ask an engine for part of their work through its API, such as `test`,
- * `mcp` and `cloud`, and the commands that need no engine, such as `login`.
+ * The client runs every command: help and the version, a command line that does not parse, the completion
+ * script, the commands that need no engine, such as `login`, and the commands that ask an engine for their
+ * work on devices and flows through its API, such as `test`, `mcp` and `cloud`.
  *
- * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
+ * Whatever the command, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
 internal fun runMaestro(engine: Engine, args: Array<String>): Int {
-    val arguments = args.toList()
-    val engineProcess = EngineProcess(engine)
     val commandLine = maestroCommandLine(engine)
     var versionAsked = false
     var reported = false
@@ -131,13 +126,9 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
             unsupported != null -> usageError(command, unsupported)
-            asked is EngineCommand -> {
-                val run = { engineProcess.run(arguments) }
-                RunReport.of(asked)?.around(run) ?: run()
-            }
-            // A command of the client's own, or no command at all, which is a usage error.
+            // A command, or no command at all, which is a usage error.
             else -> {
-                // What such a command prints is coloured by the engine's rule. An MCP server's stdout is not for colours.
+                // What a command prints is coloured where the user wants it. An MCP server's stdout is not for colours.
                 if (asked is Callable<*> && asked !is McpCommand) AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
                 val run = { CommandLine.RunLast().execute(parsed) }
                 RunReport.of(asked)?.around(run) ?: run()
@@ -149,15 +140,11 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     commandLine.setParameterExceptionHandler { ex, exArgs ->
         report(ex.commandLine)
         val unsupported = EngineSupport.unsupportedCommand(ex.commandLine, engine)
-        when {
-            unsupported != null -> usageError(ex.commandLine, unsupported)
-            ex.commandLine.getCommand<Any>() is EngineCommand -> engineProcess.run(arguments)
-            else -> reportUsageError.handleParseException(ex, exArgs)
-        }
+        if (unsupported != null) usageError(ex.commandLine, unsupported) else reportUsageError.handleParseException(ex, exArgs)
     }
 
     commandLine.setExecutionExceptionHandler { ex, cmd, _ ->
-        // An empty line on stdout, as the engine has before an error, unless stdout is an MCP server's.
+        // An empty line on stdout before an error, as there always was, unless stdout is an MCP server's.
         (if (cmd.getCommand<Any>() is McpCommand) System.err else System.out).println()
         cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
             .errors(CommandLine.Help.Ansi.Style.fg_red)

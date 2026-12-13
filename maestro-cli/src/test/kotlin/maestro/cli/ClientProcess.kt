@@ -1,7 +1,6 @@
 package maestro.cli
 
 import maestro.cli.analytics.PostHogStandIn
-import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
 import org.junit.jupiter.api.BeforeEach
@@ -15,8 +14,8 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
 /**
- * Runs the client as `maestro` runs it, a JVM of its own, in front of an engine that reports how it was started
- * and then does what the test's `engine` argument says.
+ * Runs the client as `maestro` runs it, a JVM of its own, in front of a fake engine, which reports how it was
+ * started and answers what it is asked with something fixed. See [FakeEngineApi].
  *
  * The client reaches none of the services a real run talks to. It checks for no update, has a home and a
  * saved state of the test's own, and sends analytics only where a test stands in for PostHog.
@@ -40,15 +39,13 @@ abstract class ClientProcess {
         Files.createDirectories(engineDir)
         Files.writeString(
             engineDir.resolve("engine.properties"),
-            "main-class=${FakeEngine::class.java.name}\njvm-args=-Dengine.default=yes\n",
+            "main-class=${FakeEngineApi::class.java.name}\njvm-args=-Dengine.default=yes\n",
         )
         JarOutputStream(Files.newOutputStream(engineDir.resolve("fake-engine.jar"))).use { jar ->
-            for (type in listOf(FakeEngine::class.java, FakeEngineApi::class.java)) {
-                val classFile = type.name.replace('.', '/') + ".class"
-                jar.putNextEntry(JarEntry(classFile))
-                type.classLoader.getResourceAsStream(classFile)!!.use { it.copyTo(jar) }
-                jar.closeEntry()
-            }
+            val classFile = FakeEngineApi::class.java.name.replace('.', '/') + ".class"
+            jar.putNextEntry(JarEntry(classFile))
+            FakeEngineApi::class.java.classLoader.getResourceAsStream(classFile)!!.use { it.copyTo(jar) }
+            jar.closeEntry()
         }
     }
 
@@ -68,20 +65,18 @@ abstract class ClientProcess {
 
     protected fun client(
         vararg arguments: String,
-        engine: String = "",
         environment: Map<String, String> = emptyMap(),
         stdin: String? = null,
         postHog: PostHogStandIn? = null,
         jvm: List<String> = emptyList(),
     ): Exited {
-        val process = start(*arguments, engine = engine, environment = environment, stdin = stdin, postHog = postHog, jvm = jvm)
+        val process = start(*arguments, environment = environment, stdin = stdin, postHog = postHog, jvm = jvm)
         check(process.waitFor(60, TimeUnit.SECONDS)) { "the client did not exit" }
         return Exited(process.exitValue())
     }
 
     protected fun start(
         vararg arguments: String,
-        engine: String = "",
         environment: Map<String, String> = emptyMap(),
         stdin: String? = null,
         /** Where analytics go. Without it they are off, as for someone who opted out. */
@@ -115,7 +110,6 @@ abstract class ClientProcess {
             keys.removeAll(CI_VARIABLES)
             put("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED", "true")
             put("FAKE_ENGINE_REPORT", report.toString())
-            put("FAKE_ENGINE_ACTION", engine)
             put("MAESTRO_DISABLE_UPDATE_CHECK", "true")
             put("XDG_STATE_HOME", dir.resolve("state").toString())
             if (postHog == null) put("MAESTRO_CLI_NO_ANALYTICS", "1")

@@ -1,11 +1,38 @@
 package maestro.cli.command
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import maestro.cli.CliError
+import maestro.cli.device.DevicePicker
 import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.FlowPlan
+import maestro.cli.engine.withEngines
+import maestro.cli.graphics.LocalVideoRenderer
+import maestro.cli.graphics.SkiaFrameRenderer
+import maestro.cli.runner.TestFlow
+import maestro.cli.runner.TestOutput
+import maestro.cli.runner.resultview.AnsiResultView
+import maestro.cli.runner.resultview.FrameRecorder
+import maestro.cli.runner.resultview.PlainTextResultView
+import maestro.cli.runner.resultview.TeeResultView
+import maestro.cli.view.AnsiOutput
+import maestro.utils.TempFileHandler
 import picocli.CommandLine
 import picocli.CommandLine.Option
 import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.Callable
 
+/**
+ * `maestro record`: runs a flow, and makes a video of the device's screen beside the commands as they ran.
+ *
+ * The engine runs the flow and records the screen meanwhile. The client shows the commands as for
+ * `maestro test`, keeps each screen it shows, and makes the video of the two.
+ */
 @CommandLine.Command(
     name = "record",
     description = [
@@ -13,7 +40,10 @@ import java.io.File
     ]
 )
 @EngineOnly(Engine.MAESTRO_2)
-internal class RecordCommand : EngineCommand {
+internal class RecordCommand(private val engine: Engine) : Callable<Int> {
+
+    @CommandLine.ParentCommand
+    private var parent: MaestroCommand? = null
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -30,6 +60,8 @@ internal class RecordCommand : EngineCommand {
     @Option(names = ["--config"], description = ["Optional .yaml configuration file for Flows. If not provided, Maestro will look for a config.yaml file in the root directory."])
     var configFile: File? = null
 
+    // Rendering is always local now. The flag is still accepted so existing scripts keep working.
+    @Suppress("unused")
     @Option(names = ["--local"], hidden = true)
     var local: Boolean = false
 
@@ -43,9 +75,102 @@ internal class RecordCommand : EngineCommand {
     )
     var appleTeamId: String? = null
 
+    @CommandLine.Spec
+    lateinit var commandSpec: CommandLine.Model.CommandSpec
+
     @Option(
         names = ["--debug-output"],
         description = ["Configures the debug output in this path, instead of default"]
     )
     var debugOutput: String? = null
+
+    override fun call(): Int {
+        // What is wrong with the command line takes no engine to say.
+        if (!flowFile.exists()) {
+            throw CommandLine.ParameterException(commandSpec.commandLine(), "File not found: $flowFile")
+        }
+        if (flowFile.isDirectory) {
+            throw CommandLine.ParameterException(
+                commandSpec.commandLine(),
+                "Only single Flows are supported by \"maestro record\". $flowFile is a directory.",
+            )
+        }
+        if (configFile != null && configFile?.exists()?.not() == true) {
+            throw CliError("The config file ${configFile?.absolutePath} does not exist.")
+        }
+        // Before the flow runs, so a folder that can't be made doesn't cost the recording.
+        outputFile?.absoluteFile?.parentFile?.let { outputDir ->
+            if (!outputDir.mkdirs() && !outputDir.isDirectory) {
+                throw CliError("Could not create the folder for the video: ${outputDir.absolutePath}")
+            }
+        }
+
+        // The files of the run, the engine's log among them, and the video when it is given no other place.
+        val folder = TestOutput(debugOutput, flatten = false).logs
+        val api = EngineApi(engine, folder, parent?.verbose == true)
+        return withEngines(close = api::close) { record(api, folder) }
+    }
+
+    private fun record(api: EngineApi, folder: Path): Int {
+        val plan = try {
+            FlowPlan.ask(api, FlowPlan.Request(flows = listOf(flowFile), config = configFile))
+        } catch (e: EngineApiException) {
+            throw CliError(e.message.orEmpty())
+        }
+        if (plan.flows.any { it.url != null }) {
+            throw CliError("'record' command does not support web flows yet.")
+        }
+        val flow = plan.flows.firstOrNull() ?: throw CliError("There is no flow to record in $flowFile")
+        val device = DevicePicker(api, deviceOptions()).pick(parent?.deviceId, parent?.platform)
+
+        TempFileHandler().use { temp ->
+            val screen = temp.createTempFile("maestro-screen-recording", ".mp4")
+            val frames = FrameRecorder()
+            val run = TestFlow(api, device, env, options(plan, folder), folder, recording = screen.toPath()) {
+                // The video shows the commands as a terminal that can be drawn over shows them. One that
+                // cannot gets them line by line, and they are drawn for the video only.
+                val drawn = AnsiResultView(frameRecorder = frames, printToTerminal = AnsiOutput.ansiEnabled)
+                if (AnsiOutput.ansiEnabled) drawn else TeeResultView(PlainTextResultView(), drawn)
+            }
+            val passed = run.run(flow)
+            val recorded = run.recorded ?: throw CliError("The Maestro engine made no recording of the screen")
+
+            LocalVideoRenderer(
+                frameRenderer = SkiaFrameRenderer(),
+                outputFile = outputFile ?: folder.resolve("maestro-recording.mp4").toFile(),
+                maxFPS = 25,
+                outputWidthPx = 1920,
+                outputHeightPx = 1080,
+            ).render(
+                screen,
+                // Starting the recording takes seconds on some devices; timing frames from before then would put
+                // the last commands' updates after the video ends.
+                frames.getFrames(startedAt = recorded.startedAt),
+                recordedForMs = recorded.durationMs,
+            )
+
+            TestOutput.deleteOldRuns(folder)
+            return if (passed) 0 else 1
+        }
+    }
+
+    /** Where the engine is to look for devices, and how it is to reach one it starts. */
+    private fun deviceOptions(): JsonObject = buildJsonObject {
+        parent?.host?.let { put("host", it) }
+        parent?.port?.let { put("port", it) }
+        parent?.driverHostPort?.let { put("driver_host_port", it) }
+    }
+
+    /**
+     * What the user asked of the engine in particular, by the names the Maestro 2 engine has for it, on top of
+     * what the engine's plan asked to be handed back.
+     */
+    private fun options(plan: FlowPlan, folder: Path): JsonObject = JsonObject(
+        plan.options + deviceOptions() + buildJsonObject {
+            appleTeamId?.let { put("apple_team_id", it) }
+            parent?.platform?.let { put("platform", it) }
+            // What the AI commands of the flow find is kept with the files of the run.
+            put("ai_output", folder.toAbsolutePath().toString())
+        }
+    )
 }

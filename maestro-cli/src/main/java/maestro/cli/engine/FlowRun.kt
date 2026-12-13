@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
 import java.nio.file.Path
+import java.time.Instant
 
 /**
  * One flow, run on one device: the `run` of the engine API, see `README.md`, beside this file.
@@ -19,7 +20,16 @@ import java.nio.file.Path
  * A flow that failed has an [error]. What it takes to run several flows, in which order and on which devices,
  * is the client's to decide.
  */
-internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Failure?) {
+internal class FlowRun(
+    val passed: Boolean,
+    val durationMs: Long,
+    val error: Failure?,
+    /** The recording of the screen that was asked for. */
+    val recording: Recording? = null,
+) {
+
+    /** A recording of a device's screen: when it began, and how long it went on. */
+    class Recording(val startedAt: Instant, val durationMs: Long)
 
     /**
      * Why a flow failed. [message] says it in a line or a few. A flow that failed at one of its commands names
@@ -39,6 +49,8 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
         val artifacts: Path? = null,
         /** What the user asked of the engine in particular, and what its `plan` asked to be handed back. */
         val options: JsonObject = JsonObject(emptyMap()),
+        /** A file to record the screen of the device to while the flow runs. Not every engine records. */
+        val recording: Path? = null,
     )
 
     /** What a run tells while it goes. */
@@ -111,6 +123,7 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
                     putJsonObject("env") { request.env.forEach { (name, value) -> put(name, value) } }
                     request.artifacts?.let { put("artifacts", it.toAbsolutePath().toString()) }
                     if (request.options.isNotEmpty()) put("options", request.options)
+                    request.recording?.let { put("recording", it.toAbsolutePath().toString()) }
                 },
             ) { event ->
                 when (event.name) {
@@ -120,11 +133,18 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
                 }
             }
             val error = result["error"] as? JsonObject
+            val recording = result["recording"] as? JsonObject
             return FlowRun(
                 passed = result.text("status") == "passed",
                 durationMs = (result["duration_ms"] as? JsonPrimitive)?.longOrNull ?: 0,
                 error = error?.let {
                     Failure(it.text("message") ?: "The flow failed", it.text("command"), it.text("hint"), it.text("detail"))
+                },
+                recording = recording?.let {
+                    Recording(
+                        startedAt = Instant.ofEpochMilli((it["started_at"] as? JsonPrimitive)?.longOrNull ?: return@let null),
+                        durationMs = (it["duration_ms"] as? JsonPrimitive)?.longOrNull ?: 0,
+                    )
                 },
             )
         }

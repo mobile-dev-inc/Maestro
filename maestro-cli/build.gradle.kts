@@ -69,6 +69,15 @@ dependencies {
     implementation(libs.kotlinx.html)
     implementation(libs.mordant)
     implementation(libs.image.comparison)
+    // What `maestro record` makes its video with.
+    implementation(libs.jcodec)
+    implementation(libs.jcodec.awt)
+    implementation(libs.skiko.macos.arm64)
+    implementation(libs.skiko.macos.x64)
+    implementation(libs.skiko.linux.arm64)
+    implementation(libs.skiko.linux.x64)
+    implementation(libs.skiko.windows.arm64)
+    implementation(libs.skiko.windows.x64)
     // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
     runtimeOnly(libs.slf4j.nop)
     constraints {
