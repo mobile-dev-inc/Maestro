@@ -198,6 +198,29 @@ from 0 to 1.
 `connected` says that the engine has connected to a device: its `device_id`, `platform` and `type`, as
 `devices` gives them.
 
+## Methods not every engine has
+
+No engine has to have these. The client knows which engines do, and asks no other: see "What only some
+engines have".
+
+### `start_device`
+
+Starts a device, and answers once it is up.
+
+| Param     | What it is                                                                               |
+|-----------|------------------------------------------------------------------------------------------|
+| `device`  | A device that `devices` lists as not connected                                           |
+| `options` | The engine's own. Without `device`, they say which kind of device to start, and one is made first when there is none like it |
+
+Answers `device_id`, which is what other methods take as `device`.
+
+A device may take something that is not installed, which takes a person to agree to and a terminal to install
+at. The engine then starts nothing and answers `missing`: the `system_image` it takes, and `install`, the
+command that installs it, as a list of its arguments. The client asks the person, runs the command at the
+terminal, and asks again.
+
+What the engine says of its progress meanwhile is for a person to read, and goes to stderr.
+
 ## Commands an engine runs whole
 
 Some commands are not asked for through the API. The client hands the invocation to the engine as it was
@@ -210,9 +233,10 @@ No engine has to run commands whole. The methods above are all that is asked of 
 ## What only some engines have
 
 The command line is one, whichever engine is behind it, and holds more than every engine has: the commands an
-engine runs whole, and options that mean something to one engine only, which the client passes on among the
-`options` of a method without reading them. Each of these is marked with the engines that have it
-(`EngineOnly`). What is not marked is asked of every engine, or is the client's own to do.
+engine runs whole, the commands that take a method not every engine has, and options that mean something to
+one engine only, which the client passes on among the `options` of a method without reading them. Each of
+these is marked with the engines that have it (`EngineOnly`). What is not marked is asked of every engine, or
+is the client's own to do.
 
 The client turns down a command or an option that the engine in use does not have, before it starts the
 engine. `EngineSupportTest` lists what is marked.

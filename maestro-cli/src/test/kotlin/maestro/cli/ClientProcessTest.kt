@@ -41,7 +41,6 @@ class ClientProcessTest : ClientProcess() {
             listOf("record", "mcp", "--local"),
             listOf("record", "--debug-output", "mcp", "flow.yaml"),
             listOf("query", "id", "search"),
-            listOf("start-device", "--platform", "android"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 5")
 
@@ -57,7 +56,6 @@ class ClientProcessTest : ClientProcess() {
             listOf("record"),
             listOf("record", "--no-such-option", "flow.yaml"),
             listOf("query", "--no-such-option"),
-            listOf("start-device"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 2")
 
@@ -272,6 +270,94 @@ class ClientProcessTest : ClientProcess() {
 
         assertThat(client("list-devices", "--platform", "ios").exitCode).isEqualTo(0)
         assertThat(Files.readString(stdout)).endsWith("No devices found" + System.lineSeparator())
+    }
+
+    @Test
+    fun `start-device has the engine start a device like the one asked for`() {
+        val client = client(
+            "--driver-host-port", "7010", "start-device", "--platform", "android", "--device-model", "pixel_7",
+            "--device-os", "android-34", "--device-locale", "de_DE", "--force-create",
+            environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()),
+        )
+
+        assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+        // What was asked for goes as the engine's own, and names no device: there is none yet.
+        assertThat(Files.readAllLines(requests).single()).contains(
+            """"method":"start_device","params":{"options":{"platform":"android","device_model":"pixel_7","device_os":"android-34",""" +
+                """"device_locale":"de_DE","force_create":true,"driver_host_port":7010}}"""
+        )
+        // The engine keeps a log of it, where the runs of flows keep theirs.
+        assertThat(engineStarted().arguments.first()).isEqualTo("--logs")
+        assertThat(engineStarted().arguments[1]).startsWith(dir.resolve("state").resolve("maestro").resolve("tests").toString())
+    }
+
+    @Test
+    fun `start-device asks before a system image is installed, installs it at the terminal, and has the engine go on`() {
+        val image = dir.resolve("image-installed")
+        val environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "FAKE_ENGINE_IMAGE" to image.toString())
+
+        val agreed = client("start-device", "--platform", "android", "--device-os", "android-99", stdin = "Yes\n", environment = environment)
+
+        assertWithMessage(Files.readString(stderr)).that(agreed.exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout).lines().filter { it.isNotBlank() }).containsExactly(
+            "The required system image system-images;android-99;google_apis;x86_64 is not installed.",
+            "Would you like to install it? y/n",
+            "Attempting to install system-images;android-99;google_apis;x86_64 via Android SDK Manager...",
+            // The installation has the terminal.
+            "Installing the fake image",
+        ).inOrder()
+        assertThat(Files.exists(image)).isTrue()
+        // Asked again, the engine finds the image and starts the device.
+        assertThat(engineAsked()).containsExactly("start_device", "start_device").inOrder()
+    }
+
+    @Test
+    fun `start-device installs nothing unasked, and says how to`() {
+        val image = dir.resolve("image-installed")
+        val environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "FAKE_ENGINE_IMAGE" to image.toString())
+
+        // Whoever says no, or nothing at all.
+        for (answer in listOf("n\n", "")) {
+            val declined = client("start-device", "--platform", "android", "--device-os", "android-99", stdin = answer, environment = environment)
+
+            assertThat(declined.exitCode).isEqualTo(1)
+            val said = clientErrors().lines()
+            assertThat(said.first()).isEqualTo("To install the system image manually, you can run this command:")
+            // The command as it is typed: the program, then each of its arguments in quotes.
+            assertThat(said[1]).endsWith(" \"install\" \"$image\"")
+            assertThat(said[1]).doesNotMatch("^\".*")
+            assertThat(Files.exists(image)).isFalse()
+            assertThat(engineAsked()).containsExactly("start_device")
+            Files.delete(requests)
+        }
+    }
+
+    @Test
+    fun `an installation that fails is said, with how to do it by hand`() {
+        // The fake engine's installer cannot make its file where there is no folder for it.
+        val environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "FAKE_ENGINE_IMAGE" to dir.resolve("no-folder").resolve("image").toString())
+
+        val client = client("start-device", "--platform", "android", "--device-os", "android-99", stdin = "y\n", environment = environment)
+
+        assertThat(client.exitCode).isEqualTo(1)
+        assertThat(Files.readString(stderr))
+            .contains("Unable to install required dependencies. You can install the system image manually by running this command:")
+        assertThat(engineAsked()).containsExactly("start_device")
+    }
+
+    @Test
+    fun `what is wrong with the arguments of start-device takes no engine to say`() {
+        assertThat(client("start-device").exitCode).isEqualTo(2)
+        assertThat(Files.readString(stderr)).startsWith("Missing required option: '--platform=<platform>'")
+        assertThat(Files.exists(report)).isFalse()
+
+        assertThat(client("start-device", "--platform", "symbian").exitCode).isEqualTo(1)
+        assertThat(Files.readString(stderr)).startsWith("Unknown platform: 'symbian'. Must be one of: Android, iOS, Web")
+        assertThat(Files.exists(report)).isFalse()
+
+        assertThat(client("start-device", "--platform", "android", environment = mapOf("WSL_DISTRO_NAME" to "Ubuntu")).exitCode).isEqualTo(1)
+        assertThat(Files.readString(stderr)).startsWith("This command is not supported in Windows WSL.")
+        assertThat(Files.exists(report)).isFalse()
     }
 
     @Test

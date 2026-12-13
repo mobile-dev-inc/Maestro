@@ -6,6 +6,14 @@ import maestro.device.Platform
 import maestro.cli.CliError
 import maestro.cli.util.*
 import maestro.device.DeviceSpec
+import maestro.device.util.AndroidEnvUtils
+
+/**
+ * An Android device was asked for whose system image is not installed. Installing one is for a person to
+ * agree to and to watch: [install] is the command that does it, as its arguments.
+ */
+class MissingSystemImage(val image: String, val install: List<String>) :
+    Exception("The required system image $image is not installed.")
 
 object DeviceCreateUtil {
 
@@ -124,26 +132,11 @@ object DeviceCreateUtil {
                     """.trimIndent()
                 )
             }
-            PrintUtils.err("The required system image $systemImage is not installed.")
-
-            PrintUtils.message("Would you like to install it? y/n")
-            val r = readlnOrNull()?.lowercase()
-            if (r == "y" || r == "yes") {
-                PrintUtils.message("Attempting to install $systemImage via Android SDK Manager...\n")
-                if (!DeviceService.installAndroidSystemImage(systemImage)) {
-                    val message = """
-                        Unable to install required dependencies. You can install the system image manually by running this command:
-                        ${DeviceService.getAndroidSystemImageInstallCommand(systemImage)}
-                    """.trimIndent()
-                    throw CliError(message)
-                }
-            } else {
-                val message = """
-                    To install the system image manually, you can run this command:
-                    ${DeviceService.getAndroidSystemImageInstallCommand(systemImage)}
-                """.trimIndent()
-                throw CliError(message)
-            }
+            // Whoever asked for the device is told what it takes, and asks the person.
+            throw MissingSystemImage(
+                image = systemImage,
+                install = listOf(AndroidEnvUtils.requireCommandLineTools("sdkmanager").absolutePath, systemImage),
+            )
         }
 
         PrintUtils.message("Attempting to create Android emulator: ${deviceSpec.deviceName} ")

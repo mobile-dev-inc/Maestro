@@ -29,11 +29,20 @@ class EngineSupportTest {
     fun `a command that is handed to an engine whole is marked with the engines that run it`() {
         val whole = maestroCommandLine(maestro2).subcommands.values.filter { it.getCommand<Any>() is EngineCommand }
 
-        assertThat(whole.map { it.commandName }).containsExactly("record", "query", "start-device")
+        assertThat(whole.map { it.commandName }).containsExactly("record", "query")
         for (command in whole) {
             assertThat(command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java)?.engines?.toList())
                 .containsExactly(Engine.MAESTRO_2)
         }
+    }
+
+    /** A command the client runs that takes a method only some engines have. A new one belongs here, and gets the mark. */
+    @Test
+    fun `the commands that only some engines have are the ones listed here`() {
+        val marked = maestroCommandLine(maestro2).subcommands.values
+            .filter { it.getCommand<Any>().javaClass.isAnnotationPresent(EngineOnly::class.java) }
+
+        assertThat(marked.map { it.commandName }).containsExactly("record", "query", "start-device")
     }
 
     /**

@@ -22,7 +22,6 @@ package maestro.cli
 import maestro.MaestroException
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
-import maestro.cli.command.StartDeviceCommand
 import maestro.engine.api.serveEngineApi
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
@@ -47,7 +46,6 @@ import kotlin.system.exitProcess
     subcommands = [
         RecordCommand::class,
         QueryCommand::class,
-        StartDeviceCommand::class,
     ]
 )
 class App {

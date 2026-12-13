@@ -80,7 +80,7 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
         .addSubcommand(LogoutCommand())
         .addSubcommand(BugReportCommand())
         .addSubcommand(StudioCommand())
-        .addSubcommand(StartDeviceCommand())
+        .addSubcommand(StartDeviceCommand(engine))
         .addSubcommand(ListDevicesCommand(engine))
         .addSubcommand(ListCloudDevicesCommand())
         .addSubcommand(GenerateCompletion())

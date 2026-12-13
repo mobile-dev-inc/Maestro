@@ -6,18 +6,21 @@ import io.mockk.mockkObject
 import io.mockk.slot
 import io.mockk.unmockkObject
 import io.mockk.verify
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import maestro.cli.CliError
-import maestro.cli.command.StartDeviceCommand
 import maestro.cli.util.EnvUtils
+import maestro.engine.api.StartDeviceMethod
 import maestro.device.Device
 import maestro.device.DeviceService
 import maestro.device.DeviceSpec
 import maestro.device.Platform
+import maestro.device.util.AndroidEnvUtils
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import picocli.CommandLine
+import java.io.File
 
 class DeviceCreateUtilTest {
 
@@ -48,11 +51,9 @@ class DeviceCreateUtilTest {
     @AfterEach
     fun tearDown() = unmockkObject(DeviceService)
 
-    private fun specFromCli(vararg args: String): DeviceSpec {
-        val command = StartDeviceCommand()
-        CommandLine(command).parseArgs(*args)
-        return command.buildDeviceSpec(Platform.ANDROID)
-    }
+    /** The Android device that `start_device` is asked for, by the system on it. */
+    private fun specFor(deviceOs: String): DeviceSpec.Android =
+        StartDeviceMethod.deviceSpec(buildJsonObject { put("platform", "android"); put("device_os", deviceOs) }) as DeviceSpec.Android
 
     private fun createdImage(): String {
         val image = slot<String>()
@@ -62,10 +63,7 @@ class DeviceCreateUtilTest {
 
     @Test
     fun `a playstore request does not reuse the google_apis emulator of the same model and os`() {
-        val spec = specFromCli(
-            "--platform", "android",
-            "--device-os", "system-images;android-33;google_apis_playstore;$abi",
-        ) as DeviceSpec.Android
+        val spec = specFor("system-images;android-33;google_apis_playstore;$abi")
 
         val device = DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false)
 
@@ -86,7 +84,7 @@ class DeviceCreateUtilTest {
 
     @Test
     fun `an unflagged request still reuses the existing google_apis emulator`() {
-        val spec = specFromCli("--platform", "android", "--device-os", "android-33") as DeviceSpec.Android
+        val spec = specFor("android-33")
 
         val device = DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false)
 
@@ -104,7 +102,7 @@ class DeviceCreateUtilTest {
         val offered = "system-images;android-37.1;google_apis_ps16k;$abi"
         every { DeviceService.isAndroidSystemImageInstalled(derived) } returns false
         every { DeviceService.resolveSystemImage("android-37", EnvUtils.getMacOSArchitecture()) } returns offered
-        val spec = specFromCli("--platform", "android", "--device-os", "android-37") as DeviceSpec.Android
+        val spec = specFor("android-37")
 
         val error = assertThrows<CliError> { DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false) }
 
@@ -115,7 +113,7 @@ class DeviceCreateUtilTest {
 
     @Test
     fun `an installed derived image is used without asking the SDK`() {
-        val spec = specFromCli("--platform", "android", "--device-os", "android-34") as DeviceSpec.Android
+        val spec = specFor("android-34")
 
         DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false)
 
@@ -124,24 +122,30 @@ class DeviceCreateUtilTest {
     }
 
     @Test
-    fun `a missing image the SDK does offer falls through to the install prompt`() {
+    fun `a missing image the SDK does offer is not installed unasked, and says what installs it`() {
         val derived = "system-images;android-34;google_apis;$abi"
         every { DeviceService.isAndroidSystemImageInstalled(derived) } returns false
         every { DeviceService.resolveSystemImage("android-34", EnvUtils.getMacOSArchitecture()) } returns derived
-        every { DeviceService.getAndroidSystemImageInstallCommand(derived) } returns "sdkmanager \"$derived\""
-        val spec = specFromCli("--platform", "android", "--device-os", "android-34") as DeviceSpec.Android
+        mockkObject(AndroidEnvUtils)
+        try {
+            every { AndroidEnvUtils.requireCommandLineTools("sdkmanager") } returns File("/sdk/bin/sdkmanager")
+            val spec = specFor("android-34")
 
-        // No stdin in tests, so the prompt reads as "no" and the manual install command is shown.
-        val error = assertThrows<CliError> { DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false) }
+            val missing = assertThrows<MissingSystemImage> { DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false) }
 
-        assertThat(error.message).contains("sdkmanager \"$derived\"")
-        assertThat(error.message).doesNotContain("--device-os")
+            assertThat(missing.image).isEqualTo(derived)
+            assertThat(missing.install).containsExactly(File("/sdk/bin/sdkmanager").absolutePath, derived).inOrder()
+            verify(exactly = 0) { DeviceService.installAndroidSystemImage(any()) }
+            verify(exactly = 0) { DeviceService.createAndroidDevice(any(), any(), any(), any()) }
+        } finally {
+            unmockkObject(AndroidEnvUtils)
+        }
     }
 
     @Test
     fun `a pinned full-path image is used as-is`() {
         val pinned = "system-images;android-37.1;google_apis_ps16k;$abi"
-        val spec = specFromCli("--platform", "android", "--device-os", pinned) as DeviceSpec.Android
+        val spec = specFor(pinned)
 
         DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false)
 
@@ -151,7 +155,7 @@ class DeviceCreateUtilTest {
 
     @Test
     fun `reusing an existing emulator does not ask the SDK`() {
-        val spec = specFromCli("--platform", "android", "--device-os", "android-33") as DeviceSpec.Android
+        val spec = specFor("android-33")
 
         DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false)
 

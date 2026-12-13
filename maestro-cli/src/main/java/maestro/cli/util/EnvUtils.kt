@@ -38,6 +38,9 @@ object EnvUtils {
         return Paths.get(System.getProperty("user.home"), ".maestro")
     }
 
+    /** Whether this is a Linux shell on Windows (WSL), where an emulator is not started from. */
+    fun isWSL(): Boolean = listOf("WSL_DISTRO_NAME", "IS_WSL").any { !System.getenv(it).isNullOrBlank() }
+
     /**
      * Returns major version of Java, e.g. 8, 11, 17, 21.
      */

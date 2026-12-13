@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -23,6 +24,7 @@ internal fun engineApiMethods(sessions: DeviceSessions): Map<String, EngineApiMe
     "run" to { params, emit -> RunMethod.run(sessions, params, emit) },
     "plan" to { params, _ -> PlanMethod.plan(params) },
     "check_syntax" to { params, _ -> CheckSyntaxMethod.check(params) },
+    "start_device" to { params, _ -> StartDeviceMethod.start(params) },
 )
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -34,6 +36,10 @@ internal fun JsonObject.stringMap(key: String): Map<String, String> =
     (this[key] as? JsonObject).orEmpty()
         .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { name to it } }
         .toMap()
+
+internal fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+
+internal fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
 
 internal fun JsonObject.optionalFile(key: String): File? = string(key)?.let(::File)
 
@@ -57,7 +63,7 @@ private fun devices(options: JsonObject): JsonObject {
         val devices = DeviceService.listDevices(
             includeWeb = false,
             host = options.string("host"),
-            port = (options["port"] as? JsonPrimitive)?.intOrNull,
+            port = options.int("port"),
         ) +
             DeviceService.listWebDevices().filterIsInstance<Device.AvailableForLaunch>()
         val connected = devices.filterIsInstance<Device.Connected>().map { it.instanceId }.toSet()

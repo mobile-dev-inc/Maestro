@@ -1,9 +1,6 @@
 package maestro.engine.api
 
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
 import maestro.Maestro
 import maestro.cli.CliError
 import maestro.cli.session.MaestroSessionManager
@@ -124,9 +121,5 @@ internal class DeviceSessions(
             if (!isPortAvailable(asked)) throw CliError("Requested driver host port $asked is not available")
             return asked
         }
-
-        private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
-
-        private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     }
 }

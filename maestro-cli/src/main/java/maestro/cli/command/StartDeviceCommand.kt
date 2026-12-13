@@ -1,9 +1,26 @@
 package maestro.cli.command
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import maestro.cli.CliError
+import maestro.cli.device.DeviceStarter
 import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineOnly
+import maestro.cli.runner.TestDevices
+import maestro.cli.runner.TestOutput
+import maestro.cli.util.EnvUtils
 import picocli.CommandLine
+import java.util.concurrent.Callable
 
+/**
+ * `maestro start-device`: starts a simulator, an emulator or a browser like the one asked for, and makes it
+ * first when there is none.
+ *
+ * The engine does that. The client hands it what the user asked for, by the names the Maestro 2 engine has
+ * for it, and asks the user what the engine leaves to a person (see [DeviceStarter]).
+ */
 @CommandLine.Command(
     name = "start-device",
     description = [
@@ -11,7 +28,10 @@ import picocli.CommandLine
     ]
 )
 @EngineOnly(Engine.MAESTRO_2)
-internal class StartDeviceCommand : EngineCommand {
+internal class StartDeviceCommand(private val engine: Engine) : Callable<Int> {
+
+    @CommandLine.ParentCommand
+    private var parent: MaestroCommand? = null
 
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
@@ -68,4 +88,32 @@ internal class StartDeviceCommand : EngineCommand {
         description = ["Will override existing device if it already exists"],
     )
     var forceCreate: Boolean = false
+
+    override fun call(): Int {
+        if (EnvUtils.isWSL()) {
+            throw CliError("This command is not supported in Windows WSL. You can launch your emulator manually.")
+        }
+        // What is no platform takes no engine to say.
+        TestDevices.known(platform)
+
+        // The engine keeps its log where a run of flows keeps its files, as this command always has.
+        val logs = TestOutput(debugOutput = null, flatten = false).logs
+        EngineApi(engine, logs, parent?.verbose == true).use { api ->
+            DeviceStarter.start(api, options = options())
+        }
+        return 0
+    }
+
+    /** What the user asked for, by the names the Maestro 2 engine has for it. */
+    private fun options(): JsonObject = buildJsonObject {
+        put("platform", platform)
+        deviceModel?.let { put("device_model", it) }
+        deviceOs?.let { put("device_os", it) }
+        osVersion?.let { put("os_version", it) }
+        deviceLocale?.let { put("device_locale", it) }
+        if (forceCreate) put("force_create", true)
+        parent?.host?.let { put("host", it) }
+        parent?.port?.let { put("port", it) }
+        parent?.driverHostPort?.let { put("driver_host_port", it) }
+    }
 }

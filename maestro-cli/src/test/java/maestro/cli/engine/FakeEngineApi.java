@@ -41,6 +41,13 @@ public class FakeEngineApi {
     private static PrintStream out;
 
     public static void main(String[] args) throws Exception {
+        // The command start_device names to install a system image: it leaves the file that says it is there.
+        if (args.length == 2 && args[0].equals("install")) {
+            System.out.println("Installing the fake image");
+            Files.createFile(Paths.get(args[1]));
+            return;
+        }
+
         String report = System.getenv("FAKE_ENGINE_REPORT");
         if (report != null) {
             Properties started = new Properties();
@@ -120,6 +127,9 @@ public class FakeEngineApi {
                     result(id, plan(request));
                 }
                 break;
+            case "start_device":
+                startDevice(id, request);
+                break;
             case "slow":
                 // Answers once the test lets it, by making the file it named in FAKE_ENGINE_RELEASE.
                 new Thread(() -> {
@@ -139,6 +149,26 @@ public class FakeEngineApi {
             default:
                 error(id, "Unknown method: " + method);
                 break;
+        }
+    }
+
+    /**
+     * A device that is named comes up as it is called, and one that is asked for by its kind as `fake-9`.
+     * `fake-4` cannot be started. A device with Android 99 takes a system image, which is installed once the
+     * file FAKE_ENGINE_IMAGE names is there: the command this answers makes it.
+     */
+    private static void startDevice(String id, String request) {
+        String device = find(DEVICE, request);
+        String image = System.getenv("FAKE_ENGINE_IMAGE");
+        if (request.contains("android-99") && (image == null || !Files.exists(Paths.get(image)))) {
+            String java = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
+            result(id, "{\"missing\":{\"system_image\":\"system-images;android-99;google_apis;x86_64\",\"install\":["
+                + "\"" + json(java) + "\",\"-classpath\",\"" + json(System.getProperty("java.class.path")) + "\","
+                + "\"" + FakeEngineApi.class.getName() + "\",\"install\",\"" + json(image == null ? "nowhere/at/all" : image) + "\"]}}");
+        } else if (device.equals("fake-4")) {
+            error(id, "Unable to start device: fake-4");
+        } else {
+            result(id, "{\"device_id\":\"" + (device.isEmpty() ? "fake-9" : device) + "\"}");
         }
     }
 
