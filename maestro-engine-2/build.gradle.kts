@@ -30,15 +30,6 @@ tasks.named<Jar>("jar") {
     manifest {
         attributes["Main-Class"] = engineMainClass
     }
-    // Include the driver source directly
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**",
-        )
-    }
 }
 
 tasks.register<JavaExec>("run") {
@@ -142,20 +133,7 @@ tasks.create("createProperties") {
     }
 }
 
-tasks.register<Copy>("createTestResources") {
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**"
-        )
-    }
-    into(layout.buildDirectory.dir("resources/test"))
-}
-
 tasks.named("classes") {
-    dependsOn("createTestResources")
     dependsOn("createProperties")
 }
 

@@ -20,7 +20,6 @@
 package maestro.cli
 
 import maestro.MaestroException
-import maestro.cli.command.DriverCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.cli.command.StartDeviceCommand
@@ -49,7 +48,6 @@ import kotlin.system.exitProcess
         RecordCommand::class,
         QueryCommand::class,
         StartDeviceCommand::class,
-        DriverCommand::class,
     ]
 )
 class App {

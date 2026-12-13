@@ -39,7 +39,6 @@ subcommand chat
 subcommand check-syntax
 subcommand cloud
 subcommand download-samples
-subcommand driver-setup
 subcommand generate-completion
 subcommand hierarchy
 subcommand list-cloud-devices

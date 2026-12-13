@@ -56,7 +56,7 @@ class ClientProcessTest : ClientProcess() {
         for (arguments in listOf(
             listOf("record"),
             listOf("record", "--no-such-option", "flow.yaml"),
-            listOf("driver-setup", "--no-such-option"),
+            listOf("query", "--no-such-option"),
             listOf("start-device"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 2")

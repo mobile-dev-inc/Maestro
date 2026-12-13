@@ -86,7 +86,6 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
         .addSubcommand(GenerateCompletion())
         .addSubcommand(ChatCommand())
         .addSubcommand(CheckSyntaxCommand(engine))
-        .addSubcommand(DriverCommand())
         .addSubcommand(McpCommand(engine))
         // Set once the commands are there, so that it holds for them too.
         .setUsageHelpWidth(160)
