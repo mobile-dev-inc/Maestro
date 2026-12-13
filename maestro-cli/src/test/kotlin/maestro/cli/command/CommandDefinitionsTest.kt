@@ -25,7 +25,7 @@ class CommandDefinitionsTest {
 
     private val recorded = Paths.get("src/test/resources/commands")
     private val recording = System.getenv("MAESTRO_RECORD_COMMANDS") != null
-    private val maestro = maestroCommandLine(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()))
+    private val maestro = maestroCommandLine(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
 
     /** Each command that is recorded, by its file. `generate-completion` is picocli's, and is not. */
     private val commands: Map<Path, CommandLine> =

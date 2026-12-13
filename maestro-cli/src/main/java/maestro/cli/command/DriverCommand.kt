@@ -1,5 +1,7 @@
 package maestro.cli.command
 
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineOnly
 import picocli.CommandLine
 
 @CommandLine.Command(
@@ -9,6 +11,7 @@ import picocli.CommandLine
     ],
     hidden = true
 )
+@EngineOnly(Engine.MAESTRO_2)
 internal class DriverCommand : EngineCommand {
 
     @CommandLine.Option(

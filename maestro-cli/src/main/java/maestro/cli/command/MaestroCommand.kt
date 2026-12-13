@@ -6,7 +6,9 @@ import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.RunReport
 import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineOnly
 import maestro.cli.engine.EngineProcess
+import maestro.cli.engine.EngineSupport
 import maestro.cli.insights.AnalysisNotification
 import maestro.cli.update.Updates
 import maestro.cli.update.printUpdateNotice
@@ -37,12 +39,15 @@ internal class MaestroCommand {
     @Option(names = ["-p", "--platform"], description = ["(Optional) Select a platform to run on"])
     var platform: String? = null
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(names = ["--host"], hidden = true)
     var host: String? = null
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(names = ["--port"], hidden = true)
     var port: Int? = null
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(names = ["--driver-host-port"], hidden = true)
     var driverHostPort: Int? = null
 
@@ -122,8 +127,11 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         report(command)
         // Prints the help that was asked for, or the completion script, and is null when neither was.
         val answered = CommandLine.executeHelpRequest(parsed)
+        // What the engine does not have is turned down before the engine is started.
+        val unsupported = EngineSupport.unsupported(parsed, engine)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
+            unsupported != null -> usageError(command, unsupported)
             asked is EngineCommand -> {
                 val run = { engineProcess.run(arguments) }
                 RunReport.of(asked)?.around(run) ?: run()
@@ -141,10 +149,11 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
         report(ex.commandLine)
-        if (ex.commandLine.getCommand<Any>() is EngineCommand) {
-            engineProcess.run(arguments)
-        } else {
-            reportUsageError.handleParseException(ex, exArgs)
+        val unsupported = EngineSupport.unsupportedCommand(ex.commandLine, engine)
+        when {
+            unsupported != null -> usageError(ex.commandLine, unsupported)
+            ex.commandLine.getCommand<Any>() is EngineCommand -> engineProcess.run(arguments)
+            else -> reportUsageError.handleParseException(ex, exArgs)
         }
     }
 
@@ -177,6 +186,12 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     } finally {
         Analytics.close()
     }
+}
+
+/** Says what is wrong with the command line, where the usage of [command] would not help, and returns the exit code. */
+private fun usageError(command: CommandLine, message: String): Int {
+    command.err.println(command.colorScheme.errorText(message))
+    return CommandLine.ExitCode.USAGE
 }
 
 /**

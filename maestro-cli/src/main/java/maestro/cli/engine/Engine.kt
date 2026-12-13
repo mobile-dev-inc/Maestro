@@ -12,6 +12,8 @@ import java.util.Properties
  * knowledge of an engine beyond where it is.
  */
 internal class Engine(
+    /** Which engine this is, of those the client knows. What only some engines have names them: see [EngineOnly]. */
+    val name: String,
     /** The engine's whole classpath, as the `java` command takes it. */
     val classpath: String,
     val mainClass: String,
@@ -27,11 +29,16 @@ internal class Engine(
     companion object {
         const val MANIFEST = "engine.properties"
 
-        fun load(dir: Path): Engine {
+        /** The Maestro 2 engine, which the `maestro-2` module builds. */
+        const val MAESTRO_2 = "maestro-2"
+
+        /** The engine installed in [dir], which the caller knows to be the one called [name]. */
+        fun load(dir: Path, name: String = MAESTRO_2): Engine {
             val manifest = dir.resolve(MANIFEST)
             if (!Files.isRegularFile(manifest)) throw NotInstalled(dir)
             val properties = Properties().apply { Files.newInputStream(manifest).use(::load) }
             return Engine(
+                name = name,
                 // Every jar in the directory. The JVM expands the `*` itself, which keeps the command line short
                 // however many jars there are.
                 classpath = dir.toString() + File.separator + "*",

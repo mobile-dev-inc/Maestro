@@ -7,6 +7,7 @@ import java.nio.file.Paths
 class EngineProcessTest {
 
     private val engine = Engine(
+        name = Engine.MAESTRO_2,
         classpath = "/opt/maestro/lib/maestro-2/*",
         mainClass = "maestro.cli.AppKt",
         jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),

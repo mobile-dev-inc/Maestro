@@ -5,7 +5,7 @@ engine knows flows and devices: it reads flows, finds devices and runs the one o
 client asks of an engine, and so what an engine has to answer to be put behind the client.
 
 An engine knows nothing of the cloud, of analytics, of reports or of the terminal. It says what it supports
-nowhere: the client holds that, command by command.
+nowhere: the client holds that, command by command and option by option. See "What only some engines have".
 
 ## How the two talk
 
@@ -200,6 +200,18 @@ from 0 to 1.
 ## Commands an engine runs whole
 
 Some commands are not asked for through the API. The client hands the invocation to the engine as it was
-typed: it starts the engine with the user's arguments and the terminal, and exits with its exit code. `EngineCommand` marks them. The client still defines such a command, and prints its
-help; the engine declares it a second time to read its arguments, and `CommandDefinitionsTest` holds the two
-together.
+typed: it starts the engine with the user's arguments and the terminal, and exits with its exit code.
+`EngineCommand` marks them. The client still defines such a command, and prints its help; the engine
+declares it a second time to read its arguments, and `CommandDefinitionsTest` holds the two together.
+
+No engine has to run commands whole. The methods above are all that is asked of every engine.
+
+## What only some engines have
+
+The command line is one, whichever engine is behind it, and holds more than every engine has: the commands an
+engine runs whole, and options that mean something to one engine only, which the client passes on among the
+`options` of a method without reading them. Each of these is marked with the engines that have it
+(`EngineOnly`). What is not marked is asked of every engine, or is the client's own to do.
+
+The client turns down a command or an option that the engine in use does not have, before it starts the
+engine. `EngineSupportTest` lists what is marked.

@@ -25,7 +25,7 @@ class RunReportTest {
 
     /** The report of the run that [args] ask for, as the client makes it once it has parsed them. */
     private fun reportOf(vararg args: String): RunReport? {
-        val maestro = maestroCommandLine(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()))
+        val maestro = maestroCommandLine(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
         return RunReport.of(maestro.parseArgs(*args).asCommandLineList().last().getCommand())
     }
 

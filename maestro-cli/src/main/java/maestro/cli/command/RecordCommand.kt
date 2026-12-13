@@ -1,5 +1,7 @@
 package maestro.cli.command
 
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineOnly
 import picocli.CommandLine
 import picocli.CommandLine.Option
 import java.io.File
@@ -10,6 +12,7 @@ import java.io.File
         "Render a beautiful video of your Flow - Great for demos and bug reports"
     ]
 )
+@EngineOnly(Engine.MAESTRO_2)
 internal class RecordCommand : EngineCommand {
 
     @CommandLine.Mixin

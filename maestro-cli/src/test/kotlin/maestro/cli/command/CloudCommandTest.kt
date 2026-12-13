@@ -42,5 +42,5 @@ class CloudCommandTest {
     private fun commandLine() = CommandLine(cloudCommand()).setCaseInsensitiveEnumValuesAllowed(true)
 
     // No engine is asked anything for as long as the command is only parsed.
-    private fun cloudCommand() = CloudCommand(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()))
+    private fun cloudCommand() = CloudCommand(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
 }

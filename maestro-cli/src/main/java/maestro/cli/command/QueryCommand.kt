@@ -1,5 +1,7 @@
 package maestro.cli.command
 
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineOnly
 import picocli.CommandLine
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
@@ -11,6 +13,7 @@ import picocli.CommandLine.Option
     ],
     hidden = true
 )
+@EngineOnly(Engine.MAESTRO_2)
 internal class QueryCommand : EngineCommand {
 
     @CommandLine.Mixin

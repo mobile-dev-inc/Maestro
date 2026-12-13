@@ -1,5 +1,7 @@
 package maestro.cli.command
 
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineOnly
 import picocli.CommandLine
 
 @CommandLine.Command(
@@ -8,6 +10,7 @@ import picocli.CommandLine
         "Starts or creates an iOS Simulator or Android Emulator similar to the ones in Maestro Cloud"
     ]
 )
+@EngineOnly(Engine.MAESTRO_2)
 internal class StartDeviceCommand : EngineCommand {
 
     @CommandLine.Mixin

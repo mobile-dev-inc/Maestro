@@ -6,6 +6,7 @@ import maestro.cli.CliError
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
+import maestro.cli.engine.EngineOnly
 import maestro.cli.engine.SyntaxReport
 import picocli.CommandLine
 import java.nio.file.Paths
@@ -33,6 +34,7 @@ internal class CheckSyntaxCommand(private val engine: Engine) : Callable<Int> {
     )
     lateinit var files: List<String>
 
+    @EngineOnly(Engine.MAESTRO_2)
     @CommandLine.Option(
         names = ["--format"],
         description = ["Output format: \${COMPLETION-CANDIDATES} (default: \${DEFAULT-VALUE})"],
