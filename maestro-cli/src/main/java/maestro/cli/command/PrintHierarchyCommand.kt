@@ -5,10 +5,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import maestro.cli.CliError
+import maestro.cli.device.DevicePicker
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
-import maestro.cli.engine.EngineDevice
 import maestro.cli.engine.EngineOnly
 import maestro.cli.runner.TestDevices
 import maestro.cli.runner.TestOutput
@@ -101,7 +101,7 @@ internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int>
 
     /**
      * The device whose screen is asked for: the one the user named, or else the one that is up, of the
-     * platform the user named when there are more.
+     * platform the user named when there are more. With none up, the user is offered one to start.
      */
     private fun device(api: EngineApi): String {
         parent?.deviceId?.let { return it }
@@ -109,15 +109,16 @@ internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int>
         // A browser is not up before it is asked for.
         if (platform == "Web") return "chromium"
 
-        val up = EngineDevice.list(api, deviceOptions())
-            .filter { it.connected && (platform == null || it.platform.equals(platform, ignoreCase = true)) }
+        val picker = DevicePicker(api, JsonObject(deviceOptions() + buildJsonObject { parent?.driverHostPort?.let { put("driver_host_port", it) } }))
+        val up = picker.up(platform)
         deviceIndex?.let { index ->
             val device = up.getOrNull(index) ?: throw CliError("There is no device at index $index: ${up.size} connected.")
             println("Running on ${device.name}")
             return device.id
         }
         return when (up.size) {
-            0 -> throw CliError("No running devices found. Please either start a device manually or via running maestro start-device, and try again.")
+            // The user is offered one to start.
+            0 -> picker.start(platform).id
             1 -> up.single().id
             else -> {
                 val hint = if (platform == null) " You can also narrow by platform using --platform <android|ios>." else ""

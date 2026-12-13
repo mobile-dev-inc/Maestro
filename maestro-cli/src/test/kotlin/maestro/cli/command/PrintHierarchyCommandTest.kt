@@ -12,9 +12,10 @@ import java.nio.file.Files
  */
 class PrintHierarchyCommandTest : ClientProcess() {
 
-    private fun hierarchy(vararg arguments: String, up: String? = null): Exited =
+    private fun hierarchy(vararg arguments: String, up: String? = null, stdin: String? = null): Exited =
         client(
             *arguments,
+            stdin = stdin,
             environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()) + listOfNotNull(up?.let { "FAKE_ENGINE_UP" to it }),
         )
 
@@ -80,13 +81,69 @@ class PrintHierarchyCommandTest : ClientProcess() {
     }
 
     @Test
-    fun `with no device up, or none that the engine knows, it says so`() {
-        val none = hierarchy("hierarchy", up = "nothing")
-        assertThat(none.exitCode).isEqualTo(1)
-        assertThat(clientErrors().trim())
-            .isEqualTo("No running devices found. Please either start a device manually or via running maestro start-device, and try again.")
-        assertThat(Files.readString(stdout).trim()).isEmpty()
+    fun `with no device up, the user is offered one to start, and with nobody there to choose it says what to do`() {
+        val nobody = hierarchy("hierarchy", up = "nothing", stdin = "")
 
+        assertThat(nobody.exitCode).isEqualTo(1)
+        assertThat(clientErrors().trim())
+            .isEqualTo("Please either start a device manually or via running maestro start-device to proceed running your flows")
+        assertThat(Files.readString(stdout).lines().filter { it.isNotBlank() }).containsExactly(
+            "No running devices found. Launch a device manually or select a number from the options below:",
+            "[1] Start or create a Maestro recommended device",
+            "[2] List existing devices",
+            "[3] Quit",
+        ).inOrder()
+        assertThat(engineAsked()).containsExactly("devices")
+    }
+
+    @Test
+    fun `a device the user chooses among those that are not up is started, and is the one asked about`() {
+        // The second of the choices, then a number there is no device for, then the third device.
+        val client = hierarchy("--driver-host-port", "7100", "hierarchy", "--compact", up = "nothing", stdin = "2\n0\n3\n")
+
+        assertWithMessage(clientErrors()).that(client.exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout).lines().filter { it.isNotBlank() }.drop(4).map { it.removePrefix("\u001b[H\u001b[2J") }).containsExactly(
+            // The devices the engine could start, by platform. A browser is none of them.
+            "Android",
+            "[1] Fake Tablet",
+            "[2] Fake Phone",
+            "[3] Fake Phone, newer",
+            "[4] Fake Phone, unknown",
+            "Choose a device to boot and run on.",
+            "Enter a number from the list above:",
+            "Enter a number from the list above:",
+            "Launching Android emulator...",
+            "element_num,depth,attributes,parent_num",
+            "0,0,\"\",",
+        ).inOrder()
+        assertThat(engineAsked()).containsExactly("devices", "devices", "start_device", "hierarchy").inOrder()
+        // It is started by what the engine calls it, and how the engine reaches a device is handed on.
+        assertThat(Files.readAllLines(requests)[2]).contains(""""params":{"device":"fake-3","options":{"driver_host_port":7100}}""")
+        assertThat(asked()).contains(""""device":"fake-3"""")
+    }
+
+    @Test
+    fun `a device like those of Maestro Cloud is started for the platform the user enters`() {
+        val client = hierarchy("hierarchy", up = "nothing", stdin = "1\nAndroid\n")
+
+        assertWithMessage(clientErrors()).that(client.exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout)).contains("Please specify a device platform [android, ios, web]:")
+        assertThat(Files.readString(stdout)).contains("Launching Android emulator...")
+        assertThat(engineAsked()).containsExactly("devices", "start_device", "devices", "hierarchy").inOrder()
+        assertThat(Files.readAllLines(requests)[1]).contains(""""method":"start_device","params":{"options":{"platform":"android"}}""")
+        // The engine says what the device it started is called.
+        assertThat(asked()).contains(""""device":"fake-9"""")
+
+        // The platform the user named with the command is not asked for again.
+        Files.delete(requests)
+        val named = hierarchy("--platform", "ios", "hierarchy", up = "nothing", stdin = "1\n")
+        assertWithMessage(clientErrors()).that(named.exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout)).contains("Launching iOS simulator...")
+        assertThat(Files.readAllLines(requests)[1]).contains(""""options":{"platform":"ios"}""")
+    }
+
+    @Test
+    fun `a device the engine does not know, or a platform there is not, is said`() {
         val unknown = hierarchy("--device", "missing", "hierarchy")
         assertThat(unknown.exitCode).isEqualTo(1)
         assertThat(clientErrors().trim()).isEqualTo("Device with id missing is not connected")
