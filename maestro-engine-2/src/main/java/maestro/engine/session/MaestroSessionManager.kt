@@ -27,7 +27,7 @@ import ios.xctest.XCTestIOSDevice
 import maestro.Driver
 import maestro.Maestro
 import maestro.device.Device
-import maestro.engine.CliError
+import maestro.engine.util.EngineError
 import maestro.device.DeviceService
 import maestro.device.Platform
 import maestro.utils.CliInsights
@@ -170,7 +170,7 @@ object MaestroSessionManager {
                 // method is `TODO("Not yet implemented")`, so a run would build the driver with
                 // xcodebuild, install it, and only then blow up with NotImplementedError on the
                 // flow's first launchApp. Fail here instead, before any of that work happens.
-                throw CliError(
+                throw EngineError(
                     "Physical iOS devices are not yet supported. Maestro runs iOS flows on " +
                         "simulators only (physical devices are supported on Android).\n" +
                         "Connected iPhone: ${device.description}"
@@ -280,7 +280,7 @@ object MaestroSessionManager {
     /** The device that is up under [deviceId]. */
     private fun connected(deviceId: String): Device.Connected =
         DeviceService.listConnectedDevices().find { it.instanceId.equals(deviceId, ignoreCase = true) }
-            ?: throw CliError("Device with id $deviceId is not connected")
+            ?: throw EngineError("Device with id $deviceId is not connected")
 
     private fun Driver.wrapped(platform: Platform, wrapDriver: ((Driver, Platform) -> Driver)?): Driver =
         wrapDriver?.invoke(this, platform) ?: this

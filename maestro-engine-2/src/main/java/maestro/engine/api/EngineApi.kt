@@ -2,7 +2,7 @@ package maestro.engine.api
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import maestro.engine.Dependencies
+import maestro.engine.util.Dependencies
 import maestro.engine.report.TestDebugReporter
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
@@ -22,7 +22,7 @@ import kotlin.system.exitProcess
  *     <- {"id": 1, "result": {"hierarchy": "..."}}
  *
  *     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
- *     <- {"id": 2, "error": {"message": "Failed to take screenshot: CliError: Device with id nope is not connected"}}
+ *     <- {"id": 2, "error": {"message": "Failed to take screenshot: EngineError: Device with id nope is not connected"}}
  *
  *     -> {"id": 3, "method": "run", "params": {"device": "emulator-5554", "flow": "/flows/login.yaml"}}
  *     <- {"event": "command", "request": 3, "data": {"id": "2", "status": "running"}}

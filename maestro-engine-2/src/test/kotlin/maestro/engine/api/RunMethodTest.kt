@@ -13,7 +13,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import maestro.Maestro
-import maestro.engine.CliError
+import maestro.engine.util.EngineError
 import maestro.test.drivers.FakeDriver
 import maestro.test.drivers.FakeLayoutElement
 import org.junit.jupiter.api.Test
@@ -34,7 +34,7 @@ class RunMethodTest {
     /** Connects to a fake device, whatever it is called, except to one called `missing`. */
     private val connectedWith = mutableListOf<JsonObject>()
     private val sessions = DeviceSessions { deviceId, options ->
-        if (deviceId == "missing") throw CliError("Device with id missing is not connected")
+        if (deviceId == "missing") throw EngineError("Device with id missing is not connected")
         connectedWith += options
         val actions = DeviceSessions.Actions()
         val driver = FakeDriver().apply {

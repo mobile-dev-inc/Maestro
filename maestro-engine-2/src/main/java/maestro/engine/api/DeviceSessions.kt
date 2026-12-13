@@ -2,7 +2,7 @@ package maestro.engine.api
 
 import kotlinx.serialization.json.JsonObject
 import maestro.Maestro
-import maestro.engine.CliError
+import maestro.engine.util.EngineError
 import maestro.engine.session.MaestroSessionManager
 import maestro.engine.util.isPortAvailable
 import maestro.orchestra.WorkspaceConfig.PlatformConfiguration
@@ -118,7 +118,7 @@ internal class DeviceSessions(
         /** The port that was asked for, which has to be free, or one that is. */
         private fun driverHostPort(asked: Int?): Int {
             if (asked == null) return ServerSocket(0).use { it.localPort }
-            if (!isPortAvailable(asked)) throw CliError("Requested driver host port $asked is not available")
+            if (!isPortAvailable(asked)) throw EngineError("Requested driver host port $asked is not available")
             return asked
         }
     }

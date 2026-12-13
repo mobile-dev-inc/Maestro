@@ -3,7 +3,7 @@ package maestro.engine.device
 import maestro.device.DeviceService
 import maestro.device.Device
 import maestro.device.Platform
-import maestro.engine.CliError
+import maestro.engine.util.EngineError
 import maestro.engine.util.*
 import maestro.device.DeviceSpec
 import maestro.device.util.AndroidEnvUtils
@@ -38,7 +38,7 @@ object DeviceCreateUtil {
     ): Device.AvailableForLaunch {
         // check connected device
         if (DeviceService.isDeviceConnected(deviceSpec.deviceName, Platform.IOS) != null && shardIndex == null && !forceCreate) {
-            throw CliError("A device with name ${deviceSpec.deviceName} is already connected")
+            throw EngineError("A device with name ${deviceSpec.deviceName} is already connected")
         }
 
         // check existing device
@@ -69,7 +69,7 @@ object DeviceCreateUtil {
                     To install additional iOS runtimes checkout this guide:
                     * https://developer.apple.com/documentation/xcode/installing-additional-simulator-runtimes
                 """.trimIndent()
-                throw CliError(msg)
+                throw EngineError(msg)
             } else if (error.contains("xcrun: error: unable to find utility \"simctl\"")) {
                 val msg = """
                     The xcode-select CLI tools are not installed, install with xcode-select --install
@@ -77,11 +77,11 @@ object DeviceCreateUtil {
                     If the xcode-select CLI tools are already installed, the path may be broken. Try
                     running sudo xcode-select -r to repair the path and re-run this command
                 """.trimIndent()
-                throw CliError(msg)
+                throw EngineError(msg)
             } else if (error.contains("Invalid device type")) {
-                throw CliError("Device type ${deviceSpec.model} is either not supported or not found.")
+                throw EngineError("Device type ${deviceSpec.model} is either not supported or not found.")
             } else {
-                throw CliError(error)
+                throw EngineError(error)
             }
         }
 
@@ -101,7 +101,7 @@ object DeviceCreateUtil {
     ): Device.AvailableForLaunch {
         // check connected device
         if (DeviceService.isDeviceConnected(deviceSpec.deviceName, Platform.ANDROID) != null && shardIndex == null && !forceCreate)
-            throw CliError("A device with name ${deviceSpec.deviceName} is already connected")
+            throw EngineError("A device with name ${deviceSpec.deviceName} is already connected")
 
         // existing device
         val existingDevice =
@@ -125,7 +125,7 @@ object DeviceCreateUtil {
         if (!DeviceService.isAndroidSystemImageInstalled(systemImage)) {
             val offered = DeviceService.resolveSystemImage(deviceSpec.os, deviceSpec.cpuArchitecture)
             if (offered != null && offered != systemImage) {
-                throw CliError(
+                throw EngineError(
                     """
                     System image $systemImage is not available for ${deviceSpec.os}. The Android SDK offers $offered instead.
                     Re-run with: --device-os $offered
@@ -149,7 +149,7 @@ object DeviceCreateUtil {
                 force = forceCreate,
             )
         } catch (e: IllegalStateException) {
-            throw CliError("${e.message}")
+            throw EngineError("${e.message}")
         }
 
         PrintUtils.message("Created Android emulator: ${deviceSpec.deviceName} ($systemImage)")

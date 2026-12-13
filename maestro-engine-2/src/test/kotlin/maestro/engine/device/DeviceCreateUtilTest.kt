@@ -8,7 +8,7 @@ import io.mockk.unmockkObject
 import io.mockk.verify
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import maestro.engine.CliError
+import maestro.engine.util.EngineError
 import maestro.engine.util.EnvUtils
 import maestro.engine.api.StartDeviceMethod
 import maestro.device.Device
@@ -104,7 +104,7 @@ class DeviceCreateUtilTest {
         every { DeviceService.resolveSystemImage("android-37", EnvUtils.getMacOSArchitecture()) } returns offered
         val spec = specFor("android-37")
 
-        val error = assertThrows<CliError> { DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false) }
+        val error = assertThrows<EngineError> { DeviceCreateUtil.getOrCreateAndroidDevice(spec, forceCreate = false) }
 
         assertThat(error.message).contains("--device-os $offered")
         assertThat(spec.os).isEqualTo("android-37")
