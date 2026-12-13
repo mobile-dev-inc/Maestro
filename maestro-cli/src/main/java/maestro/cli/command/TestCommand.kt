@@ -15,6 +15,7 @@ import maestro.cli.insights.TestAnalysis
 import maestro.cli.model.TestExecutionSummary
 import maestro.cli.promotion.CloudPromotion
 import maestro.cli.report.ReporterFactory
+import maestro.cli.runner.ContinuousFlow
 import maestro.cli.runner.ShardPlan
 import maestro.cli.runner.TestDevices
 import maestro.cli.runner.TestFlow
@@ -44,8 +45,7 @@ import kotlin.io.path.absolutePathString
  * The client runs them: it asks an engine which flows there are, and runs them one at a time through the
  * engine's API. More than one flow, or one that a report is wanted of, is a suite: the flows run one after
  * another, on each device with an engine of its own, and the client says how each went. One flow on its own
- * ([runsOneFlow]) has its commands shown as they run. Only a flow that is run again each time it changes
- * ([runsContinuously]) is still handed to the engine.
+ * ([runsOneFlow]) has its commands shown as they run, and with `--continuous` runs again each time it changes.
  */
 @CommandLine.Command(
     name = "test",
@@ -204,9 +204,6 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
      */
     fun runsOneFlow(): Boolean = flowFiles.isSingleFile && format == ReportFormat.NOOP && (shardAll ?: 1) <= 1
 
-    /** Whether the flow is run again each time it changes, which is still the engine's to do. */
-    fun runsContinuously(): Boolean = continuous && runsOneFlow()
-
     override fun call(): Int {
         if (shardSplit != null && shardAll != null) {
             throw CliError("Options --shard-split and --shard-all are mutually exclusive.")
@@ -229,30 +226,32 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         val engines = CopyOnWriteArrayList<EngineApi>()
         // Each engine keeps its log with the files of the run, and prints it as well when asked to.
         fun newEngine(): EngineApi = EngineApi(engine, output.logs, parent?.verbose == true).also { engines += it }
+        // Whether this process is ending: then the engines go away under the run, which is no failure of it.
+        val leaving = AtomicBoolean()
+        Runtime.getRuntime().addShutdownHook(Thread({ leaving.set(true) }, "leaving"))
         // An interrupt ends this process as it ends one that does not handle it, once the engines have closed
         // their devices: a shell then stops the loop it runs maestro in.
-        val interrupted = AtomicBoolean()
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             dieOfInterrupt(after = {
-                interrupted.set(true)
+                leaving.set(true)
                 engines.forEach { it.close() }
             })
         }
 
         try {
-            return run(output, ::newEngine)
+            return run(output, ::newEngine, leaving::get)
         } catch (e: Throwable) {
             // The run was cut short, and what failed is the engines going away. This process ends with them,
             // with nothing more to say.
-            while (interrupted.get()) Thread.sleep(Long.MAX_VALUE)
+            while (leaving.get()) Thread.sleep(Long.MAX_VALUE)
             throw e
         } finally {
             engines.forEach { it.close() }
         }
     }
 
-    /** Runs the flows on engines that [newEngine] starts, and returns the exit code. */
-    private fun run(output: TestOutput, newEngine: () -> EngineApi): Int {
+    /** Runs the flows on engines that [newEngine] starts, and returns the exit code. [leaving] says whether this process is ending. */
+    private fun run(output: TestOutput, newEngine: () -> EngineApi, leaving: () -> Boolean): Int {
         val first = newEngine()
         val plan = asking {
             FlowPlan.ask(
@@ -285,8 +284,16 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         shards.notice?.let { PrintUtils.info(it) }
         if (shards.flowCount > 5) CloudPromotion.fasterResults()
 
-        val options = engineOptions(plan, folder)
-        if (runsOneFlow()) return runFlow(first, devices.first(), plan.flows.first(), options, folder)
+        if (runsOneFlow()) {
+            val flow = plan.flows.first()
+            if (!continuous) return runFlow(first, devices.first(), flow, engineOptions(plan, aiOutput = folder), folder)
+
+            // A flow that is run again each time it changes leaves no files, as it never did.
+            if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
+            ContinuousFlow(devices.first(), env, engineOptions(plan, aiOutput = null), newEngine, leaving) {
+                AnsiResultView("> Press [ENTER] to restart the Flow\n\n")
+            }.run(flow.path.toFile(), first)
+        }
 
         if (continuous) {
             throw CommandLine.ParameterException(
@@ -295,6 +302,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
             )
         }
 
+        val options = engineOptions(plan, aiOutput = folder)
         val sharded = shards.shards.size > 1
         val summaries = inParallel(shards.shards.mapIndexed { index, groups ->
             {
@@ -318,7 +326,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         if (sharded) printShards(passed, total, summaries)
         if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
         // The analysis is Maestro Cloud's, which is the client's to ask.
-        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).use { it.analyze(folder) }
+        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).analyze(folder)
         return if (passed == total) 0 else 1
     }
 
@@ -336,7 +344,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
         if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
         if (!passed) CloudPromotion.debug()
         // The analysis is Maestro Cloud's, which is the client's to ask.
-        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).use { it.analyze(folder) }
+        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).analyze(folder)
         return if (passed) 0 else 1
     }
 
@@ -368,7 +376,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
      * What the user asked of the engine in particular, by the names the Maestro 2 engine has for it, on top of
      * what the engine's plan asked to be handed back.
      */
-    private fun engineOptions(plan: FlowPlan, folder: Path): JsonObject = JsonObject(
+    private fun engineOptions(plan: FlowPlan, aiOutput: Path?): JsonObject = JsonObject(
         plan.options + deviceOptions() + buildJsonObject {
             put("reinstall_driver", reinstallDriver)
             if (headless) put("headless", true)
@@ -378,7 +386,7 @@ internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCo
             (platform ?: parent?.platform)?.let { put("platform", it) }
             if (analyze) put("analyze", true)
             // What the AI commands of the flows find is kept with the files of the run.
-            put("ai_output", folder.toAbsolutePath().toString())
+            aiOutput?.let { put("ai_output", it.toAbsolutePath().toString()) }
         }
     )
 

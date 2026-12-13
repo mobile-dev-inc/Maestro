@@ -31,6 +31,8 @@ The client starts the engine as a process, the class that `api-main-class` names
   the client leaves on the terminal.
 - A device is connected to by the first request that names it and stays connected until the process ends.
 - The client ends the process by closing its stdin. The engine then closes its devices and exits.
+- No request can be taken back. A client that no longer wants a run ends the process, and starts another for
+  what it asks next.
 
 The client may start the engine with `--logs <folder>`, a folder for the engine to keep its log in, and with
 `--verbose`, which has it print that log to stderr as well. It may start more than one engine, such as one

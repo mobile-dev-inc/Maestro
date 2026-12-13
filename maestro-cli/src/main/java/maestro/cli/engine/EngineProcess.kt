@@ -18,15 +18,10 @@ internal class EngineProcess(
     private val javaHome: Path = Paths.get(System.getProperty("java.home")),
 ) {
 
-    fun command(
-        arguments: List<String>,
-        mainClass: String = engine.mainClass,
-        properties: Map<String, String> = emptyMap(),
-    ): List<String> {
+    fun command(arguments: List<String>, mainClass: String = engine.mainClass): List<String> {
         val java = javaHome.resolve("bin").resolve(if (windows) "java.exe" else "java").toString()
         val rest = engine.jvmArgs +
             JvmOptions.fromEnvironment(environment, windows) +
-            properties.map { (name, value) -> "-D$name=$value" } +
             listOf("-classpath", engine.classpath, mainClass) +
             arguments
         return listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest
@@ -35,12 +30,9 @@ internal class EngineProcess(
     /**
      * Runs the engine and returns its exit code. It does not return once this process has been told to stop:
      * then the run was cut short, and this process ends with the engine, with nothing more to do or to say.
-     *
-     * [properties] are system properties for the engine's JVM, which is how the client tells an engine what
-     * is not on the command line the user typed.
      */
-    fun run(arguments: List<String>, properties: Map<String, String> = emptyMap()): Int {
-        val process = ProcessBuilder(command(arguments, properties = properties)).inheritIO().start()
+    fun run(arguments: List<String>): Int {
+        val process = ProcessBuilder(command(arguments)).inheritIO().start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
         if (!windows) dieOfInterrupt(after = { stop(process) })
         val exitCode = process.waitFor()

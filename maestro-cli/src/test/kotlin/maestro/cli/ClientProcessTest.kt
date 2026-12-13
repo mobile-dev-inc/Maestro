@@ -11,7 +11,6 @@ import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
 import java.nio.file.Files
 import java.nio.file.Paths
-import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 
@@ -376,44 +375,6 @@ class ClientProcessTest : ClientProcess() {
     }
 
     @Test
-    fun `test --analyze has the files the engine lists sent to Maestro Cloud, and puts the report with them`() {
-        val output = Files.createDirectories(dir.resolve("output")).toRealPath()
-        Files.writeString(output.resolve("maestro.log"), "a log")
-
-        PostHogStandIn().use { cloud ->
-            val client = client(
-                "test", "--continuous", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml",
-                engine = "analysis $output",
-            )
-
-            assertWithMessage(Files.readString(stdout) + Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
-            val listing = engineStarted().jvmOptions.single { it.startsWith("-Dmaestro.analysisFiles=") }.substringAfter("=")
-            // The file was the client's, for as long as the run took.
-            assertThat(Files.exists(Paths.get(listing))).isFalse()
-            val analysis = cloud.analyses().single()
-            assertThat(analysis.authorization).isEqualTo("Bearer the-key")
-            @Suppress("UNCHECKED_CAST")
-            val logs = analysis.files.getValue("logs") as List<Map<String, Any?>>
-            assertThat(logs.single()["data"]).isEqualTo(Base64.getEncoder().encodeToString("a log".toByteArray()))
-            val report = output.resolve("insights-report.html")
-            assertThat(Files.readString(report)).isEqualTo("<html>the report</html>")
-            assertThat(Files.readString(stdout)).contains("The analysis is at file://$report")
-        }
-    }
-
-    @Test
-    fun `a run that did not get to its end is not analysed, and exits as the engine did`() {
-        PostHogStandIn().use { cloud ->
-            val client = client("test", "--continuous", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml", engine = "exit 1")
-
-            assertThat(client.exitCode).isEqualTo(1)
-            assertThat(engineStarted().jvmOptions.count { it.startsWith("-Dmaestro.analysisFiles=") }).isEqualTo(1)
-            assertThat(cloud.analyses()).isEmpty()
-            assertThat(Files.readString(stdout)).isEmpty()
-        }
-    }
-
-    @Test
     fun `a first run is told that runs can be analysed, once and after what it asked for`() {
         val firstRun = mapOf("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "false")
 
@@ -424,13 +385,6 @@ class ClientProcessTest : ClientProcess() {
 
         client("bugreport", environment = firstRun)
         assertThat(Files.readString(stdout)).doesNotContain("Try out our new Analyze with Ai feature.")
-    }
-
-    @Test
-    fun `a run that was not asked to be analysed is told of no file`() {
-        client("test", "--continuous", "flow.yaml")
-
-        assertThat(engineStarted().jvmOptions.filter { it.startsWith("-Dmaestro.analysisFiles=") }).isEmpty()
     }
 
     @Test

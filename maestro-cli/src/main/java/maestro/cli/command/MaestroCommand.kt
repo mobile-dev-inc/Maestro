@@ -5,11 +5,9 @@ import maestro.cli.analytics.Analytics
 import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.RunReport
-import maestro.cli.api.ApiClient
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineProcess
 import maestro.cli.insights.AnalysisNotification
-import maestro.cli.insights.TestAnalysis
 import maestro.cli.update.Updates
 import maestro.cli.update.printUpdateNotice
 import maestro.cli.util.EnvUtils
@@ -129,27 +127,15 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
             // Flows are run by the client, one at a time through the engine's API.
-            asked is TestCommand && !asked.runsContinuously() -> {
+            asked is TestCommand -> {
                 ranHere = true
                 AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
                 val run = { CommandLine.RunLast().execute(parsed) }
                 RunReport.of(asked)?.around(run) ?: run()
             }
             asked is EngineCommand -> {
-                // A run made with `test --analyze` is analysed by Maestro Cloud, which is the client's to ask.
-                val analysis = (asked as? TestCommand)?.takeIf { it.analyze }
-                    ?.let { TestAnalysis(ApiClient(it.apiUrl), it.apiKey) }
-                try {
-                    val run = { engineProcess.run(arguments, analysis?.engineProperties.orEmpty()) }
-                    val exitCode = RunReport.of(asked)?.around(run) ?: run()
-                    if (analysis != null) {
-                        AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
-                        analysis.analyze()
-                    }
-                    exitCode
-                } finally {
-                    analysis?.close()
-                }
+                val run = { engineProcess.run(arguments) }
+                RunReport.of(asked)?.around(run) ?: run()
             }
             // A command of the client's own, or no command at all, which is a usage error.
             else -> {

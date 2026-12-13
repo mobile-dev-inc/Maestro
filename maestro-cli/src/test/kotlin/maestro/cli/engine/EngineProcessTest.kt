@@ -38,23 +38,6 @@ class EngineProcessTest {
     }
 
     @Test
-    fun `puts what the client tells the engine after the user's options, so that it has the last word`() {
-        val environment = mapOf("MAESTRO_OPTS" to "-Dmaestro.analysisFiles=/elsewhere")
-
-        val command = process(windows = false, environment)
-            .command(listOf("test", "flow.yaml"), properties = mapOf("maestro.analysisFiles" to "/tmp/a run.json"))
-
-        assertThat(command.drop(1)).containsExactly(
-            "--enable-native-access=ALL-UNNAMED",
-            "-Dmaestro.analysisFiles=/elsewhere",
-            "-Dmaestro.analysisFiles=/tmp/a run.json",
-            "-classpath", "/opt/maestro/lib/maestro-2/*",
-            "maestro.cli.AppKt",
-            "test", "flow.yaml",
-        ).inOrder()
-    }
-
-    @Test
     fun `starts the engine's API with nothing after its class, unless there is a log to keep or to print`() {
         val api = Engine("/opt/maestro/lib/maestro-2/*", "maestro.cli.AppKt", jvmArgs = emptyList(), apiMainClass = "maestro.cli.engineapi.EngineApiKt")
         val process = EngineProcess(api, emptyMap(), windows = false, javaHome = Paths.get("/jdk"))

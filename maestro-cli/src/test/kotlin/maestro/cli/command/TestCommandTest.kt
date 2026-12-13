@@ -37,6 +37,12 @@ class TestCommandTest : ClientProcess() {
 
     private fun said(): String = Files.readString(stdout).replace("\r\n", "\n")
 
+    /** What has a fake engine write down what it is asked, and when it is told to stop. */
+    private val fakeEngine get() = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "FAKE_ENGINE_STOPPED" to stopped.toString())
+
+    /** How many times an engine was asked to run a flow. */
+    private fun ranTimes(): Int = if (Files.exists(requests)) asked("run").size else 0
+
     private fun asked(method: String): List<String> = Files.readAllLines(requests).filter { "\"method\":\"$method\"" in it }
 
     /** The folder of the one run there was. */
@@ -564,13 +570,96 @@ class TestCommandTest : ClientProcess() {
     }
 
     @Test
-    fun `one flow that is run again as it changes is still the engine's to run`() {
-        flows("flows", "a")
+    fun `--continuous runs the flow again each time it changes, and each time ENTER is pressed`() {
+        val flow = flows("flows", "a").resolve("a.yaml")
 
-        val client = client("test", "--continuous", "flows/a.yaml", engine = "exit 5")
+        val client = start("test", "--continuous", "flows/a.yaml", environment = fakeEngine)
+        try {
+            waitUntil { ranTimes() == 1 && said().contains("✅   Run flow") }
+            // What the flow is made of is the engine's to say.
+            assertThat(asked("plan").last()).contains("\"workspace\":true")
+            assertThat(said()).contains(" ║  > Press [ENTER] to restart the Flow")
+            // A flow that is run over and over leaves no files.
+            assertThat(asked("run").single()).doesNotContain("\"artifacts\"")
+            assertThat(asked("run").single()).doesNotContain("\"ai_output\"")
 
-        assertThat(client.exitCode).isEqualTo(5)
-        assertThat(engineStarted().arguments).containsExactly("test", "--continuous", "flows/a.yaml").inOrder()
+            Files.writeString(flow, "appId: com.example.app\n---\n- tapOn: Something else\n")
+            waitUntil { ranTimes() == 2 }
+
+            // Written again as it was, it has not changed.
+            Files.writeString(flow, "appId: com.example.app\n---\n- tapOn: Something else\n")
+            Thread.sleep(1500)
+            assertThat(ranTimes()).isEqualTo(2)
+
+            client.outputStream.write("\n".toByteArray())
+            client.outputStream.flush()
+            waitUntil { ranTimes() == 3 }
+            // The runs were one engine's, which stays connected to the device.
+            assertThat(Files.exists(stopped)).isFalse()
+        } finally {
+            client.destroy()
+            assertThat(client.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        }
+        assertThat(Files.readAllLines(stopped)).hasSize(1)
+    }
+
+    @Test
+    fun `--continuous ends a run that is still going when the flow changes, with its engine`() {
+        val flow = flows("flows", "waiting-a").resolve("waiting-a.yaml")
+
+        val client = start("test", "--continuous", "flows/waiting-a.yaml", environment = fakeEngine + ("FAKE_ENGINE_RELEASE" to dir.resolve("never").toString()))
+        try {
+            waitUntil { ranTimes() == 1 && said().contains("🔲   Tap on Search") }
+
+            Files.writeString(flow, "appId: com.example.app\n---\n- tapOn: Something else\n")
+
+            // The engine API has no way to stop a run: the engine is ended, and another runs the flow.
+            waitUntil { ranTimes() == 2 }
+            assertThat(Files.readAllLines(stopped)).hasSize(1)
+            assertThat(said()).contains("Interrupted")
+            assertThat(client.isAlive).isTrue()
+        } finally {
+            client.destroy()
+            assertThat(client.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        }
+        // Nothing went wrong that is the user's to read: all there is on stderr is each engine's greeting.
+        assertThat(Files.readAllLines(stderr).toSet()).containsExactly("Fake engine, ready when you are")
+    }
+
+    @Test
+    fun `--continuous says what is wrong with a flow it cannot read, and runs it again once it changes`() {
+        val flow = flows("flows", "unreadable").resolve("unreadable.yaml")
+
+        val client = start("test", "--continuous", "flows/unreadable.yaml", environment = fakeEngine)
+        try {
+            waitUntil { said().contains("> Config Section Required") }
+            assertThat(said()).contains("  A flow starts with its configuration")
+            assertThat(client.isAlive).isTrue()
+
+            Files.writeString(flow, "appId: com.example.app\n---\n- tapOn: Something else\n")
+            waitUntil { ranTimes() == 2 }
+        } finally {
+            client.destroy()
+            assertThat(client.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        }
+    }
+
+    @Test
+    fun `--continuous shows a command that failed as failed, and goes on waiting`() {
+        flows("flows", "failing-a")
+
+        val client = start("test", "--continuous", "flows/failing-a.yaml", environment = fakeEngine)
+        try {
+            waitUntil { said().contains("❌   Tap on Search, the first") }
+            Thread.sleep(500)
+            // Why it failed is not said here, nor where the files of the run are: there are none.
+            assertThat(said()).doesNotContain("Element not found")
+            assertThat(said()).doesNotContain("Debug output")
+            assertThat(client.isAlive).isTrue()
+        } finally {
+            client.destroy()
+            assertThat(client.waitFor(30, TimeUnit.SECONDS)).isTrue()
+        }
     }
 
     /** How a suite's duration is printed: this one took next to no time. */
