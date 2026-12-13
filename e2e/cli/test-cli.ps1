@@ -41,8 +41,8 @@ Check "maestro bugreport gives instruction" `
 # fails before any device is needed, so this checks the option parses without needing a device.
 Check "maestro record still accepts --local" `
     "maestro record --local does-not-exist.yaml" "includes" "File not found: does-not-exist.yaml"
-# `record` is run by the engine, a process of its own behind the maestro command. These check that what
-# goes in and what comes out are passed through as they are.
+# The maestro command is a start script in front of a JVM. These check that what goes in and what comes
+# out are passed through as they are.
 Check "maestro passes an argument with a space in it through whole" `
     "maestro record --local 'does not exist.yaml'" "includes" "File not found: does not exist.yaml"
 Check "maestro exits with the exit code of the command" `

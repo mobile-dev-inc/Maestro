@@ -41,6 +41,7 @@ dependencies {
     engine2(project(path = ":maestro-engine-2", configuration = "engine"))
 
     implementation(project(":maestro-utils"))
+    annotationProcessor(libs.picocli.codegen)
     implementation(libs.picocli)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
