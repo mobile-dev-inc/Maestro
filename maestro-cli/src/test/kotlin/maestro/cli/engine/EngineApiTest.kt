@@ -1,7 +1,6 @@
 package maestro.cli.engine
 
 import com.google.common.truth.Truth.assertThat
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach

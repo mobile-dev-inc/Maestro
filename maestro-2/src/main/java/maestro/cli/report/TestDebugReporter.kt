@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.ai.cloud.Defect
-import maestro.orchestra.debug.TestOutputWriter
 import maestro.cli.util.CiUtils
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.IOSEnvUtils
@@ -13,7 +12,6 @@ import maestro.debuglog.LogConfig
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.core.config.Configurator
-import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -56,7 +54,6 @@ object TestDebugReporter {
     private var debugOutputPath: Path? = null
     private var debugOutputPathAsString: String? = null
     private var flattenDebugOutput: Boolean = false
-    private var testOutputDir: Path? = null
     private var sessionFolderName: String? = null
 
     // AI outputs must be saved separately at the end of the flow.
@@ -188,16 +185,12 @@ object TestDebugReporter {
         this.debugOutputPathAsString = debugOutputPathAsString
         this.flattenDebugOutput = flattenDebugOutput
         this.sessionFolderName = folderNameFormatter.format(LocalDateTime.now())
+        // The path is worked out again from what was just set, not kept from an install before this one.
+        debugOutputPath = null
         val path = getDebugOutputPath()
         LogConfig.configure(logFileName = path.absolutePathString() + "/maestro.log", printToConsole = printToConsole)
         logSystemInfo()
         DebugLogStore.logSystemInfo()
-    }
-
-    fun updateTestOutputDir(testOutputDir: Path?) {
-        this.testOutputDir = testOutputDir
-        // Reset debugOutputPath so getDebugOutputPath() will properly handle directory creation
-        debugOutputPath = null
     }
 
     fun getDebugOutputPath(): Path {
@@ -219,7 +212,6 @@ object TestDebugReporter {
         val foldername = sessionFolderName
             ?: folderNameFormatter.format(LocalDateTime.now())
         return when {
-            testOutputDir != null -> testOutputDir!!.resolve(foldername)
             customRootPath != null -> Paths.get(customRootPath, ".maestro", "tests", foldername)
             else -> EnvUtils.xdgStateHome().resolve("tests").resolve(foldername)
         }

@@ -2,7 +2,6 @@ package maestro.cli.util
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import maestro.cli.view.red
 import maestro.device.CPU_ARCHITECTURE
 import java.io.IOException
 import java.nio.file.Path
@@ -17,14 +16,6 @@ object EnvUtils {
     val OS_VERSION: String = System.getProperty("os.version")
 
     val CLI_VERSION: CliVersion? = getCLIVersion()
-
-    fun getVersion(): CliVersion? {
-        return getCLIVersion().apply {
-            if (this == null) {
-                System.err.println("\nWarning: Failed to parse current version".red())
-            }
-        }
-    }
 
     fun xdgStateHome(): Path {
         if (System.getenv("XDG_STATE_HOME") != null) {

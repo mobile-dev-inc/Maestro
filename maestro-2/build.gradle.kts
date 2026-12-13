@@ -59,25 +59,14 @@ dependencies {
     implementation(project(":maestro-client"))
     implementation(project(":maestro-ios"))
     implementation(project(":maestro-ios-driver"))
-    implementation(libs.apk.parser)
-    implementation(libs.dd.plist)
-    implementation(libs.dadb)
     implementation(libs.picocli)
     implementation(libs.jackson.core.databind)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.dataformat.yaml)
-    implementation(libs.jackson.dataformat.xml)
-    implementation(libs.jackson.datatype.jsr310)
     implementation(libs.jansi)
     implementation(libs.jansinative)
     implementation(libs.jcodec)
     implementation(libs.jcodec.awt)
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
-    implementation(platform(libs.netty.bom))
-    implementation(libs.ktor.server.cors)
-    implementation(libs.ktor.server.status.pages)
-    implementation(libs.compress4j)
     implementation(libs.commons.codec)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.html)
@@ -115,10 +104,6 @@ dependencies {
     testImplementation(libs.system.stubs.jupiter)
     // A device that is not there, to run flows on.
     testImplementation(project(":maestro-test"))
-}
-
-tasks.named<Test>("test") {
-    useJUnitPlatform()
 }
 
 java {

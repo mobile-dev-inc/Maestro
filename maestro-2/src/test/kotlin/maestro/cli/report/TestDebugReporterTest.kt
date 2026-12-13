@@ -5,7 +5,6 @@ import io.mockk.every
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import maestro.cli.util.EnvUtils
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -19,14 +18,6 @@ class TestDebugReporterTest {
 
     @TempDir
     lateinit var tempDir: Path
-
-    @BeforeEach
-    fun setUp() {
-        // Reset singleton state between tests.
-        // updateTestOutputDir clears testOutputDir and debugOutputPath;
-        // install() called in each test resets the remaining fields.
-        TestDebugReporter.updateTestOutputDir(null)
-    }
 
     @Test
     fun `will delete old files`() {
@@ -61,49 +52,15 @@ class TestDebugReporterTest {
     }
 
     @Test
-    fun `getDebugOutputPath with flattenDebugOutput ignores testOutputDir`() {
-        TestDebugReporter.install(debugOutputPathAsString = tempDir.pathString, flattenDebugOutput = true, printToConsole = false)
+    fun `getDebugOutputPath follows the last install`() {
+        val first = Files.createDirectories(tempDir.resolve("first"))
+        val second = Files.createDirectories(tempDir.resolve("second"))
+        TestDebugReporter.install(debugOutputPathAsString = first.pathString, flattenDebugOutput = true, printToConsole = false)
+        assertThat(TestDebugReporter.getDebugOutputPath()).isEqualTo(first)
 
-        val testOutputDir = Files.createDirectories(tempDir.resolve("test-output"))
-        TestDebugReporter.updateTestOutputDir(testOutputDir)
-        val path = TestDebugReporter.getDebugOutputPath()
+        TestDebugReporter.install(debugOutputPathAsString = second.pathString, flattenDebugOutput = true, printToConsole = false)
 
-        assertThat(path).isEqualTo(tempDir)
-    }
-
-    @Test
-    fun `getDebugOutputPath returns same path after updateTestOutputDir with null`() {
-        TestDebugReporter.install(debugOutputPathAsString = tempDir.pathString, flattenDebugOutput = false, printToConsole = false)
-        val firstPath = TestDebugReporter.getDebugOutputPath()
-
-        TestDebugReporter.updateTestOutputDir(null)
-        val secondPath = TestDebugReporter.getDebugOutputPath()
-
-        assertThat(secondPath).isEqualTo(firstPath)
-    }
-
-    @Test
-    fun `getDebugOutputPath uses same folder name after updateTestOutputDir`() {
-        TestDebugReporter.install(debugOutputPathAsString = tempDir.pathString, flattenDebugOutput = false, printToConsole = false)
-        val folderName = TestDebugReporter.getDebugOutputPath().fileName.toString()
-
-        val testOutputDir = Files.createDirectories(tempDir.resolve("test-output"))
-        TestDebugReporter.updateTestOutputDir(testOutputDir)
-        val newPath = TestDebugReporter.getDebugOutputPath()
-
-        assertThat(newPath.fileName.toString()).isEqualTo(folderName)
-        assertThat(newPath.startsWith(testOutputDir)).isTrue()
-    }
-
-    @Test
-    fun `getDebugOutputPath uses testOutputDir as base when set`() {
-        val testOutputDir = Files.createDirectories(tempDir.resolve("test-output"))
-        TestDebugReporter.install(debugOutputPathAsString = tempDir.pathString, flattenDebugOutput = false, printToConsole = false)
-        TestDebugReporter.updateTestOutputDir(testOutputDir)
-
-        val path = TestDebugReporter.getDebugOutputPath()
-
-        assertThat(path.startsWith(testOutputDir)).isTrue()
+        assertThat(TestDebugReporter.getDebugOutputPath()).isEqualTo(second)
     }
 
     @Test
