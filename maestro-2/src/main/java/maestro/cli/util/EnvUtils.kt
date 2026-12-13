@@ -2,7 +2,6 @@ package maestro.cli.util
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import maestro.cli.api.CliVersion
 import maestro.cli.view.red
 import maestro.device.CPU_ARCHITECTURE
 import java.io.IOException
@@ -12,16 +11,7 @@ import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
-/** [raw] trimmed, or null if blank or not printable ASCII (unsafe as a header value). */
-internal fun sanitizeGhActionVersion(raw: String?): String? {
-    val trimmed = raw?.trim() ?: return null
-    if (trimmed.isEmpty()) return null
-    return trimmed.takeIf { v -> v.all { it.code in 0x21..0x7E } }
-}
-
 object EnvUtils {
-    private const val PROD_API_URL = "https://api.copilot.mobile.dev"
-
     val OS_NAME: String = System.getProperty("os.name")
     val OS_ARCH: String = System.getProperty("os.arch")
     val OS_VERSION: String = System.getProperty("os.version")
@@ -35,13 +25,6 @@ object EnvUtils {
             }
         }
     }
-
-    val BASE_API_URL: String
-        get() = System.getenv("MAESTRO_API_URL") ?: PROD_API_URL
-
-    /** GitHub Action version for this upload, if set and header-safe. */
-    val ghActionVersion: String?
-        get() = sanitizeGhActionVersion(System.getenv("MAESTRO_GH_ACTION_VERSION"))
 
     fun xdgStateHome(): Path {
         if (System.getenv("XDG_STATE_HOME") != null) {

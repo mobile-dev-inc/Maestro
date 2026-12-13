@@ -20,10 +20,15 @@ internal class EngineProcess(
     private val javaHome: Path = Paths.get(System.getProperty("java.home")),
 ) {
 
-    fun command(arguments: List<String>, mainClass: String = engine.mainClass): List<String> {
+    fun command(
+        arguments: List<String>,
+        mainClass: String = engine.mainClass,
+        properties: Map<String, String> = emptyMap(),
+    ): List<String> {
         val java = javaHome.resolve("bin").resolve(if (windows) "java.exe" else "java").toString()
         val rest = engine.jvmArgs +
             JvmOptions.fromEnvironment(environment, windows) +
+            properties.map { (name, value) -> "-D$name=$value" } +
             listOf("-classpath", engine.classpath, mainClass) +
             arguments
         return listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest
@@ -32,9 +37,12 @@ internal class EngineProcess(
     /**
      * Runs the engine and returns its exit code. It does not return once this process has been told to stop:
      * then the run was cut short, and this process ends with the engine, with nothing more to do or to say.
+     *
+     * [properties] are system properties for the engine's JVM, which is how the client tells an engine what
+     * is not on the command line the user typed.
      */
-    fun run(arguments: List<String>): Int {
-        val process = ProcessBuilder(command(arguments)).inheritIO().start()
+    fun run(arguments: List<String>, properties: Map<String, String> = emptyMap()): Int {
+        val process = ProcessBuilder(command(arguments, properties = properties)).inheritIO().start()
         Runtime.getRuntime().addShutdownHook(Thread({ stop(process) }, "stop-engine"))
         if (!windows) dieOfInterrupt(after = { stop(process) })
         val exitCode = process.waitFor()
@@ -42,14 +50,10 @@ internal class EngineProcess(
         return exitCode
     }
 
-    /**
-     * Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr.
-     * [arguments] are the command line this process was given, which the Maestro 2 engine attaches to what its
-     * cloud tools report to analytics, for as long as it has those.
-     */
-    fun startApi(arguments: List<String>): Process {
+    /** Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr. */
+    fun startApi(): Process {
         val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
-        return ProcessBuilder(command(arguments, mainClass))
+        return ProcessBuilder(command(emptyList(), mainClass))
             .redirectError(ProcessBuilder.Redirect.INHERIT)
             .start()
     }

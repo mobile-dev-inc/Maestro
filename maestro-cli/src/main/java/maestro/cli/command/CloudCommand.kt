@@ -1,8 +1,21 @@
 package maestro.cli.command
 
+import maestro.cli.CliError
+import maestro.cli.api.ApiClient
+import maestro.cli.cloud.CloudInteractor
+import maestro.cli.cloud.EngineApiUploads
+import maestro.cli.cloud.UploadEngine
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineProcess
+import maestro.cli.util.PrintUtils
+import maestro.utils.TempFileHandler
 import picocli.CommandLine
 import picocli.CommandLine.Option
 import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.Callable
+import java.util.concurrent.TimeUnit
 
 @CommandLine.Command(
     name = "cloud",
@@ -12,7 +25,13 @@ import java.io.File
         "By default, the command will block until all analyses have completed. You can use the --async flag to run the command asynchronously and exit immediately.",
     ]
 )
-internal class CloudCommand : EngineCommand {
+internal class CloudCommand(
+    /** Asked about the flows and the app, which are the engine's to know. See [UploadEngine]. */
+    private val engine: Engine,
+) : Callable<Int> {
+
+    @CommandLine.Spec
+    var spec: CommandLine.Model.CommandSpec? = null
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -148,4 +167,117 @@ internal class CloudCommand : EngineCommand {
 
     @Option(hidden = true, names = ["--timeout"], description = ["Minutes to wait until all flows complete"])
     var resultWaitTimeout = 60
+
+    override fun call(): Int {
+        if (androidApiLevel != null) {
+            PrintUtils.warn("--android-api-level is deprecated and will be removed in a future release. Use --device-os instead (e.g. --device-os=android-34).")
+        }
+        if (iOSVersion != null) {
+            PrintUtils.warn("--ios-version is deprecated and will be removed in a future release. Use --device-os instead (e.g. --device-os=iOS-18-2).")
+        }
+
+        checkFiles()
+
+        TempFileHandler().use { temp ->
+            // The engine is asked once, and is not kept for as long as the cloud takes to run the flows.
+            val prepared = EngineApi { EngineProcess(engine).startApi() }.use { engineApi ->
+                prepare(EngineApiUploads(engineApi), temp.createTempDirectory().toPath())
+            }
+
+            return CloudInteractor(
+                client = ApiClient(apiUrl ?: "https://api.copilot.mobile.dev"),
+                failOnTimeout = failOnTimeout,
+                waitTimeoutMs = TimeUnit.MINUTES.toMillis(resultWaitTimeout.toLong())
+            ).upload(
+                upload = prepared,
+                async = async,
+                flowFile = flowsFile,
+                mapping = mapping,
+                uploadName = uploadName,
+                repoOwner = repoOwner,
+                repoName = repoName,
+                branch = branch,
+                commitSha = commitSha,
+                pullRequestId = pullRequestId,
+                apiKey = apiKey,
+                appBinaryId = appBinaryId,
+                includeTags = includeTags,
+                excludeTags = excludeTags,
+                reportFormat = format,
+                reportOutput = output,
+                failOnCancellation = failOnCancellation,
+                testSuiteName = testSuiteName,
+                disableNotifications = disableNotifications,
+                deviceLocale = deviceLocale,
+                projectId = projectId,
+                deviceModel = deviceModel,
+                deviceOs = deviceOs,
+                androidApiLevel = androidApiLevel,
+                iOSVersion = iOSVersion,
+                priority = priority,
+            )
+        }
+    }
+
+    /** Checks what can be checked of the files that were given without reading the flows. */
+    private fun checkFiles() {
+        if (configFile != null && configFile?.exists()?.not() == true) {
+            throw CliError("The config file ${configFile?.absolutePath} does not exist.")
+        }
+
+        // Maintains backwards compatibility for this syntax: maestro cloud <appFile> <workspace>
+        // App file can be optional now
+        if (this::files.isInitialized) {
+            when (files.size) {
+                2 -> {
+                    appFile = files[0]
+                    flowsFile = files[1]
+                }
+                1 -> {
+                    flowsFile = files[0]
+                }
+            }
+        }
+
+        val hasWorkspace = this::flowsFile.isInitialized
+        val appGiven = appFile != null || appBinaryId != null
+
+        if (!appGiven && !hasWorkspace) {
+            throw CommandLine.MissingParameterException(spec!!.commandLine(), spec!!.findOption("--flows"), "Missing required parameters: '--app-file', " +
+                "'--flows'. " +
+                "Example:" +
+                " maestro cloud --app-file <path> --flows <path>")
+        }
+        if (!hasWorkspace) throw CommandLine.MissingParameterException(spec!!.commandLine(), spec!!.findOption("--flows"), "Missing required parameter for option '--flows'")
+    }
+
+    /**
+     * Has the engine check the flows and the app and write what to send into [dir], and checks that there is
+     * an app to run the flows on.
+     */
+    private fun prepare(uploads: UploadEngine, dir: Path): UploadEngine.Prepared {
+        PrintUtils.message("Evaluating flow(s)...")
+        val prepared = uploads.prepare(
+            UploadEngine.Request(
+                flows = flowsFile,
+                config = configFile,
+                appFile = appFile,
+                appBinaryId = appBinaryId,
+                includeTags = includeTags,
+                excludeTags = excludeTags,
+                env = env,
+                deviceModel = deviceModel,
+                deviceOs = deviceOs,
+                deviceLocale = deviceLocale,
+            ),
+            dir,
+        )
+
+        // Flows for a browser need no app, which is the engine's to tell.
+        if (appFile == null && appBinaryId == null && !prepared.forBrowser) {
+            throw CommandLine.MissingParameterException(spec!!.commandLine(), spec!!.findOption("--app-file"), "Missing required parameter for option '--app-file' or " +
+                "'--app-binary-id'")
+        }
+        return prepared
+    }
 }

@@ -45,12 +45,11 @@ import maestro.cli.util.isPortAvailable
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.FileUtils.isWebFlow
 import maestro.cli.util.PrintUtils
-import maestro.cli.insights.TestAnalysisManager
+import maestro.cli.insights.AnalysisFiles
 import maestro.cli.view.greenBox
 import maestro.cli.view.box
 import maestro.cli.view.green
-import maestro.cli.api.ApiClient
-import maestro.cli.auth.Auth
+import maestro.auth.ApiKey
 import maestro.cli.view.cyan
 import maestro.cli.promotion.PromotionStateManager
 import maestro.orchestra.error.ValidationError
@@ -192,9 +191,7 @@ class TestCommand : Callable<Int> {
     @Option(names = ["--api-key"], description = ["[Beta] API key"])
     private var apiKey: String? = null
 
-    private val client: ApiClient = ApiClient(baseUrl = apiUrl)
-    private val auth: Auth = Auth(client)
-    private val authToken: String? = auth.getAuthToken(apiKey, triggerSignIn = false)
+    private val authToken: String? = apiKey ?: ApiKey.getToken()
 
     @Option(
         names = ["--reinstall-driver"],
@@ -397,7 +394,8 @@ class TestCommand : Callable<Int> {
         suites.mergeSummaries()?.saveReport()
 
         if (effectiveShards > 1) printShardsMessage(passed, total, suites)
-        if (analyze) TestAnalysisManager(apiUrl = apiUrl, apiKey = apiKey).runAnalysis(debugOutputPath)
+        // The client has the run analysed, and is told which of its files to send.
+        if (analyze) AnalysisFiles.list(debugOutputPath)
         if (passed == total) 0 else 1
     }
 

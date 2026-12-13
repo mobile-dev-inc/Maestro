@@ -38,6 +38,23 @@ class EngineProcessTest {
     }
 
     @Test
+    fun `puts what the client tells the engine after the user's options, so that it has the last word`() {
+        val environment = mapOf("MAESTRO_OPTS" to "-Dmaestro.analysisFiles=/elsewhere")
+
+        val command = process(windows = false, environment)
+            .command(listOf("test", "flow.yaml"), properties = mapOf("maestro.analysisFiles" to "/tmp/a run.json"))
+
+        assertThat(command.drop(1)).containsExactly(
+            "--enable-native-access=ALL-UNNAMED",
+            "-Dmaestro.analysisFiles=/elsewhere",
+            "-Dmaestro.analysisFiles=/tmp/a run.json",
+            "-classpath", "/opt/maestro/lib/maestro-2/*",
+            "maestro.cli.AppKt",
+            "test", "flow.yaml",
+        ).inOrder()
+    }
+
+    @Test
     fun `on Windows quotes what java would otherwise read differently`() {
         val environment = mapOf("MAESTRO_OPTS" to """-Dname="a b"""")
 

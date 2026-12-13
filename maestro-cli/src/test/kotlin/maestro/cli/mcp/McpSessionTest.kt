@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.add
+import maestro.cli.analytics.PostHogStandIn
 import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
@@ -38,7 +39,7 @@ import javax.imageio.ImageIO
 
 /**
  * An MCP session with `maestro mcp` as it is run: the client as a JVM of its own, speaking MCP on its stdin
- * and stdout, in front of an engine whose API answers with something fixed.
+ * and stdout, in front of an engine whose API answers with something fixed, and of a stand-in for Maestro Cloud.
  */
 class McpSessionTest {
 
@@ -51,6 +52,7 @@ class McpSessionTest {
     private val stopped get() = dir.resolve("stopped.txt")
     private val stderr get() = dir.resolve("stderr.txt")
 
+    private val cloud = PostHogStandIn()
     private lateinit var server: Process
     private lateinit var toServer: BufferedWriter
     private lateinit var fromServer: BufferedReader
@@ -76,6 +78,7 @@ class McpSessionTest {
     @AfterEach
     fun stop() {
         if (::server.isInitialized) server.destroyForcibly()
+        cloud.close()
     }
 
     @Test
@@ -107,10 +110,52 @@ class McpSessionTest {
         val run = call("run") { put("device_id", "fake-1"); put("yaml", "- tapOn: Search") }
         assertThat(run.isError).isTrue()
         assertThat(run.text).isEqualTo("""{"success":false,"device_id":"fake-1","message":"Some flows failed to execute"}""")
+    }
+
+    @Test
+    fun `the cloud tools talk to Maestro Cloud themselves, and have the engine prepare what they upload`() {
+        Files.writeString(dir.resolve("app.zip"), "an app")
+        Files.createDirectories(dir.resolve("flows"))
+        startSession("mcp", "--no-viewer")
 
         val cloudDevices = call("list_cloud_devices")
         assertThat(cloudDevices.isError).isFalse()
-        assertThat(cloudDevices.text).isEqualTo("""{"devices":[]}""")
+        assertThat(cloudDevices.text).isEqualTo(
+            """{"devices":[{"platform":"ios","model":"iPhone 16","supported_os":["18.2"]},""" +
+                """{"platform":"android","model":"Pixel 9","supported_os":["35","34"]}]}"""
+        )
+        assertThat(Files.exists(requests)).isFalse()
+
+        val run = call("run_on_cloud") {
+            put("app_file", "app.zip")
+            put("flows", "flows")
+            put("project_id", "proj_1")
+            put("device_os", "android-34")
+        }
+        assertThat(run.isError).isFalse()
+        val submitted = Json.parseToJsonElement(run.text).jsonObject
+        assertThat(submitted.getValue("upload_id").jsonPrimitive.content).isEqualTo("upload-1")
+        assertThat(submitted.getValue("project_id").jsonPrimitive.content).isEqualTo("proj_1")
+
+        // The engine is asked once, for what to send.
+        assertThat(Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("method").jsonPrimitive.content })
+            .containsExactly("prepare_upload")
+        val upload = cloud.uploads().single()
+        assertThat(upload.project).isEqualTo("proj_1")
+        assertThat(upload.authorization).isEqualTo("Bearer the-key")
+        assertThat(upload.request).containsEntry("deviceOs", "android-34")
+        assertThat(upload.files).containsExactly("workspace", "the flows", "app_binary", "an app")
+
+        // What the engine finds wrong is said in its words, and nothing more is sent.
+        Files.createDirectories(dir.resolve("other-app-flows"))
+        val refused = call("run_on_cloud") {
+            put("app_file", "app.zip")
+            put("flows", "other-app-flows")
+            put("project_id", "proj_1")
+        }
+        assertThat(refused.isError).isTrue()
+        assertThat(refused.text).isEqualTo("No flows in workspace match app ID")
+        assertThat(cloud.uploads()).hasSize(1)
     }
 
     @Test
@@ -148,13 +193,17 @@ class McpSessionTest {
         val workspace = Files.createDirectories(dir.resolve("work space")).toRealPath()
         startSession("mcp", "--no-viewer", "--working-dir", workspace.toString())
 
+        Files.writeString(workspace.resolve("app.zip"), "an app")
+        Files.createDirectories(workspace.resolve("flows"))
+
         call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("flows/login.yaml") } }
-        call("list_cloud_devices")
+        call("run_on_cloud") { put("app_file", "app.zip"); put("flows", "flows"); put("project_id", "proj_1") }
 
         val asked = Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("params").jsonObject }
         assertThat(asked[0].getValue("files").jsonArray.single().jsonPrimitive.content)
             .isEqualTo(workspace.resolve("flows").resolve("login.yaml").toString())
-        assertThat(asked[1].getValue("working_dir").jsonPrimitive.content).isEqualTo(workspace.toString())
+        assertThat(asked[1].getValue("flows").jsonPrimitive.content).isEqualTo(workspace.resolve("flows").toString())
+        assertThat(asked[1].getValue("app_file").jsonPrimitive.content).isEqualTo(workspace.resolve("app.zip").toString())
     }
 
     @Test
@@ -184,7 +233,7 @@ class McpSessionTest {
     }
 
     @Test
-    fun `the session's end is the engine's end, and the engine got the command line`() {
+    fun `the session's end is the engine's end`() {
         startSession("mcp", "--no-viewer")
         call("list_devices")
         val engine = server.children().findFirst().get()
@@ -195,9 +244,9 @@ class McpSessionTest {
         assertThat(server.exitValue()).isEqualTo(0)
         assertThat(engine.isAlive).isFalse()
         assertThat(Files.exists(stopped)).isTrue()
+        // The engine's API takes no command line: what was typed is the client's to read.
         val started = Properties().apply { Files.newInputStream(report).use(::load) }
-        assertThat((0 until started.getProperty("args").toInt()).map { started.getProperty("arg.$it") })
-            .containsExactly("mcp", "--no-viewer").inOrder()
+        assertThat(started.getProperty("args")).isEqualTo("0")
     }
 
     @Test
@@ -208,9 +257,7 @@ class McpSessionTest {
         assertThat(call("list_devices").isError).isFalse()
         toServer.close()
         assertThat(server.waitFor(60, TimeUnit.SECONDS)).isTrue()
-        val started = Properties().apply { Files.newInputStream(report).use(::load) }
-        assertThat((0 until started.getProperty("args").toInt()).map { started.getProperty("arg.$it") })
-            .containsExactly("--verbose", "--no-ansi", "-p", "android", "--device", "fake-1", "mcp", "--no-viewer").inOrder()
+        assertThat(server.exitValue()).isEqualTo(0)
     }
 
     @Test
@@ -288,15 +335,19 @@ class McpSessionTest {
         val rest = listOf(
             "-classpath", System.getProperty("java.class.path"),
             "-Dmaestro.engine2.dir=$engineDir",
+            "-Duser.home=${dir.resolve("home")}",
             "maestro.cli.MainKt",
         ) + arguments
         val builder = ProcessBuilder(listOf(java) + if (windows) rest.map(WindowsArguments::quote) else rest)
             .directory(dir.toFile())
             .redirectError(stderr.toFile())
         builder.environment().apply {
-            keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS"))
+            keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS", "MAESTRO_CLOUD_API_URL"))
             // The server reaches none of the services a real run talks to, and saves no state outside this test's folder.
+            put("MAESTRO_API_URL", cloud.url)
+            put("MAESTRO_CLOUD_API_KEY", "the-key")
             put("MAESTRO_CLI_NO_ANALYTICS", "1")
+            put("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED", "true")
             put("MAESTRO_DISABLE_UPDATE_CHECK", "true")
             put("XDG_STATE_HOME", dir.resolve("state").toString())
             put("FAKE_ENGINE_REPORT", report.toString())

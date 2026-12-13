@@ -1,6 +1,7 @@
 package maestro.cli.command
 
 import maestro.cli.api.ApiClient
+import maestro.cli.cloud.Platform
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.PrintUtils
 import maestro.cli.view.bold
@@ -87,21 +88,5 @@ internal class ListCloudDevicesCommand : Callable<Int> {
     companion object {
         private val ANSI_RE = Regex("\u001B\\[[\\d;]*[^\\d;]")
         private const val SEPARATOR_WIDTH = 53
-    }
-}
-
-/** The platforms Maestro Cloud has devices for, each as it is written out. */
-private enum class Platform(val description: String) {
-    ANDROID("Android"),
-    IOS("iOS"),
-    WEB("Web");
-
-    companion object {
-        fun fromString(p: String): Platform {
-            return entries.firstOrNull { it.description.equals(p, ignoreCase = true) }
-                ?: throw IllegalArgumentException(
-                    "Unknown platform: '$p'. Must be one of: ${entries.joinToString { it.description }}"
-                )
-        }
     }
 }

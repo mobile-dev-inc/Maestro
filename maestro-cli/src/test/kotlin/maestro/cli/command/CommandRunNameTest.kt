@@ -8,7 +8,7 @@ import picocli.CommandLine
 
 class CommandRunNameTest {
 
-    private fun maestro() = maestroCommandLine(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()), emptyList())
+    private fun maestro() = maestroCommandLine(Engine(classpath = "", mainClass = "", jvmArgs = emptyList()))
 
     private fun commandRunName(vararg args: String): String =
         commandRunName(maestro().parseArgs(*args).asCommandLineList().last())

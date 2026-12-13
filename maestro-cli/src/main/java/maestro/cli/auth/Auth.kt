@@ -72,6 +72,20 @@ internal class Auth(
     private val keepToken: (token: String) -> Unit = ApiKey::setToken,
 ) {
 
+    /**
+     * The token to call Maestro Cloud with: [apiKey] when there is one, else the token kept from signing in.
+     * With neither, the user is asked to sign in, unless [triggerSignIn] is false.
+     */
+    fun getAuthToken(apiKey: String?, triggerSignIn: Boolean = true): String? {
+        if (triggerSignIn) {
+            return apiKey // Check for API key
+                ?: ApiKey.getToken()
+                ?: triggerSignInFlow() // Otherwise, trigger the sign-in flow
+        }
+        return apiKey // Check for API key
+            ?: ApiKey.getToken()
+    }
+
     fun triggerSignInFlow(): String {
         val deferredToken = CompletableDeferred<String>()
 

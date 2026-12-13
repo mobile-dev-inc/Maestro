@@ -1,11 +1,15 @@
 package maestro.cli.command
 
+import maestro.cli.CliError
 import maestro.cli.analytics.Analytics
 import maestro.cli.analytics.CliCommandRunEvent
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.RunReport
+import maestro.cli.api.ApiClient
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineProcess
+import maestro.cli.insights.AnalysisNotification
+import maestro.cli.insights.TestAnalysis
 import maestro.cli.update.Updates
 import maestro.cli.update.printUpdateNotice
 import maestro.cli.util.EnvUtils
@@ -57,13 +61,13 @@ internal class MaestroCommand {
 /**
  * `maestro` with every command it has, in the order its help lists them.
  *
- * [engine] and [arguments], the command line as it was typed, are for `mcp`, which asks an engine for its work
- * on devices.
+ * [engine] is for the commands the client runs that ask an engine for part of their work: `mcp` for what it
+ * does on devices, `cloud` for what it uploads.
  */
-internal fun maestroCommandLine(engine: Engine, arguments: List<String>): CommandLine {
+internal fun maestroCommandLine(engine: Engine): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
         .addSubcommand(TestCommand())
-        .addSubcommand(CloudCommand())
+        .addSubcommand(CloudCommand(engine))
         .addSubcommand(RecordCommand())
         .addSubcommand(PrintHierarchyCommand())
         .addSubcommand(QueryCommand())
@@ -79,7 +83,7 @@ internal fun maestroCommandLine(engine: Engine, arguments: List<String>): Comman
         .addSubcommand(ChatCommand())
         .addSubcommand(CheckSyntaxCommand())
         .addSubcommand(DriverCommand())
-        .addSubcommand(McpCommand(engine, arguments))
+        .addSubcommand(McpCommand(engine))
         // Set once the commands are there, so that it holds for them too.
         .setUsageHelpWidth(160)
         .setCaseInsensitiveEnumValuesAllowed(true)
@@ -93,15 +97,22 @@ internal fun maestroCommandLine(engine: Engine, arguments: List<String>): Comman
  * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
- * completion script, `mcp`, and the commands that need no engine, such as `login`.
+ * completion script, `mcp` and `cloud`, which ask an engine for part of their work, and the commands that need
+ * no engine, such as `login`.
  *
  * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
 internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val arguments = args.toList()
     val engineProcess = EngineProcess(engine)
-    val commandLine = maestroCommandLine(engine, arguments)
+    val commandLine = maestroCommandLine(engine)
     var versionAsked = false
+    var reported = false
+    // A run is reported once, also when a command gets as far as running before it rejects its arguments.
+    fun report(command: CommandLine) {
+        if (!reported) reportRun(command)
+        reported = true
+    }
 
     Analytics.commandString = CommandArgsSanitizer.sanitize(args)
     Updates.fetchUpdatesAsync()
@@ -109,14 +120,26 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     commandLine.setExecutionStrategy { parsed ->
         val command = parsed.asCommandLineList().last()
         val asked = command.getCommand<Any>()
-        reportRun(command)
+        report(command)
         // Prints the help that was asked for, or the completion script, and is null when neither was.
         val answered = CommandLine.executeHelpRequest(parsed)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
             asked is EngineCommand -> {
-                val report = RunReport.of(asked)
-                report?.around { engineProcess.run(arguments) } ?: engineProcess.run(arguments)
+                // A run made with `test --analyze` is analysed by Maestro Cloud, which is the client's to ask.
+                val analysis = (asked as? TestCommand)?.takeIf { it.analyze }
+                    ?.let { TestAnalysis(ApiClient(it.apiUrl), it.apiKey) }
+                try {
+                    val run = { engineProcess.run(arguments, analysis?.engineProperties.orEmpty()) }
+                    val exitCode = RunReport.of(asked)?.around(run) ?: run()
+                    if (analysis != null) {
+                        AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
+                        analysis.analyze()
+                    }
+                    exitCode
+                } finally {
+                    analysis?.close()
+                }
             }
             // A command of the client's own, or no command at all, which is a usage error.
             else -> {
@@ -129,7 +152,7 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
 
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
-        reportRun(ex.commandLine)
+        report(ex.commandLine)
         if (ex.commandLine.getCommand<Any>() is EngineCommand) {
             engineProcess.run(arguments)
         } else {
@@ -147,14 +170,17 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         cmd.err.println(
             cmd.colorScheme.errorText(ex.message.orEmpty())
         )
-        cmd.err.println("\nThe stack trace was:")
-        cmd.err.println(ex.stackTraceToString())
+        if (ex !is CliError) {
+            cmd.err.println("\nThe stack trace was:")
+            cmd.err.println(ex.stackTraceToString())
+        }
 
         1
     }
 
     try {
         val exitCode = commandLine.execute(*args)
+        AnalysisNotification.maybeNotify()
         printUpdateNotice(ansi = DisableAnsiMixin.asked(commandLine.parseResult))
         // After the help, when both were asked for, and after the notice. picocli prints no version where none
         // is declared.

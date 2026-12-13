@@ -50,6 +50,7 @@ dependencies {
         exclude(group = "io.ktor")
     }
     implementation(libs.jackson.module.kotlin)
+    implementation(libs.jackson.dataformat.xml)
     implementation(libs.jackson.datatype.jsr310)
     implementation(libs.posthog)
     implementation(libs.jansi)
@@ -63,12 +64,15 @@ dependencies {
     implementation(libs.commons.codec)
     implementation(libs.compress4j)
     implementation(libs.appdirs)
+    implementation(libs.kotlinx.html)
+    implementation(libs.mordant)
     // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
     runtimeOnly(libs.slf4j.nop)
 
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.google.truth)
+    testImplementation(libs.mockk)
     testImplementation(libs.square.mock.server)
 }
 

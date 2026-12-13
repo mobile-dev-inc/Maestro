@@ -63,7 +63,6 @@ dependencies {
     implementation(project(":maestro-ios-driver"))
     implementation(libs.apk.parser)
     implementation(libs.dd.plist)
-    implementation(libs.posthog)
     implementation(libs.dadb)
     implementation(libs.picocli)
     implementation(libs.jackson.core.databind)
@@ -75,7 +74,6 @@ dependencies {
     implementation(libs.jansinative)
     implementation(libs.jcodec)
     implementation(libs.jcodec.awt)
-    implementation(libs.square.okhttp)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(platform(libs.netty.bom))
@@ -96,14 +94,16 @@ dependencies {
     implementation(libs.logging.api)
     implementation(libs.logging.layout.template)
     implementation(libs.log4j.core)
-    implementation(libs.mordant)
+    constraints {
+        // appdirs, which the drivers use, asks for a JNA from before Windows on ARM. Nothing else here raises it.
+        implementation("net.java.dev.jna:jna:5.14.0")
+    }
 
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.mockk)
     testImplementation(libs.google.truth)
     testImplementation(libs.system.stubs.jupiter)
-    testImplementation(libs.square.mock.server)
 }
 
 tasks.named<Test>("test") {

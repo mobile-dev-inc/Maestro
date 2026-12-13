@@ -42,6 +42,18 @@ object PrintUtils {
         )
     }
 
+    fun warn(message: String, bold: Boolean = false) {
+        println(
+            Ansi.ansi()
+                .render("\n")
+                .fgYellow()
+                .bold(apply = bold)
+                .render(message)
+                .boldOff()
+                .fgDefault()
+        )
+    }
+
     fun Ansi.bold(apply: Boolean = true): Ansi {
         return if (apply) {
             bold()

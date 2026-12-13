@@ -21,8 +21,8 @@ data class PromotionState(
 )
 
 /**
- * Manages promotion message state persistence.
- * Similar to AnalyticsStateManager, stores all promotion states in a single JSON file.
+ * Manages promotion message state persistence: all promotion states are stored in a single JSON file.
+ * The client keeps `cloudCommandLastUsed` in the same file, as it runs `maestro cloud`.
  */
 class PromotionStateManager {
     private val promotionStatePath: Path = EnvUtils.xdgStateHome().resolve("promotion-state.json")
@@ -57,12 +57,6 @@ class PromotionStateManager {
             else -> currentState
         }
         saveState(updatedState)
-    }
-
-    fun recordCloudCommandUsage() {
-        val today = LocalDate.now().toString()
-        val currentState = getState()
-        saveState(currentState.copy(cloudCommandLastUsed = today))
     }
 
     fun wasCloudCommandUsedWithinDays(days: Int): Boolean {

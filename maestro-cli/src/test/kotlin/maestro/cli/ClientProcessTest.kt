@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
@@ -37,6 +38,7 @@ class ClientProcessTest {
     private val report get() = dir.resolve("report.properties")
     private val stdout get() = dir.resolve("stdout.txt")
     private val stderr get() = dir.resolve("stderr.txt")
+    private val requests get() = dir.resolve("requests.txt")
     private val token get() = dir.resolve("home").resolve(".mobiledev").resolve("authtoken")
     private val version = ClientProcessTest::class.java.classLoader.getResourceAsStream("version.properties")!!
         .use { Properties().apply { load(it) } }
@@ -94,7 +96,6 @@ class ClientProcessTest {
             listOf("test"),
             listOf("test", "--no-such-option", "flow.yaml"),
             listOf("test", "--shard-all", "not a number", "flow.yaml"),
-            listOf("--device", "emulator-5554", "cloud", "--format", "no-such-format", "app.apk", "flows"),
             listOf("start-device"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 2")
@@ -196,6 +197,180 @@ class ClientProcessTest {
         assertThat(client.exitCode).isEqualTo(1)
         assertThat(Files.readString(stdout)).endsWith("Unable to reach Maestro Cloud. Please check your network connection and try again.${System.lineSeparator().repeat(2)}")
         assertThat(Files.readString(stderr)).startsWith("Request failed. Status code: null")
+    }
+
+    @Test
+    fun `cloud has the engine say what to send, and sends it to Maestro Cloud`() {
+        Files.writeString(dir.resolve("app.zip"), "an app")
+        Files.createDirectories(dir.resolve("flows"))
+
+        PostHogStandIn().use { cloud ->
+            val client = client(
+                "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async",
+                "--device-os", "system-images;android-34;google_apis;arm64-v8a", "--device-model", "pixel_6", "-e", "USERNAME=ada",
+                "--include-tags", "smoke", "app.zip", "flows",
+                postHog = cloud,
+                environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "MAESTRO_API_URL" to cloud.url),
+            )
+
+            assertWithMessage(Files.readString(stdout) + Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            // The engine is asked once, and is handed what the user gave.
+            assertThat(engineAsked()).containsExactly("prepare_upload")
+            val asked = Files.readString(requests)
+            assertThat(asked).containsMatch(""""app_file":"[^"]*app\.zip"""")
+            assertThat(asked).contains(""""include_tags":["smoke"]""")
+            assertThat(asked).contains(""""env":{"USERNAME":"ada"}""")
+            assertThat(asked).contains(""""device_os":"system-images;android-34;google_apis;arm64-v8a"""")
+            assertThat(asked).contains(""""device_model":"pixel_6"""")
+            val upload = cloud.uploads().single()
+            assertThat(upload.project).isEqualTo("proj_1")
+            assertThat(upload.authorization).isEqualTo("Bearer the-key")
+            assertThat(upload.files).containsExactly("workspace", "the flows", "app_binary", "an app")
+            // What the flows run with is the engine's to say, and so is a device it describes.
+            assertThat(upload.request).containsEntry("env", mapOf("FROM_ENGINE" to "yes"))
+            assertThat(upload.request).containsEntry("deviceSpec", mapOf("platform" to "ANDROID", "model" to "fake"))
+            assertThat(upload.request).doesNotContainKey("deviceOs")
+            assertThat(upload.request).doesNotContainKey("deviceModel")
+            val said = Files.readString(stdout)
+            assertThat(said).contains("Evaluating flow(s)...")
+            assertThat(said).contains("Uploading Flow(s)...")
+            assertThat(said).contains("Upload successful!")
+            assertThat(said).contains("App binary id: binary-1")
+            assertThat(cloud.events().map { it.name }).containsExactly(
+                "maestro_cli_command_run", "cloud_upload_triggered", "cloud_upload_succeeded", "cloud_run_finished",
+            ).inOrder()
+            // No command of the engine's was run: it was asked, over its API.
+            assertThat(Files.exists(report)).isTrue()
+            assertThat(engineStarted().arguments).isEmpty()
+        }
+    }
+
+    @Test
+    fun `what the engine finds wrong with an upload is said, and nothing is sent`() {
+        Files.writeString(dir.resolve("app.zip"), "an app")
+        Files.createDirectories(dir.resolve("other-app-flows"))
+        Files.createDirectories(dir.resolve("unrunnable-flows"))
+
+        PostHogStandIn().use { cloud ->
+            val wrongApp = client(
+                "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "app.zip", "other-app-flows",
+            )
+            assertThat(wrongApp.exitCode).isEqualTo(1)
+            assertThat(clientErrors()).isEqualTo("No flows in workspace match app ID" + System.lineSeparator())
+            assertThat(Files.readString(stdout)).doesNotContain("Uploading Flow(s)...")
+
+            val unrunnable = client(
+                "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "app.zip", "unrunnable-flows",
+            )
+            assertThat(unrunnable.exitCode).isEqualTo(1)
+            // In the engine's words, whole.
+            assertThat(clientErrors()).isEqualTo(
+                "Upload aborted. Received error when evaluating flow(s):\n\n" +
+                    "Flow inclusion pattern(s) did not match any Flow files" + System.lineSeparator()
+            )
+            assertThat(Files.readString(stdout)).doesNotContain("Uploading Flow(s)...")
+
+            assertThat(cloud.uploads()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `what is wrong with the arguments of cloud is the client's to say, and takes no engine`() {
+        val nothing = client("cloud")
+        assertThat(nothing.exitCode).isEqualTo(2)
+        assertThat(Files.readString(stderr)).startsWith("Missing required parameters: '--app-file', '--flows'.")
+
+        val format = client("--device", "emulator-5554", "cloud", "--format", "no-such-format", "app.apk", "flows")
+        assertThat(format.exitCode).isEqualTo(2)
+        assertThat(Files.readString(stderr)).startsWith("Invalid value for option '--format'")
+
+        assertThat(Files.exists(report)).isFalse()
+    }
+
+    @Test
+    fun `flows that are not for a browser need an app, which is said once the engine has told what they are`() {
+        Files.createDirectories(dir.resolve("flows"))
+        Files.createDirectories(dir.resolve("unrunnable-flows"))
+        Files.createDirectories(dir.resolve("browser-flows"))
+
+        PostHogStandIn().use { cloud ->
+            val noApp = client(
+                "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "flows",
+                environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()),
+            )
+            assertThat(noApp.exitCode).isEqualTo(2)
+            assertThat(clientErrors()).startsWith("Missing required parameter for option '--app-file' or '--app-binary-id'")
+            assertThat(engineAsked()).containsExactly("prepare_upload")
+
+            // Flows that cannot be run are the first thing that is wrong.
+            val unrunnable = client("cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "unrunnable-flows")
+            assertThat(unrunnable.exitCode).isEqualTo(1)
+            assertThat(clientErrors()).startsWith("Upload aborted. Received error when evaluating flow(s):")
+
+            // The fake engine has no app to send for a browser's flows, where a real one sends where they start.
+            val browser = client("cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "browser-flows")
+            assertThat(Files.readString(stdout)).contains("Uploading Flow(s)...")
+            assertThat(browser.exitCode).isEqualTo(1)
+            assertThat(cloud.uploads()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `test --analyze has the files the engine lists sent to Maestro Cloud, and puts the report with them`() {
+        val output = Files.createDirectories(dir.resolve("output")).toRealPath()
+        Files.writeString(output.resolve("maestro.log"), "a log")
+
+        PostHogStandIn().use { cloud ->
+            val client = client(
+                "test", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml",
+                engine = "analysis $output",
+            )
+
+            assertWithMessage(Files.readString(stdout) + Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+            val listing = engineStarted().jvmOptions.single { it.startsWith("-Dmaestro.analysisFiles=") }.substringAfter("=")
+            // The file was the client's, for as long as the run took.
+            assertThat(Files.exists(Paths.get(listing))).isFalse()
+            val analysis = cloud.analyses().single()
+            assertThat(analysis.authorization).isEqualTo("Bearer the-key")
+            @Suppress("UNCHECKED_CAST")
+            val logs = analysis.files.getValue("logs") as List<Map<String, Any?>>
+            assertThat(logs.single()["data"]).isEqualTo(Base64.getEncoder().encodeToString("a log".toByteArray()))
+            val report = output.resolve("insights-report.html")
+            assertThat(Files.readString(report)).isEqualTo("<html>the report</html>")
+            assertThat(Files.readString(stdout)).contains("The analysis is at file://$report")
+        }
+    }
+
+    @Test
+    fun `a run that did not get to its end is not analysed, and exits as the engine did`() {
+        PostHogStandIn().use { cloud ->
+            val client = client("test", "--analyze", "--api-url", cloud.url, "--api-key", "the-key", "flow.yaml", engine = "exit 1")
+
+            assertThat(client.exitCode).isEqualTo(1)
+            assertThat(engineStarted().jvmOptions.count { it.startsWith("-Dmaestro.analysisFiles=") }).isEqualTo(1)
+            assertThat(cloud.analyses()).isEmpty()
+            assertThat(Files.readString(stdout)).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a first run is told that runs can be analysed, once and after what it asked for`() {
+        val firstRun = mapOf("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED" to "false")
+
+        client("bugreport", environment = firstRun)
+        val said = Files.readString(stdout)
+        assertThat(said).contains("Try out our new Analyze with Ai feature.")
+        assertThat(said.indexOf("Try out our new Analyze")).isGreaterThan(said.indexOf("Please open an issue on GitHub"))
+
+        client("bugreport", environment = firstRun)
+        assertThat(Files.readString(stdout)).doesNotContain("Try out our new Analyze with Ai feature.")
+    }
+
+    @Test
+    fun `a run that was not asked to be analysed is told of no file`() {
+        client("test", "flow.yaml")
+
+        assertThat(engineStarted().jvmOptions.filter { it.startsWith("-Dmaestro.analysisFiles=") }).isEmpty()
     }
 
     @Test
@@ -430,6 +605,10 @@ class ClientProcessTest {
 
     private fun engineStarted() = EngineStarted(Properties().apply { Files.newInputStream(report).use(::load) })
 
+    /** The methods the engine's API was asked for, in order. */
+    private fun engineAsked(): List<String> =
+        Files.readAllLines(requests).map { Regex("\"method\":\"([a-z_]+)\"").find(it)!!.groupValues[1] }
+
     private fun client(
         vararg arguments: String,
         engine: String = "",
@@ -475,6 +654,9 @@ class ClientProcessTest {
         }
         builder.environment().apply {
             keys.removeAll(setOf("JAVA_OPTS", "MAESTRO_OPTS", "MAESTRO_CLOUD_API_KEY", "MAESTRO_API_URL", "MAESTRO_CLI_NO_ANALYTICS"))
+            // The client is a person's, wherever the tests run: a CI system's is told less, and counted differently.
+            keys.removeAll(CI_VARIABLES)
+            put("MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED", "true")
             put("FAKE_ENGINE_REPORT", report.toString())
             put("FAKE_ENGINE_ACTION", engine)
             put("MAESTRO_DISABLE_UPDATE_CHECK", "true")
@@ -485,11 +667,23 @@ class ClientProcessTest {
         return builder.start()
     }
 
+    /** What the client wrote to stderr itself: the fake engine's API greets on stdout, which the client passes on there. */
+    private fun clientErrors(): String =
+        Files.readString(stderr).removePrefix("Fake engine, ready when you are" + System.lineSeparator())
+
     private fun waitUntil(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (!condition()) {
             check(System.nanoTime() < deadline) { "timed out waiting" }
             Thread.sleep(50)
         }
+    }
+
+    private companion object {
+        /** What tells Maestro that a CI system is running it. See CiUtils. */
+        val CI_VARIABLES = setOf(
+            "MDEV_CI", "APPVEYOR", "BITBUCKET_BUILD_NUMBER", "BITRISE_IO", "BUILDKITE", "CIRCLECI", "CIRRUS_CI", "DRONE",
+            "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_HOME", "TEAMCITY_VERSION", "TF_BUILD", "CI",
+        )
     }
 }

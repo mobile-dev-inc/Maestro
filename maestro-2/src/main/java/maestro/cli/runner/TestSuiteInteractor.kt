@@ -123,7 +123,6 @@ class TestSuiteInteractor(
                         )
                     },
             ),
-            uploadUrl = ""
         )
 
         val summary = TestExecutionSummary(

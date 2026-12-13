@@ -81,7 +81,7 @@ The server, its tools and the viewer are part of `maestro-cli`, the `maestro` co
 
 - **One server, any engine:** the server depends on the API, not on the code behind it, so it can serve whichever engine a call needs.
 - **Small contract:** an engine offers a handful of methods and one kind of event. It needs no MCP SDK and no knowledge of MCP.
-- **Cloud tools:** `list_cloud_devices`, `run_on_cloud`, `get_cloud_run_status` and `describe_cloud_run` are defined here but still run in the Maestro 2 engine (its `cloud_tool` method), where the cloud code is. They move here with the cloud commands.
+- **Cloud tools:** `list_cloud_devices`, `run_on_cloud`, `get_cloud_run_status` and `describe_cloud_run` talk to Maestro Cloud from here, as `maestro cloud` does. `run_on_cloud` has the engine check and package the flows and the app it uploads (`prepare_upload`).
 
 ### Potential Future Improvements
 

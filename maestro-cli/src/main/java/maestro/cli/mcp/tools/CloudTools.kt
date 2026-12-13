@@ -3,43 +3,35 @@ package maestro.cli.mcp.tools
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import kotlinx.serialization.json.*
+import maestro.cli.cloud.EngineApiUploads
 import maestro.cli.engine.EngineApi
-import maestro.cli.util.WorkingDirectory
 
 /**
- * The Maestro Cloud tools.
- *
- * What they are is defined here, with the rest of the MCP server. What they do still runs in the Maestro 2
- * engine, where the cloud code is, through its `cloud_tool` method. They move here with the cloud commands.
+ * The Maestro Cloud tools: what they are and what they do. They talk to the cloud from here. `run_on_cloud`
+ * has the engine check and package what it uploads.
  */
 internal object CloudTools {
 
-    fun create(engine: EngineApi): List<RegisteredTool> =
-        listOf(listCloudDevices, runOnCloud, getCloudRunStatus, describeCloudRun).map { tool ->
-            RegisteredTool(tool) { request -> call(engine, tool.name, request.arguments) }
-        }
-
-    private fun call(engine: EngineApi, name: String, arguments: JsonObject?): CallToolResult {
-        return try {
-            val result = engine.call(
-                "cloud_tool",
-                buildJsonObject {
-                    put("name", name)
-                    put("arguments", arguments ?: JsonObject(emptyMap()))
-                    // The tools resolve app and flow paths in this server's working directory.
-                    put("working_dir", WorkingDirectory.baseDir.absolutePath)
-                },
-            )
-            val content = listOf(TextContent(result.getValue("text").jsonPrimitive.content))
-            if (result.getValue("is_error").jsonPrimitive.boolean) {
-                CallToolResult(content = content, isError = true)
-            } else {
-                CallToolResult(content = content)
-            }
-        } catch (e: Exception) {
-            failureResult("Failed to call $name", e)
-        }
+    fun create(engine: EngineApi): List<RegisteredTool> {
+        val uploads = EngineApiUploads(engine)
+        return listOf(
+            tool(listCloudDevices) { ListCloudDevicesTool.handle() },
+            tool(runOnCloud) { arguments -> RunOnCloudTool.handle(arguments, uploads) },
+            tool(getCloudRunStatus) { arguments -> GetCloudRunStatusTool.handle(arguments) },
+            tool(describeCloudRun) { arguments -> DescribeCloudRunTool.handle(arguments) },
+        )
     }
+
+    private fun tool(tool: Tool, handle: (arguments: JsonObject?) -> CloudToolResult) =
+        RegisteredTool(tool) { request ->
+            try {
+                val result = handle(request.arguments)
+                val content = listOf(TextContent(result.text))
+                if (result.isError) CallToolResult(content = content, isError = true) else CallToolResult(content = content)
+            } catch (e: Exception) {
+                failureResult("Failed to call ${tool.name}", e)
+            }
+        }
 
     private val listCloudDevices = Tool(
         name = "list_cloud_devices",

@@ -25,6 +25,8 @@ public class FakeEngineApi {
 
     private static final Pattern ID = Pattern.compile("\"id\":(\\d+)");
     private static final Pattern METHOD = Pattern.compile("\"method\":\"([a-z_]+)\"");
+    private static final Pattern DIR = Pattern.compile("\"dir\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern APP_FILE = Pattern.compile("\"app_file\":\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private static PrintStream out;
 
@@ -82,11 +84,23 @@ public class FakeEngineApi {
                     + "[{\"commandId\":\"1\",\"yaml\":\"- tapOn: Search\",\"depth\":0,\"status\":\"failed\",\"errorMessage\":\"not found\"}]}}");
                 result(id, "{\"success\":false,\"output\":{\"success\":false,\"device_id\":\"fake-1\",\"message\":\"Some flows failed to execute\"}}");
                 break;
-            case "cloud_tool":
-                if (request.contains("\"name\":\"describe_cloud_run\"")) {
-                    result(id, "{\"text\":\"run_id is required\",\"is_error\":true}");
+            // An upload's flows are told apart by where they are: this engine reads none of them.
+            case "prepare_upload":
+                if (request.contains("unrunnable-flows")) {
+                    error(id, "Upload aborted. Received error when evaluating flow(s):\\n\\nFlow inclusion pattern(s) did not match any Flow files");
+                } else if (request.contains("other-app-flows")) {
+                    error(id, "No flows in workspace match app ID");
                 } else {
-                    result(id, "{\"text\":\"{\\\"devices\\\":[]}\",\"is_error\":false}");
+                    // The folder is the client's to make. The archive is written there, as an engine does.
+                    String workspace = Paths.get(text(find(DIR, request)), "workspace.zip").toString();
+                    Files.write(Paths.get(workspace), "the flows".getBytes(StandardCharsets.UTF_8));
+                    String app = find(APP_FILE, request);
+                    result(id, "{\"workspace\":\"" + json(workspace) + "\""
+                        + (app.isEmpty() ? "" : ",\"app\":\"" + app + "\"")
+                        + ",\"web\":" + request.contains("browser-flows")
+                        + ",\"env\":{\"FROM_ENGINE\":\"yes\"}"
+                        + (request.contains("\"device_os\":\"system-images;") ? ",\"device_spec\":{\"platform\":\"ANDROID\",\"model\":\"fake\"}" : "")
+                        + "}");
                 }
                 break;
             case "slow":
@@ -126,6 +140,15 @@ public class FakeEngineApi {
     private static String find(Pattern pattern, String request) {
         Matcher matcher = pattern.matcher(request);
         return matcher.find() ? matcher.group(1) : "";
+    }
+
+    /** A path as it is, from how JSON writes it, and back. A path holds nothing else that JSON escapes. */
+    private static String text(String json) {
+        return json.replace("\\\\", "\\");
+    }
+
+    private static String json(String text) {
+        return text.replace("\\", "\\\\");
     }
 
     private static void note(String variable, String text) throws Exception {

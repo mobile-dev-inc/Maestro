@@ -20,10 +20,7 @@
 package maestro.cli
 
 import maestro.MaestroException
-import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.command.CheckSyntaxCommand
-import maestro.cli.command.CloudCommand
 import maestro.cli.command.DriverCommand
 import maestro.cli.command.ListDevicesCommand
 import maestro.cli.command.PrintHierarchyCommand
@@ -31,7 +28,6 @@ import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.cli.command.StartDeviceCommand
 import maestro.cli.command.TestCommand
-import maestro.cli.insights.TestAnalysisManager
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import picocli.CommandLine
@@ -46,13 +42,13 @@ import kotlin.system.exitProcess
  * The maestro client defines the command line and hands a command here as it was typed, so each command is
  * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
  * the client's. The client answers `--help` and `--version` itself, and has commands of its own that are
- * not here, `mcp` among them. It also reports each run to analytics, and checks for a newer Maestro.
+ * not here: `mcp`, and those that talk to Maestro Cloud. It also reports each run to analytics, and checks
+ * for a newer Maestro.
  */
 @Command(
     name = "maestro",
     subcommands = [
         TestCommand::class,
-        CloudCommand::class,
         RecordCommand::class,
         PrintHierarchyCommand::class,
         QueryCommand::class,
@@ -116,58 +112,46 @@ fun main(args: Array<String>) {
     // litter the state dir; commands that want a maestro.log still opt in via install().
     LogConfig.configure(logFileName = null, printToConsole = args.contains("--verbose"))
 
-    // Capture a sanitized representation of the invocation as a super-property on every
-    // PostHog event this engine still sends. Must run before any analytics event can fire.
-    Analytics.commandString = CommandArgsSanitizer.sanitize(args)
-
     // Disable icon in Mac dock
     // https://stackoverflow.com/a/17544259
-    try {
-        System.setProperty("apple.awt.UIElement", "true")
+    System.setProperty("apple.awt.UIElement", "true")
 
-        Dependencies.install()
+    Dependencies.install()
 
-        val commandLine = appCommandLine()
-            .setExecutionStrategy(DisableAnsiMixin::executionStrategy)
-            .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
+    val commandLine = appCommandLine()
+        .setExecutionStrategy(DisableAnsiMixin::executionStrategy)
+        .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
 
-                // make errors red
-                println()
-                cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
-                    .errors(CommandLine.Help.Ansi.Style.fg_red)
-                    .build()
+            // make errors red
+            println()
+            cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
+                .errors(CommandLine.Help.Ansi.Style.fg_red)
+                .build()
 
-                cmd.err.println(
-                    cmd.colorScheme.errorText(ex.message.orEmpty())
-                )
+            cmd.err.println(
+                cmd.colorScheme.errorText(ex.message.orEmpty())
+            )
 
-                if (
-                    ex !is CliError && ex !is MaestroException.UnsupportedJavaVersion
-                    && ex !is MaestroException.MissingAppleTeamId && ex !is MaestroException.IOSDeviceDriverSetupException
-                ) {
-                    cmd.err.println("\nThe stack trace was:")
-                    cmd.err.println(ex.stackTraceToString())
-                }
-
-                1
+            if (
+                ex !is CliError && ex !is MaestroException.UnsupportedJavaVersion
+                && ex !is MaestroException.MissingAppleTeamId && ex !is MaestroException.IOSDeviceDriverSetupException
+            ) {
+                cmd.err.println("\nThe stack trace was:")
+                cmd.err.println(ex.stackTraceToString())
             }
 
-        val exitCode = commandLine
-            .execute(*args)
-
-        DebugLogStore.finalizeRun()
-        TestAnalysisManager.maybeNotify()
-
-        if (commandLine.isVersionHelpRequested) {
-            printVersion()
-            Analytics.close()
-            exitProcess(0)
+            1
         }
 
-        Analytics.close()
-        exitProcess(exitCode)
-    } catch (e: Throwable) {
-        Analytics.close()
-        throw e
+    val exitCode = commandLine
+        .execute(*args)
+
+    DebugLogStore.finalizeRun()
+
+    if (commandLine.isVersionHelpRequested) {
+        printVersion()
+        exitProcess(0)
     }
+
+    exitProcess(exitCode)
 }

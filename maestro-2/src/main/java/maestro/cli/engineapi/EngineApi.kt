@@ -3,9 +3,6 @@ package maestro.cli.engineapi
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.cli.Dependencies
 import maestro.cli.DisableAnsiMixin
-import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.CommandArgsSanitizer
-import maestro.cli.insights.TestAnalysisManager
 import maestro.cli.mcp.McpMaestroSessionManager
 import maestro.cli.mcp.viewer.McpViewerEvents
 import maestro.debuglog.DebugLogStore
@@ -15,7 +12,7 @@ import kotlin.system.exitProcess
 
 /**
  * The engine API: what the maestro client asks of an engine to serve a command of its own, such as the MCP
- * server, where handing the whole invocation to the engine would not do.
+ * server or `cloud`, where handing the whole invocation to the engine would not do.
  *
  * The client starts this as a process, named by `api-main-class` in `engine.properties`, and talks to it
  * over stdin and stdout, one JSON object a line:
@@ -42,13 +39,16 @@ import kotlin.system.exitProcess
  * `viewer` events say what a run is doing as it does it: the commands of the flow and their state, and the
  * taps, swipes and text sent to the device.
  *
- * `cloud_tool` is not part of the API an engine has to offer. It runs the MCP server's Maestro Cloud tools,
- * which still live here, and goes when they move to the client with the cloud commands.
+ * An upload to Maestro Cloud is the client's to make. It asks here, once for an upload, for what only an
+ * engine knows about the flows and the app (see `UploadMethod.kt`):
  *
- * [args] are the command line the client was given. They are only attached to what the cloud tools report to
- * analytics, and go with them. The client reports the run itself.
+ * | Method           | Params                                                                                 | Result                                                              |
+ * |------------------|----------------------------------------------------------------------------------------|---------------------------------------------------------------------|
+ * | `prepare_upload` | `flows`, `dir`, `config`, `app_file` or `app_binary_id`, `include_tags`, `exclude_tags`, `env`, `device_model`, `device_os`, `device_locale` | `workspace` and `app`: the archives to send, in `dir`; `web`: no app is needed; `env`: what the flows run with; `device_spec`, when `device_os` is a whole system image |
+ *
+ * The client reports each run to analytics itself, and the engine reports nothing.
  */
-fun main(args: Array<String>) {
+fun main() {
     // stdout carries the API and nothing else. Whatever prints from here on, this process's own notices or
     // a library's banner, goes to stderr, which the client leaves on the terminal.
     val channel = System.out
@@ -57,27 +57,21 @@ fun main(args: Array<String>) {
     LogConfig.configure(logFileName = null, printToConsole = false)
     // What this process prints for a person goes to stderr, in colour only when that is a terminal.
     Ansi.setEnabled(DisableAnsiMixin.isTerminal(2))
-    Analytics.commandString = CommandArgsSanitizer.sanitize(args)
 
+    // Keeps the JVM out of the macOS dock, as for every other command.
+    System.setProperty("apple.awt.UIElement", "true")
+    Dependencies.install()
+
+    val sessions = McpMaestroSessionManager()
+    val server = EngineApiServer(System.`in`, channel, engineApiMethods(sessions))
+    val json = jacksonObjectMapper()
+    val viewerEvents = McpViewerEvents.register { event -> server.emit("viewer", json.writeValueAsString(event)) }
     try {
-        // Keeps the JVM out of the macOS dock, as for every other command.
-        System.setProperty("apple.awt.UIElement", "true")
-        Dependencies.install()
-
-        val sessions = McpMaestroSessionManager()
-        val server = EngineApiServer(System.`in`, channel, engineApiMethods(sessions))
-        val json = jacksonObjectMapper()
-        val viewerEvents = McpViewerEvents.register { event -> server.emit("viewer", json.writeValueAsString(event)) }
-        try {
-            server.serve()
-        } finally {
-            viewerEvents.close()
-            sessions.close()
-        }
-        DebugLogStore.finalizeRun()
-        TestAnalysisManager.maybeNotify()
+        server.serve()
     } finally {
-        Analytics.close()
+        viewerEvents.close()
+        sessions.close()
     }
+    DebugLogStore.finalizeRun()
     exitProcess(0)
 }

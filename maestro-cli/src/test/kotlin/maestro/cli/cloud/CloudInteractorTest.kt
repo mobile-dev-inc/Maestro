@@ -1,0 +1,854 @@
+package maestro.cli.cloud
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.google.common.truth.Truth.assertThat
+import io.mockk.*
+import maestro.cli.CliError
+import maestro.cli.api.ApiClient
+import maestro.cli.api.DeviceConfiguration
+import maestro.cli.api.UploadResponse
+import maestro.cli.api.UploadStatus
+import maestro.cli.auth.Auth
+import maestro.cli.command.ReportFormat
+import maestro.cli.command.UploadPriority
+import maestro.cli.model.FlowStatus
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.PrintStream
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+
+class CloudInteractorTest {
+
+    private lateinit var mockApiClient: ApiClient
+    private lateinit var mockAuth: Auth
+
+    private lateinit var originalOut: PrintStream
+    private lateinit var outputStream: ByteArrayOutputStream
+
+    @TempDir
+    lateinit var tempDir: File
+
+    @BeforeEach
+    fun setUp() {
+        mockApiClient = mockk(relaxed = true)
+        mockAuth = mockk(relaxed = true)
+        every { mockAuth.getAuthToken(any(), any()) } returns "test-token"
+        every { mockApiClient.getProjects(any()) } returns listOf(
+            maestro.cli.api.ProjectResponse(id = "proj_1", name = "Test Project")
+        )
+        every { mockApiClient.listCloudDevices() } returns mapOf(
+            "android" to mapOf("pixel_6" to listOf("android-34", "android-33", "android-31", "android-30", "android-29")),
+            "ios" to mapOf(
+                "iPhone-11" to listOf("iOS-16-2", "iOS-17-5", "iOS-18-2"),
+                "iPhone-14" to listOf("iOS-16-2", "iOS-17-5", "iOS-18-2"),
+            ),
+            "web" to mapOf("chromium" to listOf("default")),
+        )
+
+        // Capture console output
+        originalOut = System.out
+        outputStream = ByteArrayOutputStream()
+        System.setOut(PrintStream(outputStream))
+    }
+
+    @AfterEach
+    fun tearDown() {
+        System.setOut(originalOut)
+    }
+
+    // ---- Fixtures: what they hold is the engine's to read, and nothing here reads them ----
+
+    private fun androidFlowFile(): File = createFlowFile("com.example.android")
+    private fun iosFlowFile(): File = createFlowFile("com.example.ios")
+    private fun taggedFlowDir(): File = File(tempDir, "tagged").also { it.mkdirs() }
+    private fun iosApp(): File = File(tempDir, "app.zip").also { it.writeText("an app") }
+
+    /** Creates a flow file with a custom appId in tempDir. */
+    private fun createFlowFile(appId: String): File {
+        return File(tempDir, "flow.yaml").also {
+            it.writeText("appId: $appId\n---\n- launchApp\n")
+        }
+    }
+
+    private fun stubUploadResponse(
+        platform: String = "Android",
+        appBinaryId: String? = null,
+    ) {
+        every {
+            mockApiClient.upload(
+                authToken = any(), appFile = any(), workspaceZip = any(),
+                uploadName = any(), mappingFile = any(), repoOwner = any(),
+                repoName = any(), branch = any(), commitSha = any(),
+                pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+                excludeTags = any(), disableNotifications = any(),
+                deviceLocale = any(), progressListener = any(),
+                projectId = any(), deviceModel = any(), deviceOs = any(),
+                androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+                priority = any(),
+            )
+        } returns UploadResponse(
+            orgId = "org_1",
+            uploadId = "upload_1",
+            appId = "app_1",
+            deviceConfiguration = DeviceConfiguration(
+                platform = platform,
+                deviceName = "Test Device",
+                orientation = "portrait",
+                osVersion = "33",
+                displayInfo = "Test Device",
+                deviceLocale = "en_US",
+            ),
+            appBinaryId = appBinaryId,
+        )
+
+        // Stub the upload status for async=true (not polled)
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returns UploadStatus(
+            uploadId = "upload_1",
+            status = UploadStatus.Status.SUCCESS,
+            completed = true,
+            totalTime = 30L,
+            startTime = 0L,
+            flows = emptyList(),
+            appPackageId = null,
+            wasAppLaunched = false,
+        )
+    }
+
+    /** What an engine prepared for an upload. Nothing here reads it. */
+    private fun prepared(
+        app: File? = iosApp(),
+        env: Map<String, String> = emptyMap(),
+        deviceSpec: JsonNode? = null,
+    ) = UploadEngine.Prepared(
+        workspace = Files.writeString(tempDir.toPath().resolve("workspace.zip"), "the flows"),
+        app = app,
+        forBrowser = false,
+        env = env,
+        deviceSpec = deviceSpec,
+    )
+
+    private fun createCloudInteractor(): CloudInteractor {
+        return CloudInteractor(
+            client = mockApiClient,
+            auth = mockAuth,
+            waitTimeoutMs = TimeUnit.SECONDS.toMillis(1),
+            minPollIntervalMs = TimeUnit.MILLISECONDS.toMillis(10),
+            maxPollingRetries = 2,
+            failOnTimeout = true,
+        )
+    }
+
+    // ---- An app and flows the engine finds nothing wrong with (happy path) ----
+
+    @Test
+    fun `upload sends the app and the flows as the engine prepared them`() {
+        stubUploadResponse(platform = "IOS")
+        val upload = prepared()
+
+        val result = createCloudInteractor().upload(
+            upload = upload,
+            flowFile = iosFlowFile(),
+            async = true,
+            projectId = "proj_1",
+        )
+
+        assertThat(result).isEqualTo(0)
+        verify { mockApiClient.upload(
+            authToken = "test-token",
+            appFile = upload.app!!.toPath(),
+            workspaceZip = upload.workspace,
+            uploadName = any(),
+            mappingFile = any(),
+            repoOwner = any(),
+            repoName = any(),
+            branch = any(),
+            commitSha = any(),
+            pullRequestId = any(),
+            env = any(),
+            appBinaryId = isNull(),
+            includeTags = any(),
+            excludeTags = any(),
+            disableNotifications = any(),
+            deviceLocale = any(),
+            progressListener = any(),
+            projectId = "proj_1",
+            deviceModel = any(),
+            deviceOs = any(),
+            androidApiLevel = any(),
+            deviceSpec = any(),
+            iOSVersion = any(),
+        ) }
+    }
+
+    @Test
+    fun `upload passes the requested priority to the API client`() {
+        stubUploadResponse(platform = "IOS")
+
+        createCloudInteractor().upload(
+            upload = prepared(),
+            flowFile = iosFlowFile(),
+            async = true,
+            projectId = "proj_1",
+            priority = UploadPriority.HIGH,
+        )
+
+        verify { mockApiClient.upload(
+            authToken = any(), appFile = any(), workspaceZip = any(),
+            uploadName = any(), mappingFile = any(), repoOwner = any(),
+            repoName = any(), branch = any(), commitSha = any(),
+            pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+            excludeTags = any(), disableNotifications = any(),
+            deviceLocale = any(), progressListener = any(),
+            projectId = any(), deviceModel = any(), deviceOs = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+            priority = UploadPriority.HIGH,
+        ) }
+    }
+
+    // ---- --device-locale passed through ----
+
+    @Test
+    fun `upload passes device locale to api client`() {
+        stubUploadResponse(platform = "IOS")
+
+        createCloudInteractor().upload(
+            upload = prepared(),
+            flowFile = iosFlowFile(),
+            async = true,
+            deviceLocale = "fr_FR",
+            projectId = "proj_1",
+        )
+
+        verify { mockApiClient.upload(
+            authToken = any(), appFile = any(), workspaceZip = any(),
+            uploadName = any(), mappingFile = any(), repoOwner = any(),
+            repoName = any(), branch = any(), commitSha = any(),
+            pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+            excludeTags = any(), disableNotifications = any(),
+            deviceLocale = eq("fr_FR"), progressListener = any(),
+            projectId = any(), deviceModel = any(), deviceOs = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+        ) }
+    }
+
+    // ---- --include-tags passed through ----
+
+    @Test
+    fun `upload passes include tags to api client`() {
+        stubUploadResponse(platform = "IOS")
+
+        createCloudInteractor().upload(
+            upload = prepared(),
+            flowFile = taggedFlowDir(),
+            async = true,
+            includeTags = listOf("smoke"),
+            projectId = "proj_1",
+        )
+
+        verify { mockApiClient.upload(
+            authToken = any(), appFile = any(), workspaceZip = any(),
+            uploadName = any(), mappingFile = any(), repoOwner = any(),
+            repoName = any(), branch = any(), commitSha = any(),
+            pullRequestId = any(), env = any(), appBinaryId = any(),
+            includeTags = eq(listOf("smoke")),
+            excludeTags = any(), disableNotifications = any(),
+            deviceLocale = any(), progressListener = any(),
+            projectId = any(), deviceModel = any(), deviceOs = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+        ) }
+    }
+
+    // ---- CI metadata passed through ----
+
+    @Test
+    fun `upload passes CI metadata to api client`() {
+        stubUploadResponse(platform = "IOS")
+
+        createCloudInteractor().upload(
+            upload = prepared(),
+            flowFile = iosFlowFile(),
+            async = true,
+            repoOwner = "acme",
+            repoName = "app",
+            branch = "feature/x",
+            commitSha = "abc123",
+            pullRequestId = "42",
+            projectId = "proj_1",
+        )
+
+        verify { mockApiClient.upload(
+            authToken = any(), appFile = any(), workspaceZip = any(),
+            uploadName = any(), mappingFile = any(),
+            repoOwner = eq("acme"), repoName = eq("app"),
+            branch = eq("feature/x"), commitSha = eq("abc123"),
+            pullRequestId = eq("42"),
+            env = any(), appBinaryId = any(), includeTags = any(),
+            excludeTags = any(), disableNotifications = any(),
+            deviceLocale = any(), progressListener = any(),
+            projectId = any(), deviceModel = any(), deviceOs = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+        ) }
+    }
+
+    // ---- Env vars passed through ----
+
+    @Test
+    fun `upload passes what the engine says the flows run with to api client`() {
+        stubUploadResponse(platform = "IOS")
+
+        createCloudInteractor().upload(
+            upload = prepared(env = mapOf("API_KEY" to "secret")),
+            flowFile = iosFlowFile(),
+            async = true,
+            projectId = "proj_1",
+        )
+
+        verify { mockApiClient.upload(
+            authToken = any(), appFile = any(), workspaceZip = any(),
+            uploadName = any(), mappingFile = any(), repoOwner = any(),
+            repoName = any(), branch = any(), commitSha = any(),
+            pullRequestId = any(),
+            env = eq(mapOf("API_KEY" to "secret")), appBinaryId = any(),
+            includeTags = any(), excludeTags = any(),
+            disableNotifications = any(), deviceLocale = any(),
+            progressListener = any(), projectId = any(),
+            deviceModel = any(), deviceOs = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
+        ) }
+    }
+
+    // ---- Valid device config and compatible app succeeds ----
+
+    @Test
+    fun `upload with valid device config and compatible app succeeds`() {
+        stubUploadResponse(platform = "IOS")
+
+        val result = createCloudInteractor().upload(
+            upload = prepared(),
+            flowFile = iosFlowFile(),
+            async = true,
+            projectId = "proj_1",
+            deviceModel = "iPhone-14",
+            deviceOs = "iOS-18-2",
+        )
+
+        assertThat(result).isEqualTo(0)
+    }
+
+    @Test
+    fun `a device spec from the engine is sent in place of the loose device fields`() {
+        stubUploadResponse()
+        val spec = jacksonObjectMapper().readTree(
+            """{"platform":"ANDROID","model":"pixel_6","os":"android-34","systemImage":"system-images;android-34;google_apis_playstore;arm64-v8a"}"""
+        )
+
+        val result = createCloudInteractor().upload(
+            upload = prepared(app = null, deviceSpec = spec), flowFile = androidFlowFile(), async = true,
+            projectId = "proj_1", appBinaryId = "app_binary_1",
+            deviceOs = "system-images;android-34;google_apis_playstore;arm64-v8a",
+            deviceModel = "pixel_6",
+        )
+
+        assertThat(result).isEqualTo(0)
+        verify {
+            mockApiClient.upload(
+                authToken = any(), appFile = any(), workspaceZip = any(),
+                uploadName = any(), mappingFile = any(), repoOwner = any(),
+                repoName = any(), branch = any(), commitSha = any(),
+                pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+                excludeTags = any(), disableNotifications = any(),
+                deviceLocale = isNull(), progressListener = any(),
+                projectId = any(), deviceModel = isNull(), deviceOs = isNull(),
+                androidApiLevel = isNull(),
+                deviceSpec = eq(spec),
+                iOSVersion = isNull(),
+            )
+        }
+    }
+
+    @Test
+    fun `without a device spec from the engine the loose deviceOs is sent as it was given`() {
+        stubUploadResponse()
+
+        val result = createCloudInteractor().upload(
+            upload = prepared(app = null), flowFile = androidFlowFile(), async = true,
+            projectId = "proj_1", appBinaryId = "app_binary_1",
+            deviceOs = "android-34",
+        )
+
+        assertThat(result).isEqualTo(0)
+        verify {
+            mockApiClient.upload(
+                authToken = any(), appFile = any(), workspaceZip = any(),
+                uploadName = any(), mappingFile = any(), repoOwner = any(),
+                repoName = any(), branch = any(), commitSha = any(),
+                pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+                excludeTags = any(), disableNotifications = any(),
+                deviceLocale = any(), progressListener = any(),
+                projectId = any(), deviceModel = any(), deviceOs = eq("android-34"),
+                androidApiLevel = any(), deviceSpec = isNull(), iOSVersion = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `no requested device-os leaves deviceSpec null on the upload`() {
+        stubUploadResponse()
+
+        val result = createCloudInteractor().upload(
+            upload = prepared(app = null), flowFile = androidFlowFile(), async = true,
+            projectId = "proj_1", appBinaryId = "app_binary_1",
+        )
+
+        assertThat(result).isEqualTo(0)
+        verify {
+            mockApiClient.upload(
+                authToken = any(), appFile = any(), workspaceZip = any(),
+                uploadName = any(), mappingFile = any(), repoOwner = any(),
+                repoName = any(), branch = any(), commitSha = any(),
+                pullRequestId = any(), env = any(), appBinaryId = any(), includeTags = any(),
+                excludeTags = any(), disableNotifications = any(),
+                deviceLocale = any(), progressListener = any(),
+                projectId = any(), deviceModel = any(), deviceOs = isNull(),
+                androidApiLevel = any(), deviceSpec = isNull(), iOSVersion = any(),
+            )
+        }
+    }
+
+    @Test
+    fun `waitForCompletion writes per-flow cloud run id and URL to JUnit report`() {
+        val uploadStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 30L,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 50L, runId = "run_aaa"),
+                createFlowResult("flow2", FlowStatus.ERROR, 0L, 50L, runId = "run_bbb"),
+            )
+        )
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returns uploadStatus
+        val reportFile = File(tempDir, "report.xml")
+
+        createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.JUNIT,
+            reportOutput = reportFile,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "proj_1"
+        )
+
+        val report = reportFile.readText()
+        assertThat(report).contains(
+            """<property name="cloud.runId" value="run_aaa"/>"""
+        )
+        assertThat(report).contains(
+            """<property name="cloud.runUrl" value="https://app.maestro.dev/project/proj_1/maestro-test/flow/run_aaa"/>"""
+        )
+        assertThat(report).contains(
+            """<property name="cloud.runId" value="run_bbb"/>"""
+        )
+        assertThat(report).contains(
+            """<property name="cloud.runUrl" value="https://app.maestro.dev/project/proj_1/maestro-test/flow/run_bbb"/>"""
+        )
+    }
+
+    @Test
+    fun `waitForCompletion writes upload id and URL to JUnit report`() {
+        val uploadStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 30L,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 50L, runId = "run_aaa"),
+            )
+        )
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returns uploadStatus
+        val reportFile = File(tempDir, "report.xml")
+
+        val cloudUploadUrl = "https://app.maestro.dev/project/proj_1/maestro-test/app/app123/upload/upload123"
+        createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.JUNIT,
+            reportOutput = reportFile,
+            testSuiteName = null,
+            uploadUrl = cloudUploadUrl,
+            projectId = "proj_1"
+        )
+
+        val report = reportFile.readText()
+        assertThat(report).contains("""<property name="cloud.uploadId" value="upload123"/>""")
+        assertThat(report).contains("""<property name="cloud.url" value="$cloudUploadUrl"/>""")
+    }
+
+    @Test
+    fun `waitForCompletion omits per-flow cloud run properties when flow has no runId`() {
+        val uploadStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 30L,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 50L, runId = null),
+            )
+        )
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returns uploadStatus
+        val reportFile = File(tempDir, "report.xml")
+
+        createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.JUNIT,
+            reportOutput = reportFile,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "proj_1"
+        )
+
+        val report = reportFile.readText()
+        assertThat(report).doesNotContain("cloud.runId")
+        assertThat(report).doesNotContain("cloud.runUrl")
+    }
+
+    // ---- waitForCompletion tests (existing) ----
+
+    @Test
+    fun `waitForCompletion retries when a status poll gets no HTTP response and then completes`() {
+        // A dropped poll (statusCode = null) must be retried, not fatal on first occurrence (MA-4180).
+        val successStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 30L,
+            flows = listOf(createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 50L))
+        )
+        var call = 0
+        every { mockApiClient.uploadStatus(any(), any(), any()) } answers {
+            call++
+            if (call == 1) throw ApiClient.ApiException(statusCode = null)
+            successStatus
+        }
+
+        val result = createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.NOOP,
+            reportOutput = null,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "project123"
+        )
+
+        assertThat(result.status).isEqualTo(UploadStatus.Status.SUCCESS)
+        verify(exactly = 2) { mockApiClient.uploadStatus("token", "upload123", "project123") }
+    }
+
+    @Test
+    fun `waitForCompletion throws when status polls never get an HTTP response past the retry budget`() {
+        // Persistent null polls must still fail once the retry budget is exhausted.
+        every { mockApiClient.uploadStatus(any(), any(), any()) } throws ApiClient.ApiException(statusCode = null)
+
+        val error = assertThrows<CliError> {
+            createCloudInteractor().waitForCompletion(
+                authToken = "token",
+                uploadId = "upload123",
+                appId = "app123",
+                failOnCancellation = false,
+                reportFormat = ReportFormat.NOOP,
+                reportOutput = null,
+                testSuiteName = null,
+                uploadUrl = "http://example.com",
+                projectId = "project123"
+            )
+        }
+
+        assertThat(error.message).contains("Failed to fetch the status of an upload upload123")
+        // Initial attempt + 2 retries.
+        verify(exactly = 3) { mockApiClient.uploadStatus("token", "upload123", "project123") }
+    }
+
+    @Test
+    fun `waitForCompletion resets the retry budget after a successful poll so scattered drops are not fatal`() {
+        // maxPollingRetries = 2
+        val runningStatus = createUploadStatus(
+            completed = false,
+            status = UploadStatus.Status.RUNNING,
+            startTime = 0L,
+            totalTime = null,
+            flows = listOf(createFlowResult("flow1", FlowStatus.RUNNING, 0L, null))
+        )
+
+        val finalStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 30L,
+            flows = listOf(createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 50L))
+        )
+
+        var call = 0
+        every { mockApiClient.uploadStatus(any(), any(), any()) } answers {
+            call++
+            when (call) {
+                1, 3, 5 -> throw ApiClient.ApiException(statusCode = null)
+                2, 4 -> runningStatus
+                else -> finalStatus
+            }
+        }
+
+        val result = createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.NOOP,
+            reportOutput = null,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "project123"
+        )
+
+        assertThat(result.status).isEqualTo(UploadStatus.Status.SUCCESS)
+        verify(exactly = 6) { mockApiClient.uploadStatus("token", "upload123", "project123") }
+    }
+
+    @Test
+    fun `waitForCompletion should return 0 when upload completes successfully`() {
+        val uploadStatus = createUploadStatus(
+          completed = true,
+          status = UploadStatus.Status.SUCCESS,
+          startTime = 0L,
+          totalTime = 30L,
+          flows = listOf(
+            createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 2_400L),
+            createFlowResult("flow2", FlowStatus.SUCCESS, 0L, 3_600L)
+          )
+        )
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returns uploadStatus
+        val result = createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.NOOP,
+            reportOutput = null,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "project123"
+        )
+
+        assertThat(result.status).isEqualTo(UploadStatus.Status.SUCCESS)
+        verify(exactly = 1) { mockApiClient.uploadStatus("token", "upload123", "project123") }
+
+        val output = outputStream.toString()
+        val cleanOutput = output.replace(Regex("\\u001B\\[[;\\d]*m"), "")
+        assertThat(cleanOutput).contains("[Passed] flow1 (2s)")
+        assertThat(cleanOutput).contains("[Passed] flow2 (4s)")
+        assertThat(cleanOutput).contains("2/2 Flows Passed")
+        assertThat(cleanOutput).contains("Process will exit with code 0 (SUCCESS)")
+        assertThat(cleanOutput).contains("http://example.com")
+
+        val flow1Occurrences = cleanOutput.split("[Passed] flow1 (2s)").size - 1
+        val flow2Occurrences = cleanOutput.split("[Passed] flow2 (4s)").size - 1
+        assertThat(flow1Occurrences).isEqualTo(1)
+        assertThat(flow2Occurrences).isEqualTo(1)
+    }
+
+    @Test
+    fun `waitForCompletion should handle status changes and eventually complete`() {
+        val initialStatus = createUploadStatus(
+            completed = false,
+            status = UploadStatus.Status.RUNNING,
+            startTime = 0L,
+            totalTime = null,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.RUNNING, 0L, null),
+                createFlowResult("flow2", FlowStatus.RUNNING, 0L, null),
+                createFlowResult("flow3", FlowStatus.PENDING, 0L, null)
+            )
+        )
+
+        val intermediateStatus = createUploadStatus(
+            completed = false,
+            status = UploadStatus.Status.RUNNING,
+            startTime = 0L,
+            totalTime = null,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 45L),
+                createFlowResult("flow2", FlowStatus.RUNNING, 0L, null),
+                createFlowResult("flow3", FlowStatus.RUNNING, 0L, null)
+            )
+        )
+
+        val finalStatus = createUploadStatus(
+            completed = true,
+            status = UploadStatus.Status.SUCCESS,
+            startTime = 0L,
+            totalTime = 60L,
+            flows = listOf(
+                createFlowResult("flow1", FlowStatus.SUCCESS, 0L, 45L),
+                createFlowResult("flow2", FlowStatus.ERROR, 0L, 60L),
+                createFlowResult("flow3", FlowStatus.STOPPED, 0L, null)
+            )
+        )
+
+        every { mockApiClient.uploadStatus(any(), any(), any()) } returnsMany listOf(
+            initialStatus,
+            initialStatus,
+            intermediateStatus,
+            intermediateStatus,
+            intermediateStatus,
+            finalStatus
+        )
+
+        val result = createCloudInteractor().waitForCompletion(
+            authToken = "token",
+            uploadId = "upload123",
+            appId = "app123",
+            failOnCancellation = false,
+            reportFormat = ReportFormat.NOOP,
+            reportOutput = null,
+            testSuiteName = null,
+            uploadUrl = "http://example.com",
+            projectId = "project123"
+        )
+
+        assertThat(result.status).isEqualTo(UploadStatus.Status.SUCCESS)
+        verify(exactly = 6) { mockApiClient.uploadStatus("token", "upload123", "project123") }
+
+        val output = outputStream.toString()
+        val cleanOutput = output.replace(Regex("\\u001B\\[[;\\d]*m"), "")
+        assertThat(cleanOutput).contains("[Passed] flow1 (45ms)")
+        assertThat(cleanOutput).contains("[Failed] flow2 (60ms)")
+        assertThat(cleanOutput).contains("[Stopped] flow3")
+        assertThat(cleanOutput).contains("1/3 Flow Failed")
+        assertThat(cleanOutput).contains("Process will exit with code 1 (FAIL)")
+        assertThat(cleanOutput).contains("http://example.com")
+
+        val flow1Occurrences = cleanOutput.split("[Passed] flow1 (45ms)").size - 1
+        val flow2Occurrences = cleanOutput.split("[Failed] flow2 (60ms)").size - 1
+        assertThat(flow1Occurrences).isEqualTo(1)
+        assertThat(flow2Occurrences).isEqualTo(1)
+    }
+
+    // ---- start-device hint: command construction ----
+
+    @Test
+    fun `buildStartDeviceCommand echoes the flags the user passed to cloud verbatim`() {
+        val command = createCloudInteractor().buildStartDeviceCommand(
+            deviceConfiguration = deviceConfiguration(platform = "Android", osVersion = "34", deviceLocale = "en_US", deviceOs = "android-34"),
+            deviceModel = "pixel_7",
+            deviceOs = "android-34",
+            deviceLocale = "fr_FR",
+        )
+
+        assertThat(command).isEqualTo(
+            "maestro start-device --platform=android --device-model=pixel_7 --device-os=android-34 --device-locale=fr_FR"
+        )
+    }
+
+    @Test
+    fun `buildStartDeviceCommand takes model, os and locale from the run config when flags were defaulted`() {
+        val command = createCloudInteractor().buildStartDeviceCommand(
+            deviceConfiguration = deviceConfiguration(platform = "Android", osVersion = "34", deviceLocale = "en_US", deviceOs = "android-34", deviceName = "pixel_7"),
+        )
+
+        // model, os and locale all come from the response's exact fields — deviceName is the
+        // model slug that start-device consumes directly.
+        assertThat(command).isEqualTo(
+            "maestro start-device --platform=android --device-model=pixel_7 --device-os=android-34 --device-locale=en_US"
+        )
+    }
+
+    @Test
+    fun `buildStartDeviceCommand uses the run config's exact iOS device-os including the minor version`() {
+        // The response's deviceOs carries the full prefixed form (iOS-18-2), unlike osVersion which
+        // is the lossy major "18" — the hint must reproduce the exact simulator version.
+        val command = createCloudInteractor().buildStartDeviceCommand(
+            deviceConfiguration = deviceConfiguration(platform = "IOS", osVersion = "18", deviceLocale = "en_US", deviceOs = "iOS-18-2", deviceName = "iPhone-11"),
+        )
+
+        assertThat(command).isEqualTo(
+            "maestro start-device --platform=ios --device-model=iPhone-11 --device-os=iOS-18-2 --device-locale=en_US"
+        )
+    }
+
+    @Test
+    fun `buildStartDeviceCommand falls back to an os placeholder when the run config has no deviceOs`() {
+        val command = createCloudInteractor().buildStartDeviceCommand(
+            deviceConfiguration = deviceConfiguration(platform = "IOS", osVersion = "18", deviceLocale = "en_US", deviceOs = null),
+        )
+
+        assertThat(command).contains("--device-os=<device_os>")
+    }
+
+    @Test
+    fun `buildStartDeviceCommand falls back to a locale placeholder when the run config has none`() {
+        val command = createCloudInteractor().buildStartDeviceCommand(
+            deviceConfiguration = deviceConfiguration(platform = "Android", osVersion = "34", deviceLocale = null, deviceOs = "android-34"),
+        )
+
+        assertThat(command).contains("--device-locale=<device_locale>")
+    }
+
+    // ---- Helpers ----
+
+    private fun deviceConfiguration(
+        platform: String,
+        osVersion: String,
+        deviceLocale: String?,
+        deviceOs: String? = null,
+        deviceName: String = "pixel_6",
+    ): DeviceConfiguration = DeviceConfiguration(
+        platform = platform,
+        deviceName = deviceName,
+        orientation = "portrait",
+        osVersion = osVersion,
+        deviceOs = deviceOs,
+        displayInfo = "Test Device",
+        deviceLocale = deviceLocale,
+    )
+
+    private fun createUploadStatus(completed: Boolean, status: UploadStatus.Status, flows: List<UploadStatus.FlowResult>, startTime: Long?, totalTime: Long?): UploadStatus {
+        return UploadStatus(
+            uploadId = "upload123",
+            status = status,
+            completed = completed,
+            flows = flows,
+            totalTime = totalTime,
+            startTime = startTime,
+            appPackageId = null,
+            wasAppLaunched = false,
+        )
+    }
+
+    private fun createFlowResult(name: String, status: FlowStatus, startTime: Long = 0L, totalTime: Long?, runId: String? = null): UploadStatus.FlowResult {
+        return UploadStatus.FlowResult(
+            name = name,
+            status = status,
+            errors = emptyList(),
+            startTime = startTime,
+            totalTime = totalTime,
+            runId = runId
+        )
+    }
+}

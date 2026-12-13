@@ -38,6 +38,13 @@ public class FakeEngine extends Thread {
             case "exit":
                 System.exit(Integer.parseInt(action[1]));
                 break;
+            case "analysis":
+                // As an engine at the end of a run made with --analyze: lists the run's files where the client said.
+                String log = Paths.get(action[1], "maestro.log").toString();
+                String listing = "{\"dir\":\"" + action[1].replace("\\", "\\\\") + "\",\"screenshots\":[],\"commands\":[],"
+                    + "\"logs\":[\"" + log.replace("\\", "\\\\") + "\"]}";
+                Files.write(Paths.get(System.getProperty("maestro.analysisFiles")), listing.getBytes(StandardCharsets.UTF_8));
+                break;
             case "cat":
                 System.in.transferTo(System.out);
                 System.out.flush();
