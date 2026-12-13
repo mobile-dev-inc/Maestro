@@ -1,7 +1,10 @@
-package maestro.engine.api
+package maestro.engine
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import maestro.engine.api.DeviceSessions
+import maestro.engine.api.EngineApiServer
+import maestro.engine.api.engineApiMethods
 import maestro.engine.util.Dependencies
 import maestro.engine.report.TestDebugReporter
 import maestro.debuglog.DebugLogStore
@@ -16,25 +19,8 @@ import kotlin.system.exitProcess
  * client asks of an engine for the part of a command that takes flows or devices. The client defines the
  * command line and runs every command, and an engine has none of its own.
  *
- * The client starts the engine and talks to it over stdin and stdout, one JSON object a line:
- *
- *     -> {"id": 1, "method": "hierarchy", "params": {"device": "emulator-5554"}}
- *     <- {"id": 1, "result": {"hierarchy": "..."}}
- *
- *     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
- *     <- {"id": 2, "error": {"message": "Failed to take screenshot: EngineError: Device with id nope is not connected"}}
- *
- *     -> {"id": 3, "method": "run", "params": {"device": "emulator-5554", "flow": "/flows/login.yaml"}}
- *     <- {"event": "command", "request": 3, "data": {"id": "2", "status": "running"}}
- *     <- {"id": 3, "result": {"status": "passed", "duration_ms": 4210}}
- *
- * What the client asks and what an engine answers is the client's to lay down, for any engine: see
- * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
- *
- * What is this engine's own in them: `check_syntax` takes `format` among its `options`, `TEXT` or `JSON`
- * (see [CheckSyntaxMethod]), `hierarchy` has forms of its own for a screen (see [HierarchyMethod]), and the
- * `options` of the methods that work on a device say how it is connected to (see [DeviceSessions]) and how a
- * flow is run (see [RunMethod]).
+ * The client starts it with at most `--logs <folder>` and `--verbose`, and talks to it over stdin and stdout:
+ * see [EngineApiServer] for how, and [engineApiMethods] for what it can be asked.
  *
  * The client reports each run to analytics itself, and the engine reports nothing.
  */

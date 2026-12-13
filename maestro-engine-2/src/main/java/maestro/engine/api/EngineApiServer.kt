@@ -24,7 +24,25 @@ internal typealias EngineApiMethod = (params: JsonObject, emit: EngineApiEmit) -
 internal class EngineApiError(message: String) : Exception(message)
 
 /**
- * Serves the engine API over a pair of streams, one JSON object a line. See [main] for the protocol.
+ * Serves the engine API over a pair of streams, one JSON object a line:
+ *
+ *     -> {"id": 1, "method": "hierarchy", "params": {"device": "emulator-5554"}}
+ *     <- {"id": 1, "result": {"hierarchy": "..."}}
+ *
+ *     -> {"id": 2, "method": "screenshot", "params": {"device": "nope"}}
+ *     <- {"id": 2, "error": {"message": "Failed to take screenshot: EngineError: Device with id nope is not connected"}}
+ *
+ *     -> {"id": 3, "method": "run", "params": {"device": "emulator-5554", "flow": "/flows/login.yaml"}}
+ *     <- {"event": "command", "request": 3, "data": {"id": "2", "status": "running"}}
+ *     <- {"id": 3, "result": {"status": "passed", "duration_ms": 4210}}
+ *
+ * What the client asks and what an engine answers is the client's to lay down, for any engine: see
+ * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
+ *
+ * What is this engine's own in them: `check_syntax` takes `format` among its `options`, `TEXT` or `JSON`
+ * (see [CheckSyntaxMethod]), `hierarchy` has forms of its own for a screen (see [HierarchyMethod]), and the
+ * `options` of the methods that work on a device say how it is connected to (see [DeviceSessions]) and how a
+ * flow is run (see [RunMethod]).
  *
  * Each request runs on a thread of its own, so a flow that takes a minute does not keep a screenshot waiting,
  * and answers go out as they are ready.

@@ -19,7 +19,7 @@ version = CLI_VERSION
 // How the engine is started. The maestro client (`maestro-cli`) reads these from the manifest written by
 // `engineManifest` below, so this is the one place they are set.
 // The engine is a program that serves the engine API, over its stdin and stdout. See maestro.engine.api.
-val engineMainClass = "maestro.engine.api.EngineApiKt"
+val engineMainClass = "maestro.engine.MainKt"
 
 // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading their native
 // library. Anyone launching the jars with `java` directly will still see the warning on Java 24+ unless

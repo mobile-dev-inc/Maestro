@@ -17,25 +17,25 @@ class EngineTest {
     fun `reads how to start the engine from its manifest`() {
         Files.writeString(
             dir.resolve("engine.properties"),
-            "main-class=maestro.engine.api.EngineApiKt\njvm-args=--enable-native-access=ALL-UNNAMED -Dsecond=1\n",
+            "main-class=maestro.engine.MainKt\njvm-args=--enable-native-access=ALL-UNNAMED -Dsecond=1\n",
         )
 
         val engine = Engine.load(dir)
 
-        assertThat(engine.mainClass).isEqualTo("maestro.engine.api.EngineApiKt")
+        assertThat(engine.mainClass).isEqualTo("maestro.engine.MainKt")
         assertThat(engine.jvmArgs).containsExactly("--enable-native-access=ALL-UNNAMED", "-Dsecond=1").inOrder()
     }
 
     @Test
     fun `the classpath is every jar in the directory`() {
-        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.engine.api.EngineApiKt\n")
+        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.engine.MainKt\n")
 
         assertThat(Engine.load(dir).classpath).isEqualTo("$dir${File.separator}*")
     }
 
     @Test
     fun `an engine may need no JVM options`() {
-        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.engine.api.EngineApiKt\n")
+        Files.writeString(dir.resolve("engine.properties"), "main-class=maestro.engine.MainKt\n")
 
         assertThat(Engine.load(dir).jvmArgs).isEmpty()
     }

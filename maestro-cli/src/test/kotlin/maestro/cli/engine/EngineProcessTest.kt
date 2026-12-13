@@ -9,7 +9,7 @@ class EngineProcessTest {
     private val engine = Engine(
         name = Engine.MAESTRO_2,
         classpath = "/opt/maestro/lib/maestro-engine-2/*",
-        mainClass = "maestro.engine.api.EngineApiKt",
+        mainClass = "maestro.engine.MainKt",
         jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),
     )
 
@@ -33,7 +33,7 @@ class EngineProcessTest {
             "-Xmx4g",
             "-Dname=a b",
             "-classpath", "/opt/maestro/lib/maestro-engine-2/*",
-            "maestro.engine.api.EngineApiKt",
+            "maestro.engine.MainKt",
             "--logs", "my runs/today", "*.yaml", "",
         ).inOrder()
     }
@@ -43,9 +43,9 @@ class EngineProcessTest {
         val process = process(windows = false, emptyMap())
         val logs = Paths.get("/runs/today")
 
-        assertThat(process.apiCommand().last()).isEqualTo("maestro.engine.api.EngineApiKt")
+        assertThat(process.apiCommand().last()).isEqualTo("maestro.engine.MainKt")
         assertThat(process.apiCommand(logs = logs, verbose = true).takeLast(4))
-            .containsExactly("maestro.engine.api.EngineApiKt", "--logs", logs.toAbsolutePath().toString(), "--verbose").inOrder()
+            .containsExactly("maestro.engine.MainKt", "--logs", logs.toAbsolutePath().toString(), "--verbose").inOrder()
     }
 
     @Test
@@ -58,7 +58,7 @@ class EngineProcessTest {
             "--enable-native-access=ALL-UNNAMED",
             "\"-Dname=a b\"",
             "-classpath", "\"/opt/maestro/lib/maestro-engine-2/*\"",
-            "maestro.engine.api.EngineApiKt",
+            "maestro.engine.MainKt",
             "--logs", "\"my runs/today\"", """"{\"a\":1}"""", "\"\"",
         ).inOrder()
     }
