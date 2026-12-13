@@ -6,9 +6,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import maestro.cli.device.DeviceCreateUtil
-import maestro.cli.device.MissingSystemImage
-import maestro.cli.util.EnvUtils
+import maestro.engine.device.DeviceCreateUtil
+import maestro.engine.device.MissingSystemImage
+import maestro.engine.util.EnvUtils
 import maestro.device.Device
 import maestro.device.DeviceService
 import maestro.device.DeviceSpec

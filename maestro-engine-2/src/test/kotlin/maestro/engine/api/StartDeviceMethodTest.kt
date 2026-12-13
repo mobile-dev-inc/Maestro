@@ -13,7 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import maestro.cli.util.EnvUtils
+import maestro.engine.util.EnvUtils
 import maestro.device.CPU_ARCHITECTURE
 import maestro.device.Device
 import maestro.device.DeviceService

@@ -2,8 +2,8 @@ package maestro.engine.api
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import maestro.cli.Dependencies
-import maestro.cli.report.TestDebugReporter
+import maestro.engine.Dependencies
+import maestro.engine.report.TestDebugReporter
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import org.jline.jansi.Ansi

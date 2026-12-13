@@ -2,9 +2,9 @@ package maestro.engine.api
 
 import kotlinx.serialization.json.JsonObject
 import maestro.Maestro
-import maestro.cli.CliError
-import maestro.cli.session.MaestroSessionManager
-import maestro.cli.util.isPortAvailable
+import maestro.engine.CliError
+import maestro.engine.session.MaestroSessionManager
+import maestro.engine.util.isPortAvailable
 import maestro.orchestra.WorkspaceConfig.PlatformConfiguration
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap

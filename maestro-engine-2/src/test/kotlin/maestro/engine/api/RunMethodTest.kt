@@ -13,7 +13,7 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import maestro.Maestro
-import maestro.cli.CliError
+import maestro.engine.CliError
 import maestro.test.drivers.FakeDriver
 import maestro.test.drivers.FakeLayoutElement
 import org.junit.jupiter.api.Test

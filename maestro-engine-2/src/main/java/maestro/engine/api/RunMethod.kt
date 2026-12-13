@@ -9,11 +9,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import maestro.MaestroException
 import maestro.auth.ApiKey
-import maestro.cli.report.FlowAIOutput
-import maestro.cli.report.HtmlAITestSuiteReporter
-import maestro.cli.report.TestDebugReporter
-import maestro.cli.runner.MaestroCommandRunner
-import maestro.cli.view.ErrorViewUtils
+import maestro.engine.report.FlowAIOutput
+import maestro.engine.report.HtmlAITestSuiteReporter
+import maestro.engine.report.TestDebugReporter
+import maestro.engine.runner.MaestroCommandRunner
+import maestro.engine.view.ErrorViewUtils
 import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.util.Env.withDefaultEnvVars
 import maestro.orchestra.util.Env.withEnv
