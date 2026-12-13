@@ -1,40 +1,65 @@
-package maestro.cli.command
+package maestro.cli.engineapi
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import maestro.orchestra.error.SyntaxProblem
 import maestro.orchestra.yaml.YamlCommandReader
-import picocli.CommandLine
 import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.concurrent.Callable
 
-@CommandLine.Command(
-    name = "check-syntax",
-    description = [
-        "Check the syntax of Maestro flow files and report every problem found",
-        "It does not check the JavaScript inside \${...} or whether a command is supported on a given platform.",
-    ],
-)
-class CheckSyntaxCommand : Callable<Int> {
+/**
+ * The `check_syntax` method: checks the syntax of flow files and reports every problem found.
+ *
+ * `files` are the flow files as the user named them, which is how the report names them, and `cwd` the
+ * folder those names are relative to. A single `-` among them stands for `stdin`, the text of a flow that
+ * is in no file. `options` are this engine's own: `format` is `TEXT` or `JSON`.
+ *
+ * Returns `output`, the report as it is to be printed, and `status`: `clean`, `problems` when a flow has
+ * some, or `unreadable` when a file could not be read.
+ */
+internal object CheckSyntaxMethod {
 
-    @CommandLine.Parameters(
-        arity = "1..*",
-        paramLabel = "<file>",
-        description = ["Maestro flow files to check, or \"-\" for stdin"],
-    )
-    private lateinit var files: List<String>
+    fun check(params: JsonObject): JsonObject {
+        val files = params.strings("files")
+        if (files.isEmpty()) throw EngineApiError("files is required")
+        if ("-" in files && files.size > 1) throw EngineApiError("\"-\" (stdin) can't be combined with files")
+        val asked = (params["options"] as? JsonObject)?.string("format")
+        val format = if (asked == null) {
+            SyntaxCheck.Format.TEXT
+        } else {
+            SyntaxCheck.Format.entries.firstOrNull { it.name.equals(asked, ignoreCase = true) }
+                ?: throw EngineApiError("Unknown format: $asked. Use one of: ${SyntaxCheck.Format.entries.joinToString()}")
+        }
+        val check = SyntaxCheck(files, format, stdin = params.string("stdin").orEmpty())
+        params.string("cwd")?.let { check.workingDir = Paths.get(it) }
 
-    @CommandLine.Option(
-        names = ["--format"],
-        description = ["Output format: \${COMPLETION-CANDIDATES} (default: \${DEFAULT-VALUE})"],
-    )
-    private var format: Format = Format.TEXT
+        val report = check.report()
+        return buildJsonObject {
+            put("output", report.output)
+            put("status", report.status.name.lowercase())
+        }
+    }
+}
+
+/** A check of [files], named as the user named them, with [stdin] for the one called `-`. */
+internal class SyntaxCheck(
+    private val files: List<String>,
+    private val format: Format = Format.TEXT,
+    private val stdin: String = "",
+) {
 
     internal enum class Format { TEXT, JSON }
 
-    internal var stdin: () -> String = { System.`in`.readBytes().toString(Charsets.UTF_8) }
+    /** [PROBLEMS] when a flow has some, and [UNREADABLE] when a file could not be read, whatever else was found. */
+    internal enum class Status { CLEAN, PROBLEMS, UNREADABLE }
+
+    /** What the check found, as it is to be printed. */
+    internal class Report(val output: String, val status: Status)
+
     internal var workingDir: Path = Paths.get("").toAbsolutePath()
     internal var checkFlow: (text: String, path: Path, snippet: Boolean) -> List<SyntaxProblem> =
         { text, path, snippet -> YamlCommandReader.checkSyntaxReportingAllProblems(text, path, snippet) }
@@ -52,11 +77,7 @@ class CheckSyntaxCommand : Callable<Int> {
         val affectedBy: List<String> = emptyList(),
     )
 
-    override fun call(): Int {
-        if ("-" in files && files.size > 1) {
-            System.err.println("\"-\" (stdin) can't be combined with files")
-            return 2
-        }
+    fun report(): Report {
         val results = check()
         val arguments = results.filterNot { it.referenced }
         val fileCount = arguments.size
@@ -65,15 +86,19 @@ class CheckSyntaxCommand : Callable<Int> {
         // Arguments, and referenced files whose own check failed internally.
         val notRead = results.count { it.ioError != null }
         val errors = results.sumOf { it.problems.size }
-        val exitCode = when {
-            notRead > 0 -> 2
-            errors > 0 || withErrors > 0 -> 1
-            else -> 0
+        val status = when {
+            notRead > 0 -> Status.UNREADABLE
+            errors > 0 || withErrors > 0 -> Status.PROBLEMS
+            else -> Status.CLEAN
         }
 
         if (format == Format.JSON) {
-            println(renderJson(results, fileCount, withErrors, errors, notRead))
-            return exitCode
+            return Report(renderJson(results, fileCount, withErrors, errors, notRead) + "\n", status)
+        }
+
+        val output = StringBuilder()
+        fun println(line: String = "") {
+            output.append(line).append("\n")
         }
 
         for (result in results) {
@@ -103,7 +128,7 @@ class CheckSyntaxCommand : Callable<Int> {
                 (if (notRead > 0) ", $notRead could not be read" else "") + "."
         )
 
-        return exitCode
+        return Report(output.toString(), status)
     }
 
     private fun renderJson(results: List<FileResult>, fileCount: Int, withErrors: Int, errors: Int, notRead: Int): String {
@@ -178,7 +203,7 @@ class CheckSyntaxCommand : Callable<Int> {
             if (arg == "-") {
                 val stdinPath = workingDir.resolve("stdin").toAbsolutePath().normalize()
                 // A blank snippet has no config to be missing, so the parser's "Config Section Required" would mislead.
-                val text = stdin()
+                val text = stdin
                 val error = if (text.isBlank()) "input is empty" else checkOne(real(stdinPath), stdinPath, text, snippet = true, ::record)
                 return@map Triple(arg, real(stdinPath), error)
             }

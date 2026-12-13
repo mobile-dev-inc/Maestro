@@ -11,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import maestro.cli.mcp.McpMaestroSessionManager
 import maestro.cli.mcp.tools.ViewHierarchyFormatters
+import maestro.device.Device
 import maestro.device.DeviceService
 import okio.Buffer
 import java.io.File
@@ -22,6 +23,7 @@ internal fun engineApiMethods(sessions: McpMaestroSessionManager): Map<String, E
     "screenshot" to { params -> screenshot(sessions, params.device()) },
     "run" to { params -> RunMethod.run(sessions, params) },
     "plan" to { params -> PlanMethod.plan(params) },
+    "check_syntax" to { params -> CheckSyntaxMethod.check(params) },
 )
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -41,33 +43,32 @@ internal fun JsonObject.file(key: String): File = optionalFile(key) ?: throw Eng
 internal fun JsonObject.device(): String =
     string("device")?.takeIf { it.isNotBlank() } ?: throw EngineApiError("device is required")
 
-/** The devices Maestro can run on: those that are up, then those that could be started. */
+/**
+ * The devices Maestro can run on, in the order they are found: those that are up, and those that could be
+ * started. `model` and `os` say which kind of device each is, and are empty where that is not known.
+ */
 private fun devices(): JsonObject {
     return try {
-        val availableDevices = DeviceService.listAvailableForLaunchDevices(includeWeb = true)
-        val connectedDevices = DeviceService.listConnectedDevices()
+        // A browser is not up until a flow opens it, so it is listed once, as a device that could be started.
+        val devices = DeviceService.listDevices(includeWeb = false) +
+            DeviceService.listWebDevices().filterIsInstance<Device.AvailableForLaunch>()
+        val connected = devices.filterIsInstance<Device.Connected>().map { it.instanceId }.toSet()
 
         val allDevices = buildJsonArray {
-            connectedDevices.forEach { device ->
+            devices.forEach { device ->
+                val id = when (device) {
+                    is Device.Connected -> device.instanceId
+                    // One that is up is listed as that.
+                    is Device.AvailableForLaunch -> device.modelId.takeUnless { it in connected } ?: return@forEach
+                }
                 addJsonObject {
-                    put("device_id", device.instanceId)
+                    put("device_id", id)
                     put("name", device.description)
                     put("platform", device.platform.name.lowercase())
                     put("type", device.deviceType.name.lowercase())
-                    put("connected", true)
-                }
-            }
-
-            availableDevices.forEach { device ->
-                val alreadyConnected = connectedDevices.any { it.instanceId == device.modelId }
-                if (!alreadyConnected) {
-                    addJsonObject {
-                        put("device_id", device.modelId)
-                        put("name", device.description)
-                        put("platform", device.platform.name.lowercase())
-                        put("type", device.deviceType.name.lowercase())
-                        put("connected", false)
-                    }
+                    put("connected", device is Device.Connected)
+                    put("model", device.deviceSpec.model)
+                    put("os", device.deviceSpec.os)
                 }
             }
         }

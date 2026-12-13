@@ -61,8 +61,9 @@ internal class MaestroCommand {
 /**
  * `maestro` with every command it has, in the order its help lists them.
  *
- * [engine] is for the commands the client runs that ask an engine for part of their work: `mcp` for what it
- * does on devices, `cloud` for what it uploads.
+ * [engine] is for the commands the client runs that ask an engine, through its API, for what only an engine
+ * knows: `mcp` for what it does on devices, `cloud` for what it uploads, `check-syntax` for what is wrong with
+ * a flow, `list-devices` for the devices there are.
  */
 internal fun maestroCommandLine(engine: Engine): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
@@ -77,11 +78,11 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
         .addSubcommand(BugReportCommand())
         .addSubcommand(StudioCommand())
         .addSubcommand(StartDeviceCommand())
-        .addSubcommand(ListDevicesCommand())
+        .addSubcommand(ListDevicesCommand(engine))
         .addSubcommand(ListCloudDevicesCommand())
         .addSubcommand(GenerateCompletion())
         .addSubcommand(ChatCommand())
-        .addSubcommand(CheckSyntaxCommand())
+        .addSubcommand(CheckSyntaxCommand(engine))
         .addSubcommand(DriverCommand())
         .addSubcommand(McpCommand(engine))
         // Set once the commands are there, so that it holds for them too.
@@ -97,8 +98,8 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
  * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
- * completion script, `mcp` and `cloud`, which ask an engine for part of their work, and the commands that need
- * no engine, such as `login`.
+ * completion script, the commands that ask an engine for part of their work through its API, such as `mcp` and
+ * `cloud`, and the commands that need no engine, such as `login`.
  *
  * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */

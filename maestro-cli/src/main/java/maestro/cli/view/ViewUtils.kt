@@ -26,6 +26,10 @@ fun String.yellow(): String {
     return "@|yellow $this|@".render()
 }
 
+fun String.faint(): String {
+    return "@|faint $this|@".render()
+}
+
 fun String.box(): String {
     return boxWithColor { it.magenta() }
 }

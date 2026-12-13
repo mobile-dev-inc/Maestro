@@ -34,9 +34,12 @@ internal class EngineApiException(message: String) : Exception(message)
  *     <- {"id": 2, "error": {"message": "..."}}
  *     <- {"event": "viewer", "data": {...}}
  *
- * The methods and events are the engine's to describe: see `maestro.cli.engineapi` in `maestro-2`.
+ * The methods and events are laid down in `README.md`, beside this file, for any engine.
  */
 internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable {
+
+    /** The API of [engine], as it is installed. */
+    constructor(engine: Engine) : this({ EngineProcess(engine).startApi() })
 
     private class Listener(val event: String, val receive: (JsonObject) -> Unit)
 

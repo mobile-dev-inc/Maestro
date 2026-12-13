@@ -66,10 +66,22 @@ public class FakeEngineApi {
         String method = find(METHOD, request);
         switch (method) {
             case "devices":
+                // As an engine finds them: one that is not up comes before one that is.
                 result(id, "{\"devices\":["
-                    + "{\"device_id\":\"fake-1\",\"name\":\"Fake Phone\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":true},"
-                    + "{\"device_id\":\"fake-2\",\"name\":\"Fake Tablet\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false},"
-                    + "{\"device_id\":\"chromium\",\"name\":\"Chromium\",\"platform\":\"web\",\"type\":\"browser\",\"connected\":false}]}");
+                    + "{\"device_id\":\"fake-2\",\"name\":\"Fake Tablet\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false,\"model\":\"pixel_tablet\",\"os\":\"android-34\"},"
+                    + "{\"device_id\":\"fake-1\",\"name\":\"Fake Phone\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":true,\"model\":\"pixel_6\",\"os\":\"android-33\"},"
+                    + "{\"device_id\":\"fake-3\",\"name\":\"Fake Phone, newer\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false,\"model\":\"pixel_6\",\"os\":\"android-35\"},"
+                    + "{\"device_id\":\"fake-4\",\"name\":\"Fake Phone, unknown\",\"platform\":\"android\",\"type\":\"real\",\"connected\":false,\"model\":\"\",\"os\":\"\"},"
+                    + "{\"device_id\":\"chromium\",\"name\":\"Chromium\",\"platform\":\"web\",\"type\":\"browser\",\"connected\":false,\"model\":\"chromium\",\"os\":\"default\"}]}");
+                break;
+            // Files are told apart by what they are called: this engine reads none of them.
+            case "check_syntax":
+                if (request.contains("unparseable")) {
+                    error(id, "The flows could not be checked");
+                } else {
+                    String status = request.contains("missing") ? "unreadable" : request.contains("broken") ? "problems" : "clean";
+                    result(id, "{\"output\":\"The fake engine's report\\n  on two lines, " + status + "\\n\",\"status\":\"" + status + "\"}");
+                }
                 break;
             case "hierarchy":
                 if (request.contains("\"device\":\"missing\"")) {

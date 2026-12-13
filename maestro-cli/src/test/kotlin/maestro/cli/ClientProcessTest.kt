@@ -81,7 +81,7 @@ class ClientProcessTest {
             listOf("test", "mcp", "--include-tags", "smoke"),
             listOf("test", "--device", "mcp", "flow.yaml"),
             listOf("hierarchy", "--compact"),
-            listOf("list-devices"),
+            listOf("start-device", "--platform", "android"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 5")
 
@@ -188,6 +188,97 @@ class ClientProcessTest {
             assertThat(Files.readString(stdout)).doesNotContain("iPhone 16")
             assertThat(Files.exists(report)).isFalse()
         }
+    }
+
+    @Test
+    fun `check-syntax has the engine check the files, prints its report as it is, and exits by how the check went`() {
+        for ((file, exitCode) in mapOf("login.yaml" to 0, "broken.yaml" to 1, "missing.yaml" to 2)) {
+            val client = client(
+                "check-syntax", "--format", "json", file, "flows/other.yaml",
+                environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()),
+            )
+
+            assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(exitCode)
+            assertThat(Files.readString(stdout)).startsWith("The fake engine's report\n  on two lines, ")
+            assertThat(Files.readString(stdout)).endsWith("\n")
+            assertThat(clientErrors()).isEmpty()
+            // The files go as they were named, with where they were named from, and the options as the engine's own.
+            val asked = Files.readAllLines(requests).single()
+            assertThat(asked).contains(""""method":"check_syntax"""")
+            assertThat(asked).contains(""""files":["$file","flows/other.yaml"]""")
+            assertThat(asked).contains(""""cwd":${jsonText(dir.toRealPath().toString())}""")
+            assertThat(asked).contains(""""options":{"format":"JSON"}""")
+            assertThat(asked).doesNotContain("stdin")
+            // No command of the engine's was run: it was asked, over its API.
+            assertThat(engineStarted().arguments).isEmpty()
+            Files.delete(requests)
+            Files.delete(report)
+        }
+    }
+
+    @Test
+    fun `check-syntax reads a flow from stdin itself, and hands it to the engine`() {
+        val client = client(
+            "check-syntax", "-",
+            stdin = "- tapOn: broken\n",
+            environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString()),
+        )
+
+        assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(1)
+        val asked = Files.readAllLines(requests).single()
+        assertThat(asked).contains(""""files":["-"]""")
+        assertThat(asked).contains(""""stdin":"- tapOn: broken\n"""")
+        assertThat(asked).contains(""""options":{"format":"TEXT"}""")
+
+        // Stdin and files do not go together, which takes no engine to say.
+        Files.delete(report)
+        val mixed = client("check-syntax", "-", "login.yaml", stdin = "- back\n")
+        assertThat(mixed.exitCode).isEqualTo(2)
+        assertThat(Files.readString(stderr)).isEqualTo("\"-\" (stdin) can't be combined with files" + System.lineSeparator())
+        assertThat(Files.readString(stdout)).isEmpty()
+        assertThat(Files.exists(report)).isFalse()
+    }
+
+    @Test
+    fun `what is wrong with the arguments of check-syntax is the client's to say, and a check the engine cannot make fails the run`() {
+        val usage = client("check-syntax")
+        assertThat(usage.exitCode).isEqualTo(2)
+        assertThat(Files.readString(stderr)).startsWith("Missing required parameter: '<file>'")
+        assertThat(Files.exists(report)).isFalse()
+
+        val failed = client("check-syntax", "unparseable.yaml")
+        assertThat(failed.exitCode).isEqualTo(1)
+        assertThat(clientErrors()).isEqualTo("The flows could not be checked" + System.lineSeparator())
+    }
+
+    @Test
+    fun `list-devices lists the devices the engine finds, by platform and by kind of device`() {
+        val client = client("list-devices")
+
+        assertWithMessage(Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout).lines().map { it.trimEnd() }).containsExactly(
+            "Showing local devices. Use 'maestro list-cloud-devices' to list devices available on Maestro Cloud.",
+            "",
+            "Local Devices",
+            "─".repeat(53),
+            "Android",
+            // In the order the engine found them. A device whose kind is not known is left out.
+            "  pixel_tablet   android-34",
+            "  pixel_6        android-33, android-35",
+            "",
+            "Web",
+            "  chromium   default",
+            "",
+        ).inOrder()
+        assertThat(engineStarted().arguments).isEmpty()
+
+        Files.delete(report)
+        assertThat(client("list-devices", "--platform", "web").exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout)).doesNotContain("Android")
+        assertThat(Files.readString(stdout)).contains("  chromium   default")
+
+        assertThat(client("list-devices", "--platform", "ios").exitCode).isEqualTo(0)
+        assertThat(Files.readString(stdout)).endsWith("No devices found" + System.lineSeparator())
     }
 
     @Test
@@ -523,7 +614,7 @@ class ClientProcessTest {
 
     @Test
     fun `the engine reads the client's stdin`() {
-        client("check-syntax", "-", engine = "cat", stdin = "first line\nsecond line\n")
+        client("test", "flow.yaml", engine = "cat", stdin = "first line\nsecond line\n")
 
         assertThat(Files.readString(stdout)).isEqualTo("first line\nsecond line\n")
     }
@@ -674,6 +765,9 @@ class ClientProcessTest {
         }
         return builder.start()
     }
+
+    /** [text] as JSON writes it. */
+    private fun jsonText(text: String): String = "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     /** What the client wrote to stderr itself: the fake engine's API greets on stdout, which the client passes on there. */
     private fun clientErrors(): String =

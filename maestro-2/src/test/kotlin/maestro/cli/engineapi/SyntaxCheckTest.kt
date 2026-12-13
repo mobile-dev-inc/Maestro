@@ -1,40 +1,53 @@
-package maestro.cli.command
+package maestro.cli.engineapi
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.google.common.truth.Truth.assertThat
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import maestro.orchestra.yaml.YamlCommandReader
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
-import picocli.CommandLine
-import java.io.ByteArrayOutputStream
-import java.io.PrintStream
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
-class CheckSyntaxCommandTest {
+class SyntaxCheckTest {
 
     @TempDir lateinit var dir: Path
     private fun write(name: String, text: String) = dir.resolve(name).writeText(text)
 
-    private data class Run(val code: Int, val out: String, val err: String)
+    /** The report, and the exit code `check-syntax` gives for how the check went. */
+    private data class Run(val code: Int, val out: String)
 
-    private fun run(vararg args: String, stdin: String = "", configure: (CheckSyntaxCommand) -> Unit = {}): Run {
-        val out = ByteArrayOutputStream()
-        val err = ByteArrayOutputStream()
-        val previousOut = System.out
-        val previousErr = System.err
-        System.setOut(PrintStream(out, true))
-        System.setErr(PrintStream(err, true))
-        try {
-            val command = CheckSyntaxCommand().also { it.workingDir = dir; it.stdin = { stdin }; configure(it) }
-            val code = CommandLine(command).setCaseInsensitiveEnumValuesAllowed(true).execute(*args)
-            return Run(code, out.toString(), err.toString())
-        } finally {
-            System.setOut(previousOut)
-            System.setErr(previousErr)
+    /** Checks [args] as `check-syntax` is given them: the files, after a `--format` when there is one. */
+    private fun run(vararg args: String, stdin: String = "", configure: (SyntaxCheck) -> Unit = {}): Run {
+        val formatted = args.firstOrNull() == "--format"
+        val format = if (formatted) SyntaxCheck.Format.valueOf(args[1].uppercase()) else SyntaxCheck.Format.TEXT
+        val check = SyntaxCheck(args.drop(if (formatted) 2 else 0), format, stdin).also { it.workingDir = dir; configure(it) }
+        val report = check.report()
+        val code = when (report.status) {
+            SyntaxCheck.Status.CLEAN -> 0
+            SyntaxCheck.Status.PROBLEMS -> 1
+            SyntaxCheck.Status.UNREADABLE -> 2
         }
+        return Run(code, report.output)
     }
+
+    /** Asks for the `check_syntax` method, with [dir] as the folder the files are named from. */
+    private fun ask(vararg files: String, params: JsonObjectBuilder.() -> Unit = {}): JsonObject =
+        CheckSyntaxMethod.check(buildJsonObject {
+            putJsonArray("files") { files.forEach { add(it) } }
+            put("cwd", dir.toString())
+            params()
+        })
+
+    private fun JsonObject.text(key: String) = string(key)
 
     private val clean = "appId: com.example.app\n---\n- launchApp\n"
     private val broken = "appId: com.example.app\n---\n- tapOn:\n    txt: Login\n- swipe:\n    dirction: UP\n"
@@ -171,12 +184,42 @@ class CheckSyntaxCommandTest {
         assertThat(json["summary"]["filesNotRead"].asInt()).isEqualTo(0)
     }
 
-    @Test fun `stdin mixed with files exits 2, with the message on stderr`() {
+    @Test fun `the method answers with the report and how the check went`() {
+        write("a.yaml", clean); write("b.yaml", broken)
+
+        val cleanRun = ask("a.yaml")
+        assertThat(cleanRun.text("status")).isEqualTo("clean")
+        assertThat(cleanRun.text("output")).isEqualTo("Checked 1 file: 0 with errors, 0 errors.\n")
+
+        val problems = ask("a.yaml", "b.yaml")
+        assertThat(problems.text("status")).isEqualTo("problems")
+        assertThat(problems.text("output")).contains("b.yaml:4:5: error: Unknown Property: txt [unknown-property]")
+        assertThat(problems.text("output")).endsWith("Checked 2 files: 1 with errors, 2 errors.\n")
+
+        val unreadable = ask("b.yaml", "nope.yaml")
+        assertThat(unreadable.text("status")).isEqualTo("unreadable")
+        assertThat(unreadable.text("output")).contains("nope.yaml: error: file does not exist")
+    }
+
+    @Test fun `the method takes the format among its options, and a flow that is in no file`() {
         write("a.yaml", clean)
-        val (code, out, err) = run("-", "a.yaml")
-        assertThat(code).isEqualTo(2)
-        assertThat(out).isEmpty()
-        assertThat(err).contains("\"-\" (stdin) can't be combined with files")
+
+        val json = ask("a.yaml") { putJsonObject("options") { put("format", "json") } }
+        assertThat(json.text("status")).isEqualTo("clean")
+        assertThat(jacksonObjectMapper().readTree(json.text("output"))["summary"]["files"].asInt()).isEqualTo(1)
+
+        val snippet = ask("-") { put("stdin", "- tapOn:\n    txt: x\n") }
+        assertThat(snippet.text("status")).isEqualTo("problems")
+        assertThat(snippet.text("output")).contains("<stdin>:2:5: error: Unknown Property: txt [unknown-property]")
+    }
+
+    @Test fun `the method refuses what it cannot check`() {
+        write("a.yaml", clean)
+
+        assertThat(assertThrows<EngineApiError> { ask() }.message).isEqualTo("files is required")
+        assertThat(assertThrows<EngineApiError> { ask("-", "a.yaml") }.message).isEqualTo("\"-\" (stdin) can't be combined with files")
+        assertThat(assertThrows<EngineApiError> { ask("a.yaml") { putJsonObject("options") { put("format", "xml") } } }.message)
+            .isEqualTo("Unknown format: xml. Use one of: TEXT, JSON")
     }
 
     @Test fun `an unreadable file says why`() {
@@ -226,10 +269,6 @@ class CheckSyntaxCommandTest {
         assertThat(code).isEqualTo(2)
         assertThat(out).contains("sub.yaml: error: internal error: IllegalStateException: boom\n")
         assertThat(out).contains(", 1 could not be read.")
-    }
-
-    @Test fun `no arguments is a usage error`() {
-        assertThat(run().code).isEqualTo(2)
     }
 
     @Test fun `text output caps at 20 findings per file`() {
@@ -288,12 +327,5 @@ class CheckSyntaxCommandTest {
         val (code, out) = run("--format", "json", "a.yaml")
         assertThat(code).isEqualTo(0)
         assertThat(jacksonObjectMapper().readTree(out)["summary"]["errors"].asInt()).isEqualTo(0)
-    }
-
-    @Test fun `json mode keeps stdout empty when stdin is mixed with files`() {
-        write("a.yaml", clean)
-        val (code, out) = run("--format", "json", "-", "a.yaml")
-        assertThat(code).isEqualTo(2)
-        assertThat(out).isEmpty()
     }
 }

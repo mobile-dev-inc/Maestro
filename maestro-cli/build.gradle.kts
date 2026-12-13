@@ -352,6 +352,9 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // The engine this build ships, for the tests that run the client in front of it.
+    inputs.files(engine2)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dmaestro.engine2.dir=${engine2.singleFile}") })
 }
 
 tasks.named<Zip>("distZip") {

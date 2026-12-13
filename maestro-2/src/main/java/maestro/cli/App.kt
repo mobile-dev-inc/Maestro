@@ -20,9 +20,7 @@
 package maestro.cli
 
 import maestro.MaestroException
-import maestro.cli.command.CheckSyntaxCommand
 import maestro.cli.command.DriverCommand
-import maestro.cli.command.ListDevicesCommand
 import maestro.cli.command.PrintHierarchyCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
@@ -53,8 +51,6 @@ import kotlin.system.exitProcess
         PrintHierarchyCommand::class,
         QueryCommand::class,
         StartDeviceCommand::class,
-        ListDevicesCommand::class,
-        CheckSyntaxCommand::class,
         DriverCommand::class,
     ]
 )

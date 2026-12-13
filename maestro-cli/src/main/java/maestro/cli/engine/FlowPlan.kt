@@ -15,7 +15,7 @@ import java.nio.file.Paths
 
 /**
  * What an engine says about a selection of flows without running them: which flows it holds, and in what
- * order they run. It is the `plan` of the engine API: see `maestro.cli.engineapi` in `maestro-2`.
+ * order they run. It is the `plan` of the engine API: see `README.md`, beside this file.
  *
  * The [groups] run in the order given.
  */

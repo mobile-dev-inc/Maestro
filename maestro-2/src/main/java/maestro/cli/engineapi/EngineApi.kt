@@ -12,7 +12,7 @@ import kotlin.system.exitProcess
 
 /**
  * The engine API: what the maestro client asks of an engine to serve a command of its own, such as the MCP
- * server or `cloud`, where handing the whole invocation to the engine would not do.
+ * server, `cloud` or `check-syntax`, where handing the whole invocation to the engine would not do.
  *
  * The client starts this as a process, named by `api-main-class` in `engine.properties`, and talks to it
  * over stdin and stdout, one JSON object a line:
@@ -25,27 +25,12 @@ import kotlin.system.exitProcess
  *
  *     <- {"event": "viewer", "data": {"type": "driver.tap", ...}}
  *
- * Requests are answered as they finish, in any order. An error's message is written for the person or agent
- * who made the request and is shown to them as it is. A device is connected to by the first request that
- * names it, and stays connected until stdin closes, which is also how the client ends the process.
+ * What the client asks and what an engine answers is the client's to lay down, for any engine: see
+ * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
  *
- * | Method       | Params                                                                 | Result                                                              |
- * |--------------|------------------------------------------------------------------------|---------------------------------------------------------------------|
- * | `devices`    |                                                                        | `devices`: each with `device_id`, `name`, `platform`, `type`, `connected` |
- * | `hierarchy`  | `device`                                                               | `hierarchy`: the screen's view hierarchy, as text for an agent      |
- * | `screenshot` | `device`                                                               | `png`: the screen, base64                                           |
- * | `run`        | `device`, `env`, and `yaml`, `files` or `dir` (`include_tags`, `exclude_tags`) | `success`, and `output`: what happened, flow by flow          |
- *
- * `viewer` events say what a run is doing as it does it: the commands of the flow and their state, and the
- * taps, swipes and text sent to the device.
- *
- * `plan` says which flows a selection holds and in what order they run, without running them, and what it
- * takes to run them somewhere else. The client goes by it to send flows to Maestro Cloud, which is the
- * client's to talk to (see `PlanMethod.kt`):
- *
- * | Method | Params                                                                              | Result                                                              |
- * |--------|-------------------------------------------------------------------------------------|---------------------------------------------------------------------|
- * | `plan` | `flows`, `config`, `include_tags`, `exclude_tags`, `env`, `workspace`, `app_id` | `groups`: the flows, in the order they run, each with its `path` and, for a browser, its `url`; `workspace`, when asked for: the `files` to take along, under `root`, their `config` and the `env` the flows are given |
+ * What is this engine's own in them: `check_syntax` takes `format` among its `options`, `TEXT` or `JSON`
+ * (see [CheckSyntaxMethod]), and `hierarchy` answers with the compact JSON that the MCP server's
+ * `inspect_screen` describes.
  *
  * The client reports each run to analytics itself, and the engine reports nothing.
  */
