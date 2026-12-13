@@ -1,4 +1,4 @@
-package maestro.cli.engineapi
+package maestro.engine.api
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.serialization.json.JsonObject

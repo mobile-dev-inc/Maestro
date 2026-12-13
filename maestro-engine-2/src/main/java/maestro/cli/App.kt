@@ -24,7 +24,7 @@ import maestro.cli.command.DriverCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.cli.command.StartDeviceCommand
-import maestro.cli.engineapi.serveEngineApi
+import maestro.engine.api.serveEngineApi
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import picocli.CommandLine

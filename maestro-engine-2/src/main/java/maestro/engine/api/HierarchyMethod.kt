@@ -1,4 +1,4 @@
-package maestro.cli.engineapi
+package maestro.engine.api
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper

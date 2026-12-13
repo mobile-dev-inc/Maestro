@@ -1,4 +1,4 @@
-package maestro.cli.engineapi
+package maestro.engine.api
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray

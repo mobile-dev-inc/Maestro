@@ -1,4 +1,4 @@
-package maestro.cli.engineapi
+package maestro.engine.api
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
