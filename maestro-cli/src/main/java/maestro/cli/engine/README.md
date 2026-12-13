@@ -176,6 +176,10 @@ The flow itself has `on_start` and `on_complete` beside its `commands` in the sa
 | `logs`        | What it logged                                                                      |
 | `insight`     | Something worth telling about it, as a `level` and a `message`                      |
 
+An engine may run commands besides those of the flow, such as one that sets the flow's variables. `flow`
+does not list them. The first `command` event about one says its `text`, and `hidden` when it is not for
+showing. A client that only draws the commands of the flow passes over an `id` it was not told of.
+
 `action` comes as something is done to the screen, and again as it ends, for a viewer to draw. It has a
 `type` and a `status`, `started`, `completed` or `failed`. A `tap` has its `point`, a `swipe` its `start`,
 `end` and `duration_ms`, and `input_text` its `text_length`. Points are fractions of the screen, `x` and `y`

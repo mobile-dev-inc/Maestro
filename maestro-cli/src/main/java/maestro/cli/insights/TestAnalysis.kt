@@ -50,7 +50,20 @@ internal class TestAnalysis(
             logs = listed.paths("logs").map { AnalysisLog(data = Files.readAllBytes(it), path = it) },
             commands = listed.paths("commands").map { AnalysisLog(data = Files.readAllBytes(it), path = it) },
         )
+        analyze(debugOutputPath, debugFiles)
+    }
 
+    /** Has a run that the client made itself analysed: [debugOutputPath] is the folder it kept its output in. */
+    fun analyze(debugOutputPath: Path) {
+        val debugFiles = AnalysisFiles.of(debugOutputPath)
+        if (debugFiles == null) {
+            PrintUtils.warn("No screenshots or debug artifacts found for analysis.")
+            return
+        }
+        analyze(debugOutputPath, debugFiles)
+    }
+
+    private fun analyze(debugOutputPath: Path, debugFiles: AnalysisDebugFiles) {
         val authToken = auth.getAuthToken(apiKey)
         if (authToken == null) throw CliError("Failed to get authentication token")
 

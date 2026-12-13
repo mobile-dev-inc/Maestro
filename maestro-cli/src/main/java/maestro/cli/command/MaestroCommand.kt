@@ -63,11 +63,11 @@ internal class MaestroCommand {
  *
  * [engine] is for the commands the client runs that ask an engine, through its API, for what only an engine
  * knows: `mcp` for what it does on devices, `cloud` for what it uploads, `check-syntax` for what is wrong with
- * a flow, `list-devices` for the devices there are.
+ * a flow, `list-devices` for the devices there are, `test` for each flow of a suite.
  */
 internal fun maestroCommandLine(engine: Engine): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
-        .addSubcommand(TestCommand())
+        .addSubcommand(TestCommand(engine))
         .addSubcommand(CloudCommand(engine))
         .addSubcommand(RecordCommand())
         .addSubcommand(PrintHierarchyCommand())
@@ -99,7 +99,7 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
  * completion script, the commands that ask an engine for part of their work through its API, such as `mcp` and
- * `cloud`, and the commands that need no engine, such as `login`.
+ * `cloud`, and `test` when it runs a suite, and the commands that need no engine, such as `login`.
  *
  * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
@@ -109,6 +109,8 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val commandLine = maestroCommandLine(engine)
     var versionAsked = false
     var reported = false
+    // Whether the client ran the command itself, so that what goes wrong with it is the client's to say.
+    var ranHere = false
     // A run is reported once, also when a command gets as far as running before it rejects its arguments.
     fun report(command: CommandLine) {
         if (!reported) reportRun(command)
@@ -126,6 +128,13 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         val answered = CommandLine.executeHelpRequest(parsed)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
+            // Flows that run as a suite are run by the client, one at a time through the engine's API.
+            asked is TestCommand && !asked.runsOneFlow() -> {
+                ranHere = true
+                AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
+                val run = { CommandLine.RunLast().execute(parsed) }
+                RunReport.of(asked)?.around(run) ?: run()
+            }
             asked is EngineCommand -> {
                 // A run made with `test --analyze` is analysed by Maestro Cloud, which is the client's to ask.
                 val analysis = (asked as? TestCommand)?.takeIf { it.analyze }
@@ -154,7 +163,7 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
         report(ex.commandLine)
-        if (ex.commandLine.getCommand<Any>() is EngineCommand) {
+        if (ex.commandLine.getCommand<Any>() is EngineCommand && !ranHere) {
             engineProcess.run(arguments)
         } else {
             reportUsageError.handleParseException(ex, exArgs)

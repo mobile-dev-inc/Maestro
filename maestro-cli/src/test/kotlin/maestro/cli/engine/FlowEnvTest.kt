@@ -25,4 +25,15 @@ class FlowEnvTest {
             "MAESTRO_FROM_SHELL", "the shell's",
         ).inOrder()
     }
+
+    @Test
+    fun `a flow is told which device of a run it is on, whatever the user says of that`() {
+        val given = mapOf("APP_ID" to "com.example.app", "MAESTRO_SHARD_ID" to "7")
+
+        assertThat(FlowEnv.forShard(given, shardIndex = 2))
+            .containsExactly("APP_ID", "com.example.app", "MAESTRO_SHARD_ID", "3", "MAESTRO_SHARD_INDEX", "2")
+        // A run on one device is the first, and only, of its devices.
+        assertThat(FlowEnv.forShard(given, shardIndex = null))
+            .containsExactly("APP_ID", "com.example.app", "MAESTRO_SHARD_ID", "1", "MAESTRO_SHARD_INDEX", "0")
+    }
 }

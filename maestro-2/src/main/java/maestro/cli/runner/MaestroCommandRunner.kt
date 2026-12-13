@@ -74,6 +74,11 @@ object MaestroCommandRunner {
         analyze: Boolean = false,
         artifactsDir: Path? = null,
         listener: CommandListener? = null,
+        /**
+         * Whether the log gets what is known of a command once its scripts are evaluated. That holds what the
+         * flow was given, secrets too, which the log of a suite has never held.
+         */
+        logMetadata: Boolean = true,
     ): Orchestra.FlowResult {
         val config = YamlCommandReader.getConfig(commands)
         val onFlowComplete = config?.onFlowComplete
@@ -186,7 +191,7 @@ object MaestroCommandRunner {
                 listener?.onStatus(command, CommandStatus.PENDING)
             },
             onCommandMetadataUpdate = { command, metadata ->
-                logger.info("${command.description()} metadata $metadata")
+                if (logMetadata) logger.info("${command.description()} metadata $metadata")
                 commandMetadata[command] = metadata
                 // Update debug output with evaluated command for interpolated labels
                 debugOutput.commands[command]?.evaluatedCommand = metadata.evaluatedCommand

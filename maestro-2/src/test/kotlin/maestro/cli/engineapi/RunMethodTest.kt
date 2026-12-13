@@ -96,6 +96,14 @@ class RunMethodTest {
         assertThat(back.mapNotNull { it.text("status") }).containsExactly("running", "completed").inOrder()
         assertThat(back.last()).containsKey("duration_ms")
         assertThat(connected).containsExactly("fake-1")
+
+        // What the engine runs besides the commands of the file is told as it runs, and is not for showing.
+        val added = events("command").filter { it.text("id") == "4" }
+        assertThat(events("command").first()).isEqualTo(added.first())
+        assertThat(added.first().text("text")).isEqualTo("Define variables")
+        assertThat(added.first()["hidden"]?.jsonPrimitive?.content).isEqualTo("true")
+        assertThat(added.mapNotNull { it.text("status") }).containsExactly("running", "completed").inOrder()
+        assertThat(added.drop(1).mapNotNull { it["hidden"] }).isEmpty()
     }
 
     @Test

@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.appdirs)
     implementation(libs.kotlinx.html)
     implementation(libs.mordant)
+    implementation(libs.image.comparison)
     // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
     runtimeOnly(libs.slf4j.nop)
 

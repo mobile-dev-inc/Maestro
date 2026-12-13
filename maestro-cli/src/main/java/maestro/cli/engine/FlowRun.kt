@@ -75,7 +75,12 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
 
     class Insight(val level: String, val message: String)
 
-    /** What is new about the command [id]. Whatever is null is as it was. */
+    /**
+     * What is new about the command [id]. Whatever is null is as it was.
+     *
+     * A command that the flow was not listed with is one the engine runs besides those of the file. The first
+     * update about it says its [text], and whether it is [hidden].
+     */
     class CommandUpdate(
         val id: String,
         val status: Status?,
@@ -88,6 +93,7 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
         val runs: Int?,
         val logs: List<String>?,
         val insight: Insight?,
+        val hidden: Boolean? = null,
     )
 
     companion object {
@@ -141,6 +147,7 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
                 runs = (data["runs"] as? JsonPrimitive)?.intOrNull,
                 logs = (data["logs"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 insight = (data["insight"] as? JsonObject)?.let { Insight(it.text("level").orEmpty(), it.text("message").orEmpty()) },
+                hidden = (data["hidden"] as? JsonPrimitive)?.booleanOrNull,
             )
         }
 

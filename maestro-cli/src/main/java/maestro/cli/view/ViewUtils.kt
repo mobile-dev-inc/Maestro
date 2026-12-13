@@ -34,6 +34,10 @@ fun String.box(): String {
     return boxWithColor { it.magenta() }
 }
 
+fun String.greenBox(): String {
+    return boxWithColor { it.green() }
+}
+
 private fun String.boxWithColor(colorize: (String) -> String): String {
     val lines = this.lines()
 

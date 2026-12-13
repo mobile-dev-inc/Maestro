@@ -29,6 +29,9 @@ import java.util.IdentityHashMap
  * (`pending`, `running`, `completed`, `failed`, `warned` or `skipped`), with the `error` that failed it and
  * the `duration_ms` it ran for; its `text` once its scripts are evaluated; how many `runs` it has had; the
  * `logs` it wrote; an `insight` about it.
+ *
+ * A command that `flow` did not list is one this engine runs besides those of the file: the variables it
+ * defines before anything else. The first event about it says its `text`, and that it is `hidden`.
  */
 internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
 
@@ -53,11 +56,16 @@ internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
 
     @Synchronized
     override fun onStatus(command: MaestroCommand, status: CommandStatus, error: Throwable?) {
-        val id = ids[command] ?: return
+        val listed = ids[command]
+        val id = listed ?: (ids.size + 1).toString().also { ids[command] = it }
         val now = System.currentTimeMillis()
         if (status == CommandStatus.FAILED && failedAt == null) failedAt = id
         emit("command", buildJsonObject {
             put("id", id)
+            if (listed == null) {
+                put("text", command.description())
+                if (command.asCommand()?.visible() == false) put("hidden", true)
+            }
             put("status", status.name.lowercase())
             when (status) {
                 CommandStatus.RUNNING -> startedAt[id] = now

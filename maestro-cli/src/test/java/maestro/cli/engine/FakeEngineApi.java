@@ -143,7 +143,8 @@ public class FakeEngineApi {
     /**
      * Every flow is the same one: its configuration, a tap, and a flow it runs that goes back. Flows are told
      * apart by what they are called or hold, since this engine reads none of them: one with `failing` in it
-     * fails at the tap, and one with `unreadable` in it cannot be read.
+     * fails at the tap, one with `unreadable` in it cannot be read, and one with `waiting` in it starts and then
+     * waits for the test.
      */
     private static void run(String id, String request) {
         String device = find(DEVICE, request);
@@ -165,6 +166,29 @@ public class FakeEngineApi {
             + "{\"id\":\"2\",\"text\":\"Tap on Search\",\"yaml\":\"tapOn: Search\"},"
             + "{\"id\":\"3\",\"text\":\"Run flow\",\"yaml\":\"runFlow: back.yaml\",\"commands\":["
             + "{\"id\":\"4\",\"text\":\"Press back\",\"yaml\":\"back\"}]}]}");
+        if (request.contains("waiting") && System.getenv("FAKE_ENGINE_RELEASE") != null) {
+            // Goes on once the test lets it, by making the file it named. Until then the engine can be told to stop.
+            Thread rest = new Thread(() -> {
+                try {
+                    while (!Files.exists(Paths.get(System.getenv("FAKE_ENGINE_RELEASE")))) {
+                        Thread.sleep(20);
+                    }
+                    commands(id, request);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            rest.setDaemon(true);
+            rest.start();
+            return;
+        }
+        commands(id, request);
+    }
+
+    private static void commands(String id, String request) {
+        // What an engine runs besides the commands of the flow, it did not list with them.
+        event(id, "command", "{\"id\":\"5\",\"text\":\"Define variables\",\"hidden\":true,\"status\":\"running\"}");
+        event(id, "command", "{\"id\":\"5\",\"status\":\"completed\",\"duration_ms\":0}");
         event(id, "command", "{\"id\":\"1\",\"status\":\"running\"}");
         event(id, "command", "{\"id\":\"1\",\"status\":\"completed\",\"duration_ms\":1}");
         event(id, "command", "{\"id\":\"2\",\"status\":\"running\"}");

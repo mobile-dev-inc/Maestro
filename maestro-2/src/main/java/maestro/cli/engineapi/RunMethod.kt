@@ -21,6 +21,7 @@ import maestro.orchestra.util.Env.withDefaultEnvVars
 import maestro.orchestra.util.Env.withEnv
 import maestro.orchestra.yaml.YamlCommandReader
 import maestro.utils.TempFileHandler
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -52,6 +53,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * - `ai_output`: a folder for what the AI commands of the flow found, as the `test` command leaves it.
  */
 internal object RunMethod {
+
+    private val logger = LoggerFactory.getLogger(RunMethod::class.java)
 
     /** What the AI commands found, by the folder it is kept in, so that the report of one flow can link to the others. */
     private val aiOutputs = ConcurrentHashMap<Path, MutableList<FlowAIOutput>>()
@@ -93,6 +96,7 @@ internal object RunMethod {
             val failure = try {
                 val commands = YamlCommandReader.readCommands(flowFile.toPath())
                 val flowName = YamlCommandReader.getConfig(commands)?.name ?: flowFile.nameWithoutExtension
+                logger.info("Running flow $flowName")
                 val events = FlowEvents(emit)
                 events.flow(flowName, commands)
 
@@ -115,6 +119,8 @@ internal object RunMethod {
                                 analyze = analyze,
                                 artifactsDir = artifacts?.also { Files.createDirectories(it) },
                                 listener = events,
+                                // The log may be sent on with the run's files, and is no place for what a flow was given.
+                                logMetadata = false,
                             )
                         }
                     }
