@@ -28,7 +28,7 @@ abstract class ClientProcess {
     @TempDir
     lateinit var dir: Path
 
-    protected val engineDir get() = dir.resolve("lib dir").resolve("maestro-2")
+    protected val engineDir get() = dir.resolve("lib dir").resolve("maestro-engine-2")
     protected val report get() = dir.resolve("report.properties")
     protected val stdout get() = dir.resolve("stdout.txt")
     protected val stderr get() = dir.resolve("stderr.txt")

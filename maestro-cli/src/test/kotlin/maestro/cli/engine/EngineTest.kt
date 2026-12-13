@@ -42,9 +42,9 @@ class EngineTest {
 
     @Test
     fun `a directory without a manifest is not an engine`() {
-        val error = assertThrows<Engine.NotInstalled> { Engine.load(dir.resolve("maestro-2")) }
+        val error = assertThrows<Engine.NotInstalled> { Engine.load(dir.resolve("maestro-engine-2")) }
 
-        assertThat(error).hasMessageThat().contains(dir.resolve("maestro-2").toString())
+        assertThat(error).hasMessageThat().contains(dir.resolve("maestro-engine-2").toString())
     }
 
     @Test

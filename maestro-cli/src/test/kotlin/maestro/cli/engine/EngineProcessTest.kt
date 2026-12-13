@@ -8,7 +8,7 @@ class EngineProcessTest {
 
     private val engine = Engine(
         name = Engine.MAESTRO_2,
-        classpath = "/opt/maestro/lib/maestro-2/*",
+        classpath = "/opt/maestro/lib/maestro-engine-2/*",
         mainClass = "maestro.cli.AppKt",
         jvmArgs = listOf("--enable-native-access=ALL-UNNAMED"),
     )
@@ -32,7 +32,7 @@ class EngineProcessTest {
             "--enable-native-access=ALL-UNNAMED",
             "-Xmx4g",
             "-Dname=a b",
-            "-classpath", "/opt/maestro/lib/maestro-2/*",
+            "-classpath", "/opt/maestro/lib/maestro-engine-2/*",
             "maestro.cli.AppKt",
             "test", "my flow.yaml", "*.yaml", "",
         ).inOrder()
@@ -57,7 +57,7 @@ class EngineProcessTest {
         assertThat(command.drop(1)).containsExactly(
             "--enable-native-access=ALL-UNNAMED",
             "\"-Dname=a b\"",
-            "-classpath", "\"/opt/maestro/lib/maestro-2/*\"",
+            "-classpath", "\"/opt/maestro/lib/maestro-engine-2/*\"",
             "maestro.cli.AppKt",
             "test", "\"my flow.yaml\"", """"{\"a\":1}"""", "\"\"",
         ).inOrder()

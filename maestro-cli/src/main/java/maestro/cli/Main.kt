@@ -27,11 +27,11 @@ fun main(args: Array<String>) {
 }
 
 /**
- * Where the Maestro 2 engine is installed: `maestro-2` beside this jar, which is `lib/maestro-2` of the
+ * Where the Maestro 2 engine is installed: `maestro-engine-2` beside this jar, which is `lib/maestro-engine-2` of the
  * distribution. `maestro.engine2.dir` names another directory, for running from a build tree.
  */
 private fun maestro2Dir(): Path {
     System.getProperty("maestro.engine2.dir")?.let { return Paths.get(it) }
     val jar = Paths.get(Engine::class.java.protectionDomain.codeSource.location.toURI())
-    return jar.resolveSibling("maestro-2")
+    return jar.resolveSibling("maestro-engine-2")
 }

@@ -47,7 +47,7 @@ class McpSessionTest {
     @TempDir
     lateinit var dir: Path
 
-    private val engineDir get() = dir.resolve("lib").resolve("maestro-2")
+    private val engineDir get() = dir.resolve("lib").resolve("maestro-engine-2")
     private val report get() = dir.resolve("report.properties")
     private val requests get() = dir.resolve("requests.txt")
     private val stopped get() = dir.resolve("stopped.txt")

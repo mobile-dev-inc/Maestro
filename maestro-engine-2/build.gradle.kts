@@ -166,7 +166,7 @@ val engineManifest = tasks.register<WriteProperties>("engineManifest") {
 }
 
 // The engine as it is installed: every jar of its classpath in one directory, with the manifest that says
-// how to start it. `maestro-cli` ships this directory as lib/maestro-2 of the distribution.
+// how to start it. `maestro-cli` ships this directory as lib/maestro-engine-2 of the distribution.
 val engineDir = tasks.register<Sync>("engineDir") {
     from(tasks.named<Jar>("jar"))
     from(configurations.runtimeClasspath)

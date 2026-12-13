@@ -30,7 +30,7 @@ internal class Engine(
         const val MANIFEST = "engine.properties"
 
         /** The Maestro 2 engine, which the `maestro-engine-2` module builds. */
-        const val MAESTRO_2 = "maestro-2"
+        const val MAESTRO_2 = "maestro-engine-2"
 
         /** The engine installed in [dir], which the caller knows to be the one called [name]. */
         fun load(dir: Path, name: String = MAESTRO_2): Engine {

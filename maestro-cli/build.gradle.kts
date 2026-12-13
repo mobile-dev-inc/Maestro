@@ -106,7 +106,7 @@ sourceSets {
 distributions {
     main {
         contents {
-            into("lib/maestro-2") {
+            into("lib/maestro-engine-2") {
                 from(engine2)
             }
         }
