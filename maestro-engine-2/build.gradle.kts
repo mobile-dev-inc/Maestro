@@ -51,7 +51,6 @@ dependencies {
     implementation(project(":maestro-ios-driver"))
     implementation(libs.jackson.core.databind)
     implementation(libs.jackson.module.kotlin)
-    implementation(libs.jackson.dataformat.yaml)
     implementation(libs.jansi)
     implementation(libs.jansinative)
     implementation(libs.commons.codec)
