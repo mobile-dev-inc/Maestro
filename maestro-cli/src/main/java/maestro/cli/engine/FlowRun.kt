@@ -11,6 +11,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
+import java.nio.file.Path
 
 /**
  * One flow, run on one device: the `run` of the engine API, see `README.md`, beside this file.
@@ -20,8 +21,12 @@ import java.io.File
  */
 internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Failure?) {
 
-    /** Why a flow failed: its [message], and a [detail] when there is more to tell a person, to show in its place. */
-    class Failure(val message: String, val detail: String?)
+    /**
+     * Why a flow failed. [message] says it in a line or a few. A flow that failed at one of its commands names
+     * the [command]. The engine may have a [hint] of what may help, to show beside the message, and a [detail]:
+     * what went wrong as it reads best at a terminal, to show in the message's place.
+     */
+    class Failure(val message: String, val command: String?, val hint: String?, val detail: String?)
 
     class Request(
         val device: String,
@@ -30,6 +35,10 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
         val yaml: String? = null,
         /** What the flow is given. */
         val env: Map<String, String> = emptyMap(),
+        /** A folder for the files the run leaves. Without it, it leaves none. */
+        val artifacts: Path? = null,
+        /** What the user asked of the engine in particular, and what its `plan` asked to be handed back. */
+        val options: JsonObject = JsonObject(emptyMap()),
     )
 
     /** What a run tells while it goes. */
@@ -92,6 +101,8 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
                     request.flow?.let { put("flow", it.absolutePath) }
                     request.yaml?.let { put("yaml", it) }
                     putJsonObject("env") { request.env.forEach { (name, value) -> put(name, value) } }
+                    request.artifacts?.let { put("artifacts", it.toAbsolutePath().toString()) }
+                    if (request.options.isNotEmpty()) put("options", request.options)
                 },
             ) { event ->
                 when (event.name) {
@@ -104,7 +115,9 @@ internal class FlowRun(val passed: Boolean, val durationMs: Long, val error: Fai
             return FlowRun(
                 passed = result.text("status") == "passed",
                 durationMs = (result["duration_ms"] as? JsonPrimitive)?.longOrNull ?: 0,
-                error = error?.let { Failure(it.text("message") ?: "The flow failed", it.text("detail")) },
+                error = error?.let {
+                    Failure(it.text("message") ?: "The flow failed", it.text("command"), it.text("hint"), it.text("detail"))
+                },
             )
         }
 

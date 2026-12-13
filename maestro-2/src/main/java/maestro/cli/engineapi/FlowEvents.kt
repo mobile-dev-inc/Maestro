@@ -35,6 +35,11 @@ internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
     private val ids = IdentityHashMap<MaestroCommand, String>()
     private val startedAt = HashMap<String, Long>()
 
+    /** The command the flow failed at: the first to fail, which is the innermost where commands run others. */
+    @Volatile
+    var failedAt: String? = null
+        private set
+
     /** Says which flow this is. [commands] are the ones the flow file holds, and nothing that was added to run them. */
     fun flow(name: String, commands: List<MaestroCommand>) {
         val config = YamlCommandReader.getConfig(commands)
@@ -50,6 +55,7 @@ internal class FlowEvents(private val emit: EngineApiEmit) : CommandListener {
     override fun onStatus(command: MaestroCommand, status: CommandStatus, error: Throwable?) {
         val id = ids[command] ?: return
         val now = System.currentTimeMillis()
+        if (status == CommandStatus.FAILED && failedAt == null) failedAt = id
         emit("command", buildJsonObject {
             put("id", id)
             put("status", status.name.lowercase())

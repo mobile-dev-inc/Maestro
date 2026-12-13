@@ -50,12 +50,20 @@ internal class EngineProcess(
         return exitCode
     }
 
-    /** Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr. */
-    fun startApi(): Process {
-        val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
-        return ProcessBuilder(command(emptyList(), mainClass))
+    /**
+     * Starts the engine's API. What the engine prints for a person to read still goes to this process's stderr.
+     *
+     * [logs] is a folder for the engine to keep its log in, and [verbose] has it print the log as well.
+     */
+    fun startApi(logs: Path? = null, verbose: Boolean = false): Process =
+        ProcessBuilder(apiCommand(logs, verbose))
             .redirectError(ProcessBuilder.Redirect.INHERIT)
             .start()
+
+    fun apiCommand(logs: Path? = null, verbose: Boolean = false): List<String> {
+        val mainClass = engine.apiMainClass ?: throw IOException("its engine.properties names no api-main-class")
+        val arguments = listOfNotNull("--logs".takeIf { logs != null }, logs?.toAbsolutePath()?.toString(), "--verbose".takeIf { verbose })
+        return command(arguments, mainClass)
     }
 
     @Volatile

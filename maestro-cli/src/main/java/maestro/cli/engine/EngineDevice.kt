@@ -23,9 +23,17 @@ internal class EngineDevice(
 ) {
 
     companion object {
-        /** The devices [engine] finds, in the order it finds them: its `devices`. Throws [EngineApiException]. */
-        fun list(engine: EngineApi): List<EngineDevice> =
-            (engine.call("devices")["devices"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { device ->
+        /**
+         * The devices [engine] finds, in the order it finds them: its `devices`. [options] are what the user
+         * asked of the engine in particular. Throws [EngineApiException].
+         */
+        fun list(engine: EngineApi, options: JsonObject = JsonObject(emptyMap())): List<EngineDevice> {
+            val params = if (options.isEmpty()) JsonObject(emptyMap()) else JsonObject(mapOf("options" to options))
+            return devices(engine.call("devices", params))
+        }
+
+        private fun devices(result: JsonObject): List<EngineDevice> =
+            (result["devices"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map { device ->
                 fun text(key: String) = (device[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 EngineDevice(
                     id = text("device_id"),

@@ -11,8 +11,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -34,7 +34,9 @@ public class FakeEngineApi {
     private static final Pattern METHOD = Pattern.compile("\"method\":\"([a-z_]+)\"");
     private static final Pattern DEVICE = Pattern.compile("\"device\":\"([^\"]*)\"");
     private static final Set<String> CONNECTED = new HashSet<>();
-    private static final Pattern FLOWS = Pattern.compile("\"flows\":\\[\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern FLOWS = Pattern.compile("\"flows\":\\[(.*?)\\](?=[,}])");
+    private static final Pattern TEXT = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern FLOW = Pattern.compile("\"flow\":\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private static PrintStream out;
 
@@ -70,12 +72,16 @@ public class FakeEngineApi {
         String method = find(METHOD, request);
         switch (method) {
             case "devices":
-                // As an engine finds them: one that is not up comes before one that is.
+                // As an engine finds them: one that is not up comes before one that is. FAKE_ENGINE_UP names
+                // the devices that are up, where a test wants others than the one phone.
+                String up = "," + (System.getenv("FAKE_ENGINE_UP") != null ? System.getenv("FAKE_ENGINE_UP") : "fake-1") + ",";
                 result(id, "{\"devices\":["
-                    + "{\"device_id\":\"fake-2\",\"name\":\"Fake Tablet\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false,\"model\":\"pixel_tablet\",\"os\":\"android-34\"},"
-                    + "{\"device_id\":\"fake-1\",\"name\":\"Fake Phone\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":true,\"model\":\"pixel_6\",\"os\":\"android-33\"},"
+                    + "{\"device_id\":\"fake-2\",\"name\":\"Fake Tablet\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":" + up.contains(",fake-2,") + ",\"model\":\"pixel_tablet\",\"os\":\"android-34\"},"
+                    + "{\"device_id\":\"fake-1\",\"name\":\"Fake Phone\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":" + up.contains(",fake-1,") + ",\"model\":\"pixel_6\",\"os\":\"android-33\"},"
                     + "{\"device_id\":\"fake-3\",\"name\":\"Fake Phone, newer\",\"platform\":\"android\",\"type\":\"emulator\",\"connected\":false,\"model\":\"pixel_6\",\"os\":\"android-35\"},"
                     + "{\"device_id\":\"fake-4\",\"name\":\"Fake Phone, unknown\",\"platform\":\"android\",\"type\":\"real\",\"connected\":false,\"model\":\"\",\"os\":\"\"},"
+                    // There is an iPhone only where a test says it is up.
+                    + (up.contains(",fake-5,") ? "{\"device_id\":\"fake-5\",\"name\":\"Fake iPhone\",\"platform\":\"ios\",\"type\":\"simulator\",\"connected\":true,\"model\":\"iPhone-16\",\"os\":\"iOS-18-2\"}," : "")
                     + "{\"device_id\":\"chromium\",\"name\":\"Chromium\",\"platform\":\"web\",\"type\":\"browser\",\"connected\":false,\"model\":\"chromium\",\"os\":\"default\"}]}");
                 break;
             // Files are told apart by what they are called: this engine reads none of them.
@@ -109,7 +115,7 @@ public class FakeEngineApi {
                 } else if (request.contains("other-app-flows") && request.contains("\"app_id\"")) {
                     error(id, "No flows in workspace match app ID");
                 } else {
-                    result(id, plan(Paths.get(text(find(FLOWS, request))), request));
+                    result(id, plan(request));
                 }
                 break;
             case "slow":
@@ -142,7 +148,7 @@ public class FakeEngineApi {
     private static void run(String id, String request) {
         String device = find(DEVICE, request);
         if (device.equals("missing")) {
-            error(id, "Failed to run flow: Device with id missing is not connected");
+            error(id, "Device with id missing is not connected");
             return;
         }
         if (CONNECTED.add(device)) {
@@ -151,10 +157,10 @@ public class FakeEngineApi {
         }
         if (request.contains("unreadable")) {
             result(id, "{\"status\":\"failed\",\"duration_ms\":0,\"error\":{\"message\":\"Config Section Required\","
-                + "\"detail\":\"> Config Section Required\\n\\nA flow starts with its configuration\"}}");
+                + "\"detail\":\"> Config Section Required\\n\\n  A flow starts with its configuration\"}}");
             return;
         }
-        event(id, "flow", "{\"name\":\"Fake flow\",\"commands\":["
+        event(id, "flow", "{\"name\":\"" + name(find(FLOW, request)) + "\",\"commands\":["
             + "{\"id\":\"1\",\"text\":\"Apply configuration\",\"hidden\":true},"
             + "{\"id\":\"2\",\"text\":\"Tap on Search\",\"yaml\":\"tapOn: Search\"},"
             + "{\"id\":\"3\",\"text\":\"Run flow\",\"yaml\":\"runFlow: back.yaml\",\"commands\":["
@@ -166,7 +172,7 @@ public class FakeEngineApi {
         if (request.contains("failing")) {
             event(id, "command", "{\"id\":\"2\",\"status\":\"failed\",\"error\":\"Element not found: Search\",\"duration_ms\":5}");
             result(id, "{\"status\":\"failed\",\"duration_ms\":7,\"error\":{\"message\":\"Element not found: Search\","
-                + "\"detail\":\"Element not found: Search\\n\\nNothing on the screen reads Search\"}}");
+                + "\"command\":\"2\",\"hint\":\"Nothing on the screen reads Search\"}}");
             return;
         }
         event(id, "action", "{\"type\":\"tap\",\"status\":\"started\",\"point\":{\"x\":0.5,\"y\":0.25}}");
@@ -179,32 +185,64 @@ public class FakeEngineApi {
         result(id, "{\"status\":\"passed\",\"duration_ms\":9}");
     }
 
-    /**
-     * Every file of the folder that was given is a flow, in one group, or the one file that was given is. A
-     * flow is for a browser when it is somewhere called `browser-flows`, and the flows of somewhere called
-     * `ordered-flows` end at the first that fails.
-     */
-    private static String plan(Path given, String request) throws Exception {
-        Path root = Files.isDirectory(given) ? given : given.getParent();
-        List<Path> files;
-        if (Files.isDirectory(given)) {
-            try (Stream<Path> walk = Files.walk(given)) {
-                files = walk.filter(Files::isRegularFile).sorted().collect(Collectors.toList());
-            }
-        } else {
-            files = Collections.singletonList(given);
+    /** A flow goes by the name of its file, in capitals: a name of its own, as a flow may declare one. */
+    private static String name(String file) {
+        if (file.isEmpty()) {
+            return "Fake flow";
         }
-        String url = request.contains("browser-flows") ? ",\"url\":\"https://example.com\"" : "";
-        String flows = files.stream()
-            .map(file -> "{\"path\":\"" + json(file.toString()) + "\"" + url + "}")
-            .collect(Collectors.joining(","));
-        String plan = "{\"groups\":[{\"stop_on_failure\":" + request.contains("ordered-flows") + ",\"flows\":[" + flows + "]}]";
+        return Paths.get(text(file)).getFileName().toString().replaceAll("\\.[a-z]+$", "").toUpperCase();
+    }
+
+    /**
+     * Every file of a folder that was given is a flow, and so is a file that was given, all in one group. A
+     * flow is for a browser when it is somewhere called `browser-flows`. The flows of somewhere called
+     * `ordered-flows` run in order and end at the first that fails, and so do those of `partly-ordered-flows`
+     * whose names start with `first`, which the others come after as a group of their own.
+     */
+    private static String plan(String request) throws Exception {
+        List<Path> files = new ArrayList<>();
+        Path root = null;
+        Matcher given = TEXT.matcher(find(FLOWS, request));
+        while (given.find()) {
+            Path path = Paths.get(text(given.group(1)));
+            if (root == null) {
+                root = Files.isDirectory(path) ? path : path.getParent();
+            }
+            if (Files.isDirectory(path)) {
+                try (Stream<Path> walk = Files.walk(path)) {
+                    files.addAll(walk.filter(Files::isRegularFile).sorted().collect(Collectors.toList()));
+                }
+            } else {
+                files.add(path);
+            }
+        }
+        boolean ordered = request.contains("/ordered-flows") || request.contains("\\\\ordered-flows");
+        String plan;
+        if (request.contains("partly-ordered-flows")) {
+            List<Path> first = files.stream().filter(file -> file.getFileName().toString().startsWith("first")).collect(Collectors.toList());
+            List<Path> rest = files.stream().filter(file -> !file.getFileName().toString().startsWith("first")).collect(Collectors.toList());
+            plan = "{\"groups\":[{\"ordered\":true,\"stop_on_failure\":true,\"flows\":[" + flows(first, request) + "]}"
+                + (rest.isEmpty() ? "" : ",{\"ordered\":false,\"stop_on_failure\":false,\"flows\":[" + flows(rest, request) + "]}") + "]";
+        } else {
+            plan = "{\"groups\":[{\"ordered\":" + ordered + ",\"stop_on_failure\":" + ordered + ",\"flows\":[" + flows(files, request) + "]}]";
+        }
+        if (request.contains("configured-flows")) {
+            plan += ",\"output_dir\":\"results\",\"options\":{\"from_plan\":true}";
+        }
         if (request.contains("\"workspace\":true")) {
             plan += ",\"workspace\":{\"root\":\"" + json(root.toString()) + "\",\"files\":["
                 + files.stream().map(file -> "\"" + json(file.toString()) + "\"").collect(Collectors.joining(","))
                 + "],\"config\":\"flows:\\n  - '*'\\n\",\"env\":{\"FROM_ENGINE\":\"yes\"}}";
         }
         return plan + "}";
+    }
+
+    private static String flows(List<Path> files, String request) {
+        String url = request.contains("browser-flows") ? ",\"url\":\"https://example.com\"" : "";
+        return files.stream()
+            .map(file -> "{\"path\":\"" + json(file.toString()) + "\",\"name\":\"" + name(json(file.toString())) + "\"" + url
+                + (file.toString().contains("tagged") ? ",\"tags\":[\"smoke\"],\"properties\":{\"owner\":\"accounts\"}" : "") + "}")
+            .collect(Collectors.joining(","));
     }
 
     private static void result(String id, String result) {

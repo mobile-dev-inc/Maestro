@@ -1,37 +1,37 @@
 package maestro.cli.engineapi
 
-import device.SimctlIOSDevice
-import ios.xctest.XCTestIOSDevice
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import maestro.Maestro
 import maestro.cli.CliError
-import maestro.cli.report.TestDebugReporter
-import maestro.android.AndroidDeviceConnection
-import maestro.device.DeviceService
-import maestro.device.Device
-import maestro.device.Platform
-import maestro.drivers.AndroidDriver
-import maestro.drivers.CdpWebDriver
-import maestro.drivers.IOSDriver
-import maestro.utils.CliInsights
-import maestro.utils.TempFileHandler
-import util.IOSDeviceType
-import util.XCRunnerCLIUtils
-import xcuitest.XCTestClient
-import xcuitest.XCTestDriverClient
-import xcuitest.installer.Context
-import xcuitest.installer.LocalXCTestInstaller
-import xcuitest.installer.LocalXCTestInstaller.IOSDriverConfig
+import maestro.cli.session.MaestroSessionManager
+import maestro.cli.util.isPortAvailable
+import maestro.orchestra.WorkspaceConfig.PlatformConfiguration
+import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The devices this process is connected to. A device is connected to by the first request that names it, and
  * stays connected until the process ends.
+ *
+ * How a device is connected to is in the `options` of the request that names it first. They are this engine's
+ * own, and are what the `test` command takes:
+ *
+ * - `reinstall_driver`: whether Maestro's driver is installed afresh. It is, unless this is `false`.
+ * - `driver_host_port`: the port on this machine the driver is reached at. One that is free is taken otherwise.
+ * - `headless` and `screen_size`: how a browser is opened.
+ * - `apple_team_id`: who signs the driver of an iOS device.
+ * - `host` and `port`: where the Android devices are, when not on this machine.
+ * - `platform`: the platform the user asked for, which decides what a device that is not found is taken for.
+ * - `ios_snapshot_key_honor_modal_views`: what a workspace's configuration asks of the iOS driver. `plan`
+ *   answers it among its `options`, to be handed back.
  */
 internal class DeviceSessions(
     /** Connects to a device. A test puts a device of its own here. */
-    private val connect: (deviceId: String) -> Session = ::connectTo,
+    private val connect: (deviceId: String, options: JsonObject) -> Session = ::connectTo,
 ) : AutoCloseable {
     private val sessions = ConcurrentHashMap<String, Session>()
 
@@ -41,10 +41,11 @@ internal class DeviceSessions(
 
     fun <T> withSession(
         deviceId: String,
+        options: JsonObject = JsonObject(emptyMap()),
         block: (Session) -> T,
     ): T {
         val session = sessions.computeIfAbsent(deviceId) {
-            connect(deviceId).also { onConnected(it) }
+            connect(deviceId, options).also { onConnected(it) }
         }
         return block(session)
     }
@@ -63,6 +64,7 @@ internal class DeviceSessions(
         val type: String,
         val deviceId: String,
         private val actions: Actions,
+        private val onClose: () -> Unit = { maestro.close() },
     ) {
         /** Has [receive] told of each tap, swipe and text sent to the device while [block] runs. */
         fun <T> reportingActions(receive: (JsonObject) -> Unit, block: () -> T): T {
@@ -74,9 +76,7 @@ internal class DeviceSessions(
             }
         }
 
-        fun close() {
-            maestro.close()
-        }
+        fun close() = onClose()
     }
 
     /** Where a device's driver reports what it does to the screen. Someone listens only while a flow runs. */
@@ -89,122 +89,44 @@ internal class DeviceSessions(
     }
 
     private companion object {
-        private const val DEFAULT_XCTEST_HOST = "127.0.0.1"
-        private const val DEFAULT_XCTEST_PORT = 22087
-        private const val WEB_DEVICE_ID = "chromium"
 
-        fun connectTo(deviceId: String): Session {
-            if (deviceId == WEB_DEVICE_ID) {
-                return createWebSession()
-            }
-
-            val device = DeviceService.listConnectedDevices()
-                .find { it.instanceId.equals(deviceId, ignoreCase = true) }
-                ?: throw CliError("Device with id $deviceId is not connected")
-            if (device.platform == Platform.IOS && device.deviceType != Device.DeviceType.SIMULATOR) {
-                throw UnsupportedOperationException(
-                    "Device ${device.instanceId} (${device.platform}/${device.deviceType}) is not supported by the MCP server"
-                )
-            }
-
-            return when (device.platform) {
-                Platform.ANDROID -> createAndroidSession(device)
-                Platform.IOS -> createIosSession(device)
-                Platform.WEB -> createWebSession()
-            }
-        }
-
-        private fun createAndroidSession(device: Device.Connected): Session {
-            val connection = AndroidDeviceConnection.byId(device.instanceId)
-                ?: error("Unable to find device with id ${device.instanceId}")
+        fun connectTo(deviceId: String, options: JsonObject): Session {
             val actions = Actions()
-            val driver = ActionReportingDriver(AndroidDriver(connection, device.instanceId, true), "android", actions::report)
-            return Session(
-                maestro = Maestro.android(driver),
-                platform = "android",
-                type = device.deviceType.name.lowercase(),
-                deviceId = device.instanceId,
-                actions = actions,
-            )
-        }
-
-        private fun createIosSession(device: Device.Connected): Session {
-            val actions = Actions()
-            val driver = ActionReportingDriver(createIOSDriver(device.instanceId, device.deviceType), "ios", actions::report)
-            return Session(
-                maestro = Maestro.ios(driver, openDriver = true),
-                platform = "ios",
-                type = device.deviceType.name.lowercase(),
-                deviceId = device.instanceId,
-                actions = actions,
-            )
-        }
-
-        private fun createWebSession(): Session {
-            val actions = Actions()
-            val driver = ActionReportingDriver(CdpWebDriver(isStudio = false, isHeadless = false, screenSize = null), "web", actions::report)
-            driver.open()
-            return Session(
-                maestro = Maestro(driver),
-                platform = "web",
-                type = "browser",
-                deviceId = WEB_DEVICE_ID,
-                actions = actions,
-            )
-        }
-
-        private fun createIOSDriver(
-            deviceId: String,
-            deviceType: Device.DeviceType,
-        ): IOSDriver {
-            require(deviceType == Device.DeviceType.SIMULATOR) {
-                "Unsupported device type $deviceType for iOS platform"
-            }
-
-            val iOSDriverConfig = IOSDriverConfig(
-                prebuiltRunner = false,
-                sourceDirectory = "driver-iPhoneSimulator",
-                context = Context.CLI,
-                snapshotKeyHonorModalViews = null,
-            )
-
-            val tempFileHandler = TempFileHandler()
-            val deviceController = SimctlIOSDevice(
+            val opened = MaestroSessionManager.openSession(
+                host = options.string("host"),
+                port = options.int("port"),
+                driverHostPort = driverHostPort(options.int("driver_host_port")),
                 deviceId = deviceId,
-                tempFileHandler = tempFileHandler,
+                teamId = options.string("apple_team_id"),
+                platform = options.string("platform"),
+                isHeadless = options.boolean("headless") ?: false,
+                screenSize = options.string("screen_size"),
+                reinstallDriver = options.boolean("reinstall_driver") ?: true,
+                platformConfiguration = options.boolean("ios_snapshot_key_honor_modal_views")?.let {
+                    PlatformConfiguration(ios = PlatformConfiguration.IOSConfiguration(snapshotKeyHonorModalViews = it))
+                },
+                wrapDriver = { driver, platform -> ActionReportingDriver(driver, platform.name.lowercase(), actions::report) },
             )
-
-            val xcTestInstaller = LocalXCTestInstaller(
+            return Session(
+                maestro = opened.session.maestro,
+                platform = opened.platform.name.lowercase(),
+                type = opened.deviceType.name.lowercase(),
                 deviceId = deviceId,
-                host = DEFAULT_XCTEST_HOST,
-                defaultPort = DEFAULT_XCTEST_PORT,
-                reinstallDriver = true,
-                deviceType = IOSDeviceType.SIMULATOR,
-                iOSDriverConfig = iOSDriverConfig,
-                deviceController = deviceController,
-                tempFileHandler = tempFileHandler,
-                logsDir = TestDebugReporter.getDebugOutputPath().toFile(),
-            )
-
-            val xcTestDevice = XCTestIOSDevice(
-                deviceId = deviceId,
-                client = XCTestDriverClient(
-                    installer = xcTestInstaller,
-                    client = XCTestClient(DEFAULT_XCTEST_HOST, DEFAULT_XCTEST_PORT),
-                    reinstallDriver = true,
-                ),
-                getInstalledApps = { XCRunnerCLIUtils(tempFileHandler).listApps(deviceId) },
-            )
-
-            return IOSDriver(
-                iosDevice = ios.LocalIOSDevice(
-                    deviceId = deviceId,
-                    xcTestDevice = xcTestDevice,
-                    deviceController = deviceController,
-                    insights = CliInsights,
-                ),
-                insights = CliInsights,
+                actions = actions,
+                // It is closed as this process ends, unless another Maestro is still using the device.
+                onClose = {},
             )
         }
+
+        /** The port that was asked for, which has to be free, or one that is. */
+        private fun driverHostPort(asked: Int?): Int {
+            if (asked == null) return ServerSocket(0).use { it.localPort }
+            if (!isPortAvailable(asked)) throw CliError("Requested driver host port $asked is not available")
+            return asked
+        }
+
+        private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+
+        private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     }
 }

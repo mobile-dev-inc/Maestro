@@ -33,9 +33,15 @@ internal object PlanMethod {
      * `flows` are the paths the user gave: flow files, or folders of them. `include_tags` and `exclude_tags`
      * choose among the flows, and `config` stands in for the workspace's own configuration.
      *
-     * Returns `groups`, to be run in the order given. A group holds `flows`, to be run in the order given,
-     * and `stop_on_failure`: whether a flow that fails ends the group. A flow has its `path` and, when it
-     * runs in a browser and not on an app, the `url` it starts at.
+     * Returns `groups`, to be run in the order given. A group holds `flows`, `ordered`, whether they have
+     * to run one after another in the order given, as the flows the workspace orders do, and
+     * `stop_on_failure`: whether a flow that fails ends the group. A flow has its `path`, the `name` it
+     * goes by, the `tags` and `properties` it declares and, when it runs in a browser and not on an app, the
+     * `url` it starts at.
+     *
+     * What the workspace's configuration asks of a run comes with them: `output_dir`, where it wants the
+     * files of its runs, and `options`, which are to be handed back with each `run` of these flows (see
+     * [DeviceSessions]).
      *
      * `workspace: true` asks for what it takes to run the flows somewhere else, as `workspace`:
      * - `root` and `files`: every file to take along, each to be kept at its place under `root`.
@@ -79,23 +85,38 @@ internal object PlanMethod {
 
         return buildJsonObject {
             putJsonArray("groups") {
-                fun group(paths: List<Path>, stopOnFailure: Boolean) {
+                fun group(paths: List<Path>, ordered: Boolean, stopOnFailure: Boolean) {
                     if (paths.isEmpty()) return
                     addJsonObject {
+                        put("ordered", ordered)
                         put("stop_on_failure", stopOnFailure)
                         putJsonArray("flows") {
                             paths.forEach { path ->
+                                // The planner has read each flow's configuration already. Should one not read
+                                // now, the flow still runs, and says then what is wrong with it.
+                                val config = runCatching { YamlCommandReader.readConfig(path) }.getOrNull()
                                 addJsonObject {
                                     put("path", path.toString())
-                                    YamlCommandReader.readConfig(path).url?.let { put("url", it) }
+                                    put("name", config?.name ?: path.toFile().nameWithoutExtension)
+                                    config?.url?.let { put("url", it) }
+                                    config?.tags?.takeIf { it.isNotEmpty() }?.let { tags ->
+                                        putJsonArray("tags") { tags.forEach { add(JsonPrimitive(it)) } }
+                                    }
+                                    config?.properties?.takeIf { it.isNotEmpty() }?.let { properties ->
+                                        putJsonObject("properties") { properties.forEach { (name, value) -> put(name, value) } }
+                                    }
                                 }
                             }
                         }
                     }
                 }
                 // The flows the workspace orders come first, and end at a failure unless it says to go on.
-                group(plan.sequence.flows, stopOnFailure = plan.sequence.continueOnFailure != true)
-                group(plan.flowsToRun, stopOnFailure = false)
+                group(plan.sequence.flows, ordered = true, stopOnFailure = plan.sequence.continueOnFailure != true)
+                group(plan.flowsToRun, ordered = false, stopOnFailure = false)
+            }
+            plan.workspaceConfig.testOutputDir?.let { put("output_dir", it) }
+            plan.workspaceConfig.platform?.ios?.snapshotKeyHonorModalViews?.let { honor ->
+                putJsonObject("options") { put("ios_snapshot_key_honor_modal_views", honor) }
             }
             if (elsewhere != null && wantsWorkspace) put("workspace", elsewhere.workspace())
         }

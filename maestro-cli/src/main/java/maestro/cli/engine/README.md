@@ -32,6 +32,10 @@ The client starts the engine as a process, the class that `api-main-class` names
 - A device is connected to by the first request that names it and stays connected until the process ends.
 - The client ends the process by closing its stdin. The engine then closes its devices and exits.
 
+The client may start the engine with `--logs <folder>`, a folder for the engine to keep its log in, and with
+`--verbose`, which has it print that log to stderr as well. It may start more than one engine, such as one
+for each device it runs flows on at the same time.
+
 ## Methods
 
 | Method         | What it is for                                                        |
@@ -47,9 +51,12 @@ Some of what a method takes and answers is the engine's own. `options` is such a
 what the user asked for without reading it. So is text that is printed or handed on as it is, such as the
 report of `check_syntax`. That leaves an engine free to check and to describe a screen in its own way.
 
+Every method that works on devices takes `options`: how an engine finds a device and connects to it is its
+own. A device is connected to with the `options` of the request that names it first.
+
 ### `devices`
 
-Takes nothing. Answers `devices`, in the order the engine finds them, each with:
+Takes `options`. Answers `devices`, in the order the engine finds them, each with:
 
 | Field       | What it is                                                                          |
 |-------------|-------------------------------------------------------------------------------------|
@@ -63,12 +70,12 @@ Takes nothing. Answers `devices`, in the order the engine finds them, each with:
 
 ### `screenshot`
 
-Takes `device`. Answers `png`, the screen as a PNG in base64.
+Takes `device` and `options`. Answers `png`, the screen as a PNG in base64.
 
 ### `hierarchy`
 
-Takes `device`. Answers `hierarchy`, the screen's view hierarchy as text for an agent to read. The form of
-the text is the engine's own.
+Takes `device` and `options`. Answers `hierarchy`, the screen's view hierarchy as text for an agent to read.
+The form of the text is the engine's own.
 
 ### `plan`
 
@@ -83,8 +90,21 @@ Says which flows a selection holds and in what order they run, without running t
 | `workspace`                    | `true` to be told what it takes to run the flows somewhere else              |
 | `app_id`                       | An app to check the flows against                                            |
 
-Answers `groups`, in the order they run. A group has `flows`, each with its `path` and, when it runs in a
-browser, the `url` it starts at, and `stop_on_failure`: whether the flows after one that fails are left out.
+Answers `groups`, in the order they run. A group has `ordered`, whether its flows have to run one after
+another in the order given, where the flows of other groups may be spread over devices, `stop_on_failure`,
+whether the flows after one that fails are left out, and `flows`, each with:
+
+| Field        | What it is                                                                         |
+|--------------|------------------------------------------------------------------------------------|
+| `path`       | The flow file                                                                      |
+| `name`       | What the flow goes by: the name it declares, or else its file's                    |
+| `tags`       | The tags it declares, when it declares some                                        |
+| `properties` | The properties it declares for reports, by name, when it declares some             |
+| `url`        | Where it starts, when it runs in a browser and not on an app                       |
+
+What the workspace's configuration asks of a run comes with them, when it asks for something: `output_dir`,
+where it wants the files of its runs, as it is written there, and `options`, the engine's own, which the
+client hands back with each `run` of these flows.
 
 With `workspace`, it also answers `workspace`: `root`, the folder the flows are in, `files`, every file the
 flows need, `config`, a workspace configuration that selects the same flows wherever the files are taken, and
@@ -108,15 +128,24 @@ some, or `unreadable` when a file could not be read. The client prints the one a
 Runs one flow on one device. Which flows to run, in what order and on which devices is the client's to
 decide: it asks for one run after another, and tells people what came of them.
 
-| Param    | What it is                                                                                  |
-|----------|---------------------------------------------------------------------------------------------|
-| `device` | The device to run on                                                                        |
-| `flow`   | The flow, as a file                                                                         |
-| `yaml`   | The text of a flow that is in no file. A request has one of `flow` and `yaml`               |
-| `env`    | What the flow is given, by name. The engine adds only what it knows of the run itself       |
+| Param       | What it is                                                                               |
+|-------------|------------------------------------------------------------------------------------------|
+| `device`    | The device to run on                                                                     |
+| `flow`      | The flow, as a file                                                                      |
+| `yaml`      | The text of a flow that is in no file. A request has one of `flow` and `yaml`            |
+| `env`       | What the flow is given, by name. The engine adds only what it knows of the run itself    |
+| `artifacts` | A folder for the files the run leaves. Without it, the run leaves none                   |
+| `options`   | The engine's own: what the user asked of it, and what its `plan` asked to be handed back |
 
-Answers `status`, `passed` or `failed`, and `duration_ms`. A flow that failed has an `error`: its
-`message`, and a `detail` when there is more to tell a person than the message does, to show in its place.
+Answers `status`, `passed` or `failed`, and `duration_ms`. A flow that failed has an `error`:
+
+| Field     | What it is                                                                               |
+|-----------|------------------------------------------------------------------------------------------|
+| `message` | What went wrong, in a line or a few                                                      |
+| `command` | The `id` of the command the flow failed at, when it failed at one                        |
+| `hint`    | What may help, when the engine has something to say beside the message                   |
+| `detail`  | What went wrong as it reads best at a terminal, when that is not the message             |
+
 A flow that cannot be read has failed, as one whose command failed has. The request itself is an error only
 when no flow could be run at all, such as when the device cannot be connected to.
 

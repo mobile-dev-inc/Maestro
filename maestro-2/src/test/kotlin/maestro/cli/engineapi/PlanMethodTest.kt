@@ -62,8 +62,39 @@ class PlanMethodTest {
         val group = plan(androidFlow()).groups().single()
 
         assertThat(group.flowNames()).containsExactly("flow.yaml")
+        assertThat(group.getValue("ordered").jsonPrimitive.boolean).isFalse()
         assertThat(group.getValue("stop_on_failure").jsonPrimitive.boolean).isFalse()
         assertThat(group.getValue("flows").jsonArray.single().jsonObject).doesNotContainKey("url")
+    }
+
+    @Test
+    fun `a flow goes by its name, or by its file's, and says what it declares`() {
+        val named = file(
+            "flows/login.yaml",
+            "appId: com.example.app\nname: Log in\ntags:\n  - smoke\nproperties:\n  owner: accounts\n---\n- launchApp\n",
+        )
+        val plain = file("flows/logout.yaml", "appId: com.example.app\n---\n- launchApp\n")
+
+        val flows = plan(named, plain).groups().single().getValue("flows").jsonArray.map { it.jsonObject }
+            .associateBy { File(it.getValue("path").jsonPrimitive.content).name }
+
+        assertThat(flows.getValue("login.yaml").toString().substringAfter("login.yaml\","))
+            .isEqualTo(""""name":"Log in","tags":["smoke"],"properties":{"owner":"accounts"}}""")
+        assertThat(flows.getValue("logout.yaml").getValue("name").jsonPrimitive.content).isEqualTo("logout")
+        assertThat(flows.getValue("logout.yaml").keys).containsExactly("path", "name")
+    }
+
+    @Test
+    fun `what the workspace asks of a run comes with the flows`() {
+        val flows = file("workspace/login.yaml", "appId: com.example.app\n---\n- launchApp\n").parentFile
+        file("workspace/config.yaml", "testOutputDir: results\nplatform:\n  ios:\n    snapshotKeyHonorModalViews: false\n")
+        val plain = file("plain/login.yaml", "appId: com.example.app\n---\n- launchApp\n").parentFile
+
+        val asked = plan(flows)
+
+        assertThat(asked.getValue("output_dir").jsonPrimitive.content).isEqualTo("results")
+        assertThat(asked.getValue("options").toString()).isEqualTo("""{"ios_snapshot_key_honor_modal_views":false}""")
+        assertThat(plan(plain).keys).containsExactly("groups")
     }
 
     @Test
@@ -92,8 +123,10 @@ class PlanMethodTest {
         val (sequence, rest) = plan(ordered.parentFile).groups()
 
         assertThat(sequence.flowNames()).containsExactly("second.yaml", "first.yaml").inOrder()
+        assertThat(sequence.getValue("ordered").jsonPrimitive.boolean).isTrue()
         assertThat(sequence.getValue("stop_on_failure").jsonPrimitive.boolean).isTrue()
         assertThat(rest.flowNames()).containsExactly("third.yaml")
+        assertThat(rest.getValue("ordered").jsonPrimitive.boolean).isFalse()
         assertThat(rest.getValue("stop_on_failure").jsonPrimitive.boolean).isFalse()
     }
 

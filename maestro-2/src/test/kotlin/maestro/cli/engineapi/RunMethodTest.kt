@@ -32,8 +32,10 @@ class RunMethodTest {
     private val connected = mutableListOf<String>()
 
     /** Connects to a fake device, whatever it is called, except to one called `missing`. */
-    private val sessions = DeviceSessions { deviceId ->
+    private val connectedWith = mutableListOf<JsonObject>()
+    private val sessions = DeviceSessions { deviceId, options ->
         if (deviceId == "missing") throw CliError("Device with id missing is not connected")
+        connectedWith += options
         val actions = DeviceSessions.Actions()
         val driver = FakeDriver().apply {
             setLayout(FakeLayoutElement())
@@ -63,7 +65,7 @@ class RunMethodTest {
     @Test
     fun `a device that cannot be connected to fails the request`() {
         assertThat(refused(buildJsonObject { put("device", "missing"); put("yaml", "- back") }))
-            .isEqualTo("Failed to run flow: Device with id missing is not connected")
+            .isEqualTo("Device with id missing is not connected")
     }
 
     @Test
@@ -107,6 +109,10 @@ class RunMethodTest {
         val failed = events("command").single { it.text("status") == "failed" }
         assertThat(failed.text("id")).isEqualTo("3")
         assertThat(failed.text("error")).isEqualTo(error.text("message"))
+        // The flow failed at that command, and the engine has more to say about it than the message.
+        assertThat(error.text("command")).isEqualTo("3")
+        assertThat(error.text("hint")).contains("Assertion")
+        assertThat(error).doesNotContainKey("detail")
         // The command after it never ran.
         assertThat(events("command").none { it.text("id") == "4" }).isTrue()
     }
@@ -120,6 +126,7 @@ class RunMethodTest {
         assertThat(error.text("message")).contains("tapOnn")
         assertThat(error.text("detail")).contains("tapOnn")
         assertThat(error.text("detail")!!.lines().size).isGreaterThan(error.text("message")!!.lines().size)
+        assertThat(error).doesNotContainKey("command")
         assertThat(events("flow")).isEmpty()
     }
 
@@ -148,12 +155,52 @@ class RunMethodTest {
     }
 
     @Test
-    fun `a flow is given what the request gives it`() {
-        val result = run {
-            put("yaml", "appId: com.example.app\n---\n- assertTrue: \${GREETING == 'hi'}\n")
-            putJsonObject("env") { put("GREETING", "hi") }
+    fun `a flow is given what the request gives it, and what the engine knows of the run`() {
+        val flow = Files.writeString(
+            dir.resolve("greeting.yaml"),
+            "appId: com.example.app\n---\n" +
+                "- assertTrue: \${GREETING == 'hi'}\n" +
+                "- assertTrue: \${MAESTRO_FILENAME == 'greeting' && MAESTRO_DEVICE_UDID == 'fake-1'}\n" +
+                "- assertTrue: \${MAESTRO_SHARD_ID == SHARD_ID && MAESTRO_SHARD_INDEX == SHARD_INDEX}\n",
+        )
+
+        // A variable that flows count on has a value, also when the request does not give it one.
+        val alone = run {
+            put("flow", flow.toString())
+            putJsonObject("env") { put("GREETING", "hi"); put("SHARD_ID", "1"); put("SHARD_INDEX", "0") }
+        }
+        // What the request gives is what the flow gets. The name of the file and the device are the run's own.
+        val givenMore = run {
+            put("flow", flow.toString())
+            putJsonObject("env") {
+                put("GREETING", "hi"); put("SHARD_ID", "3"); put("SHARD_INDEX", "2")
+                put("MAESTRO_SHARD_ID", "3"); put("MAESTRO_SHARD_INDEX", "2")
+                put("MAESTRO_FILENAME", "another"); put("MAESTRO_DEVICE_UDID", "another")
+            }
         }
 
-        assertThat(result.text("status")).isEqualTo("passed")
+        assertThat(alone.text("status")).isEqualTo("passed")
+        assertThat(givenMore.text("status")).isEqualTo("passed")
+    }
+
+    @Test
+    fun `a run leaves its files in the folder it is given, and none without one`() {
+        val artifacts = dir.resolve("out").resolve("a flow")
+
+        run { put("yaml", "appId: com.example.app\n---\n- back\n"); put("artifacts", artifacts.toString()) }
+
+        assertThat(Files.exists(artifacts.resolve("commands.json"))).isTrue()
+        assertThat(Files.exists(artifacts.resolve("manifest.json"))).isTrue()
+    }
+
+    @Test
+    fun `a device is connected to with the options of the request that names it first`() {
+        run {
+            put("yaml", "appId: com.example.app\n---\n- back\n")
+            putJsonObject("options") { put("reinstall_driver", false) }
+        }
+        run { put("yaml", "appId: com.example.app\n---\n- back\n") }
+
+        assertThat(connectedWith.map { it.toString() }).containsExactly("""{"reinstall_driver":false}""")
     }
 }

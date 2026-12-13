@@ -4,6 +4,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import kotlinx.serialization.json.*
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.FlowEnv
 import maestro.cli.engine.FlowPlan
 import maestro.cli.engine.FlowRun
@@ -155,11 +156,16 @@ object RunTool {
     /** Runs one flow, and counts the commands it holds, which is what the tool reports of a flow that passed. */
     private fun run(engine: EngineApi, request: FlowRun.Request): Pair<FlowRun, Int> {
         var commands = 0
-        val run = FlowRun.run(engine, request, object : FlowRun.Listener {
-            override fun onFlow(flow: FlowRun.Flow) {
-                commands = flow.commands.size
-            }
-        })
+        val run = try {
+            FlowRun.run(engine, request, object : FlowRun.Listener {
+                override fun onFlow(flow: FlowRun.Flow) {
+                    commands = flow.commands.size
+                }
+            })
+        } catch (e: EngineApiException) {
+            // The engine says why no flow could be run, such as a device it cannot connect to.
+            throw EngineApiException("Failed to run flow: ${e.message}")
+        }
         return run to commands
     }
 

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.IOException
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -44,8 +45,12 @@ internal class EngineEvent(val name: String, val request: Long?, val data: JsonO
  */
 internal class EngineApi(private val startEngine: () -> Process) : AutoCloseable {
 
-    /** The API of [engine], as it is installed. */
-    constructor(engine: Engine) : this({ EngineProcess(engine).startApi() })
+    /**
+     * The API of [engine], as it is installed. [logs] is a folder for the engine to keep its log in, and
+     * [verbose] has it print the log as well.
+     */
+    constructor(engine: Engine, logs: Path? = null, verbose: Boolean = false) :
+        this({ EngineProcess(engine).startApi(logs, verbose) })
 
     private val listeners = CopyOnWriteArrayList<(EngineEvent) -> Unit>()
     private val lock = Any()

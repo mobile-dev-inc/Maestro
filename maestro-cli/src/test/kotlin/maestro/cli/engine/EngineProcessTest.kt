@@ -55,6 +55,17 @@ class EngineProcessTest {
     }
 
     @Test
+    fun `starts the engine's API with nothing after its class, unless there is a log to keep or to print`() {
+        val api = Engine("/opt/maestro/lib/maestro-2/*", "maestro.cli.AppKt", jvmArgs = emptyList(), apiMainClass = "maestro.cli.engineapi.EngineApiKt")
+        val process = EngineProcess(api, emptyMap(), windows = false, javaHome = Paths.get("/jdk"))
+        val logs = Paths.get("/runs/today")
+
+        assertThat(process.apiCommand().takeLast(1)).containsExactly("maestro.cli.engineapi.EngineApiKt")
+        assertThat(process.apiCommand(logs = logs, verbose = true).takeLast(4))
+            .containsExactly("maestro.cli.engineapi.EngineApiKt", "--logs", logs.toAbsolutePath().toString(), "--verbose").inOrder()
+    }
+
+    @Test
     fun `on Windows quotes what java would otherwise read differently`() {
         val environment = mapOf("MAESTRO_OPTS" to """-Dname="a b"""")
 

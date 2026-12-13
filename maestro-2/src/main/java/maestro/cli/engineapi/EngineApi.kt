@@ -4,6 +4,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import maestro.cli.Dependencies
 import maestro.cli.DisableAnsiMixin
+import maestro.cli.report.TestDebugReporter
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import org.jline.jansi.Ansi
@@ -30,18 +31,27 @@ import kotlin.system.exitProcess
  * `maestro-cli/src/main/java/maestro/cli/engine/README.md`. The methods are in [engineApiMethods].
  *
  * What is this engine's own in them: `check_syntax` takes `format` among its `options`, `TEXT` or `JSON`
- * (see [CheckSyntaxMethod]), and `hierarchy` answers with the compact JSON that the MCP server's
- * `inspect_screen` describes.
+ * (see [CheckSyntaxMethod]), `hierarchy` answers with the compact JSON that the MCP server's
+ * `inspect_screen` describes, and the `options` of the methods that work on a device say how it is
+ * connected to (see [DeviceSessions]) and how a flow is run (see [RunMethod]).
  *
  * The client reports each run to analytics itself, and the engine reports nothing.
  */
-fun main() {
+fun main(args: Array<String>) {
     // stdout carries the API and nothing else. Whatever prints from here on, this process's own notices or
     // a library's banner, goes to stderr, which the client leaves on the terminal.
     val channel = System.out
     System.setOut(System.err)
 
-    LogConfig.configure(logFileName = null, printToConsole = false)
+    // How the client starts this process says where its log goes: `--logs <folder>` keeps it there, as
+    // maestro.log, with what the drivers log, and `--verbose` prints it as well.
+    val logs = args.indexOf("--logs").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
+    val verbose = "--verbose" in args
+    if (logs != null) {
+        TestDebugReporter.install(debugOutputPathAsString = logs, flattenDebugOutput = true, printToConsole = verbose)
+    } else {
+        LogConfig.configure(logFileName = null, printToConsole = verbose)
+    }
     // What this process prints for a person goes to stderr, in colour only when that is a terminal.
     Ansi.setEnabled(DisableAnsiMixin.isTerminal(2))
 

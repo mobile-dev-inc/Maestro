@@ -19,13 +19,33 @@ import java.nio.file.Paths
  *
  * The [groups] run in the order given.
  */
-internal class FlowPlan(val groups: List<Group>, val workspace: Workspace?) {
+internal class FlowPlan(
+    val groups: List<Group>,
+    val workspace: Workspace?,
+    /** Where the workspace's configuration wants the files of its runs, as it is written there. */
+    val outputDir: String? = null,
+    /** What the engine asks to be handed back, as it is, with each run of these flows. */
+    val options: JsonObject = JsonObject(emptyMap()),
+) {
 
-    /** Flows that run in the order given. One that fails ends the group when [stopOnFailure]. */
-    class Group(val stopOnFailure: Boolean, val flows: List<Flow>)
+    /**
+     * Flows that run together. When [ordered], they have to run one after another in the order given, and so
+     * on one device. Flows that are not may be spread over devices. One that fails ends the group when
+     * [stopOnFailure].
+     */
+    class Group(val stopOnFailure: Boolean, val flows: List<Flow>, val ordered: Boolean = false)
 
-    /** A flow file. A flow that runs in a browser, and not on an app, has the [url] it starts at. */
-    class Flow(val path: Path, val url: String?)
+    /**
+     * A flow file, the [name] it goes by, and the [tags] and [properties] it declares. A flow that runs in a
+     * browser, and not on an app, has the [url] it starts at.
+     */
+    class Flow(
+        val path: Path,
+        val url: String?,
+        val name: String = path.toFile().nameWithoutExtension,
+        val tags: List<String> = emptyList(),
+        val properties: Map<String, String> = emptyMap(),
+    )
 
     /**
      * What it takes to run the flows somewhere else: the [files], each to be kept at its place under [root],
@@ -67,9 +87,17 @@ internal class FlowPlan(val groups: List<Group>, val workspace: Workspace?) {
             return FlowPlan(
                 groups = result.objects("groups").map { group ->
                     Group(
+                        ordered = (group["ordered"] as? JsonPrimitive)?.booleanOrNull == true,
                         stopOnFailure = (group["stop_on_failure"] as? JsonPrimitive)?.booleanOrNull == true,
                         flows = group.objects("flows").map { flow ->
-                            Flow(path = Paths.get(flow.text("path") ?: throw malformed()), url = flow.text("url"))
+                            val path = Paths.get(flow.text("path") ?: throw malformed())
+                            Flow(
+                                path = path,
+                                url = flow.text("url"),
+                                name = flow.text("name") ?: path.toFile().nameWithoutExtension,
+                                tags = (flow["tags"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                                properties = flow.texts("properties"),
+                            )
                         },
                     )
                 },
@@ -80,13 +108,18 @@ internal class FlowPlan(val groups: List<Group>, val workspace: Workspace?) {
                             .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                             .map { Paths.get(it) },
                         config = workspace.text("config"),
-                        env = (workspace["env"] as? JsonObject).orEmpty()
-                            .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { name to it } }
-                            .toMap(),
+                        env = workspace.texts("env"),
                     )
                 },
+                outputDir = result.text("output_dir"),
+                options = result["options"] as? JsonObject ?: JsonObject(emptyMap()),
             )
         }
+
+        private fun JsonObject.texts(key: String): Map<String, String> =
+            (this[key] as? JsonObject).orEmpty()
+                .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.contentOrNull?.let { name to it } }
+                .toMap()
 
         private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
