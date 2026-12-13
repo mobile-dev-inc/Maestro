@@ -25,7 +25,6 @@ import maestro.cli.command.PrintHierarchyCommand
 import maestro.cli.command.QueryCommand
 import maestro.cli.command.RecordCommand
 import maestro.cli.command.StartDeviceCommand
-import maestro.cli.command.TestCommand
 import maestro.debuglog.DebugLogStore
 import maestro.debuglog.LogConfig
 import picocli.CommandLine
@@ -40,13 +39,12 @@ import kotlin.system.exitProcess
  * The maestro client defines the command line and hands a command here as it was typed, so each command is
  * declared here a second time, to read its arguments. `CommandDefinitionsTest` holds these declarations to
  * the client's. The client answers `--help` and `--version` itself, and has commands of its own that are
- * not here: `mcp`, and those that talk to Maestro Cloud. It also reports each run to analytics, and checks
+ * not here: `test`, `mcp`, and those that talk to Maestro Cloud. It also reports each run to analytics, and checks
  * for a newer Maestro.
  */
 @Command(
     name = "maestro",
     subcommands = [
-        TestCommand::class,
         RecordCommand::class,
         PrintHierarchyCommand::class,
         QueryCommand::class,

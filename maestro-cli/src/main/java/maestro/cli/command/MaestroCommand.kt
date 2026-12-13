@@ -107,8 +107,6 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val commandLine = maestroCommandLine(engine)
     var versionAsked = false
     var reported = false
-    // Whether the client ran the command itself, so that what goes wrong with it is the client's to say.
-    var ranHere = false
     // A run is reported once, also when a command gets as far as running before it rejects its arguments.
     fun report(command: CommandLine) {
         if (!reported) reportRun(command)
@@ -126,13 +124,6 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         val answered = CommandLine.executeHelpRequest(parsed)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
-            // Flows are run by the client, one at a time through the engine's API.
-            asked is TestCommand -> {
-                ranHere = true
-                AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
-                val run = { CommandLine.RunLast().execute(parsed) }
-                RunReport.of(asked)?.around(run) ?: run()
-            }
             asked is EngineCommand -> {
                 val run = { engineProcess.run(arguments) }
                 RunReport.of(asked)?.around(run) ?: run()
@@ -141,7 +132,8 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
             else -> {
                 // What such a command prints is coloured by the engine's rule. An MCP server's stdout is not for colours.
                 if (asked is Callable<*> && asked !is McpCommand) AnsiOutput.enable(DisableAnsiMixin.asked(parsed))
-                CommandLine.RunLast().execute(parsed)
+                val run = { CommandLine.RunLast().execute(parsed) }
+                RunReport.of(asked)?.around(run) ?: run()
             }
         }
     }
@@ -149,7 +141,7 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
         report(ex.commandLine)
-        if (ex.commandLine.getCommand<Any>() is EngineCommand && !ranHere) {
+        if (ex.commandLine.getCommand<Any>() is EngineCommand) {
             engineProcess.run(arguments)
         } else {
             reportUsageError.handleParseException(ex, exArgs)

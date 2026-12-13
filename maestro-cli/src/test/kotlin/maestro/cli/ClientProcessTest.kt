@@ -54,9 +54,9 @@ class ClientProcessTest : ClientProcess() {
     @Test
     fun `what is wrong with the arguments of an engine's command is the engine's to say`() {
         for (arguments in listOf(
-            listOf("test"),
-            listOf("test", "--no-such-option", "flow.yaml"),
-            listOf("test", "--shard-all", "not a number", "flow.yaml"),
+            listOf("record"),
+            listOf("record", "--no-such-option", "flow.yaml"),
+            listOf("hierarchy", "--device-index", "not a number"),
             listOf("start-device"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 2")
@@ -65,6 +65,24 @@ class ClientProcessTest : ClientProcess() {
             assertThat(engineStarted().arguments).containsExactlyElementsIn(arguments).inOrder()
             assertThat(Files.readString(stderr)).isEmpty()
             Files.delete(report)
+        }
+    }
+
+    @Test
+    fun `what is wrong with the arguments of a command the client runs is the client's to say`() {
+        val usage = "Usage: maestro test [-ch] [--analyze]"
+        for ((arguments, error) in listOf(
+            listOf("test") to listOf("Missing required parameter: '<flowFiles>'", usage),
+            listOf("test", "--no-such-option", "flow.yaml") to listOf("Unknown option: '--no-such-option'", "Possible solutions: --no-color, --no-ansi"),
+            listOf("test", "--shard-all", "not a number", "flow.yaml") to
+                listOf("Invalid value for option '--shard-all': 'not a number' is not an int", usage),
+        )) {
+            val client = client(*arguments.toTypedArray(), engine = "exit 5")
+
+            assertThat(client.exitCode).isEqualTo(2)
+            assertThat(Files.readString(stderr)).startsWith(error.joinToString(System.lineSeparator()))
+            assertThat(Files.readString(stdout)).isEmpty()
+            assertThat(Files.exists(report)).isFalse()
         }
     }
 

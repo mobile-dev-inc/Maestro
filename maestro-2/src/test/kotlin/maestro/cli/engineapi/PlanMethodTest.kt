@@ -105,6 +105,23 @@ class PlanMethodTest {
     }
 
     @Test
+    fun `says of each flow of a workspace whether it is for a browser, the ones it orders too`() {
+        /** For the flows of [workspace]: whether one is for a browser, and whether all are. */
+        fun browserFlows(workspace: String): Pair<Boolean, Boolean> {
+            val flows = plan(resourceFile("/workspaces/test_command_test/$workspace")).groups()
+                .flatMap { group -> group.getValue("flows").jsonArray.map { it.jsonObject } }
+            return flows.any { "url" in it } to (flows.isNotEmpty() && flows.all { "url" in it })
+        }
+
+        assertThat(browserFlows("00_mixed_web_mobile_flow_tests")).isEqualTo(true to false)
+        assertThat(browserFlows("01_web_only")).isEqualTo(true to true)
+        assertThat(browserFlows("02_mobile_only")).isEqualTo(false to false)
+        assertThat(browserFlows("03_mixed_with_config_execution_order")).isEqualTo(true to false)
+        // The configuration leaves the flows for a browser out.
+        assertThat(browserFlows("04_web_only_with_config_execution_order")).isEqualTo(false to false)
+    }
+
+    @Test
     fun `the tags choose among the flows of a folder`() {
         val smoke = plan(taggedFlows()) { putJsonArray("include_tags") { add("smoke") } }
         val rest = plan(taggedFlows()) { putJsonArray("exclude_tags") { add("smoke") } }

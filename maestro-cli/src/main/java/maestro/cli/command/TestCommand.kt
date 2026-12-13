@@ -51,7 +51,7 @@ import kotlin.io.path.absolutePathString
     name = "test",
     description = ["Test a Flow or set of Flows on a local iOS Simulator or Android Emulator"],
 )
-internal class TestCommand(private val engine: Engine) : Callable<Int>, EngineCommand {
+internal class TestCommand(private val engine: Engine) : Callable<Int> {
 
     @CommandLine.ParentCommand
     private var parent: MaestroCommand? = null
