@@ -95,7 +95,9 @@ public class FakeEngineApi {
                 break;
             case "hierarchy":
                 if (request.contains("\"device\":\"missing\"")) {
-                    error(id, "Failed to inspect screen: Device with id missing is not connected");
+                    error(id, "Device with id missing is not connected");
+                } else if (request.contains("\"format\":\"csv\"")) {
+                    result(id, "{\"hierarchy\":\"element_num,depth,attributes,parent_num\\n0,0,\\\"\\\",\\n\"}");
                 } else {
                     result(id, "{\"hierarchy\":\"{\\\"elements\\\":[]}\"}");
                 }

@@ -68,7 +68,7 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
         .addSubcommand(TestCommand(engine))
         .addSubcommand(CloudCommand(engine))
         .addSubcommand(RecordCommand())
-        .addSubcommand(PrintHierarchyCommand())
+        .addSubcommand(PrintHierarchyCommand(engine))
         .addSubcommand(QueryCommand())
         .addSubcommand(DownloadSamplesCommand())
         .addSubcommand(LoginCommand())
@@ -96,8 +96,8 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
  * A command that an engine runs goes to the engine as it was typed. So does a command line that names such a
  * command and does not parse: the engine reads its commands' arguments itself, and says what is wrong with
  * them. The client answers the rest: help and the version, a command line that names no command, the
- * completion script, the commands that ask an engine for part of their work through its API, such as `mcp` and
- * `cloud`, and `test` when it runs a suite, and the commands that need no engine, such as `login`.
+ * completion script, the commands that ask an engine for part of their work through its API, such as `test`,
+ * `mcp` and `cloud`, and the commands that need no engine, such as `login`.
  *
  * Whoever answers, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */

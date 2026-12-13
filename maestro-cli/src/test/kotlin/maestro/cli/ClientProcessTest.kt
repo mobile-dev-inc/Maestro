@@ -40,7 +40,7 @@ class ClientProcessTest : ClientProcess() {
             listOf("--verbose", "--device", "emulator-5554", "-p", "android", "record", "flow.yaml"),
             listOf("record", "mcp", "--local"),
             listOf("record", "--debug-output", "mcp", "flow.yaml"),
-            listOf("hierarchy", "--compact"),
+            listOf("query", "id", "search"),
             listOf("start-device", "--platform", "android"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 5")
@@ -56,7 +56,7 @@ class ClientProcessTest : ClientProcess() {
         for (arguments in listOf(
             listOf("record"),
             listOf("record", "--no-such-option", "flow.yaml"),
-            listOf("hierarchy", "--device-index", "not a number"),
+            listOf("driver-setup", "--no-such-option"),
             listOf("start-device"),
         )) {
             val client = client(*arguments.toTypedArray(), engine = "exit 2")

@@ -1,15 +1,37 @@
 package maestro.cli.command
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import maestro.cli.CliError
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
+import maestro.cli.engine.EngineDevice
+import maestro.cli.runner.TestDevices
+import maestro.cli.runner.TestOutput
 import picocli.CommandLine
 import picocli.CommandLine.Option
+import java.util.concurrent.Callable
 
+/**
+ * `maestro hierarchy`: prints the view hierarchy of a device's screen.
+ *
+ * The client chooses the device and asks the engine for its `hierarchy`. The text that comes back is the
+ * engine's own, and is printed as it is. So are the options the engine's own: they go to it by the names the
+ * Maestro 2 engine has for them.
+ */
 @CommandLine.Command(
     name = "hierarchy",
     description = [
         "Print out the view hierarchy of the connected device"
     ]
 )
-internal class PrintHierarchyCommand : EngineCommand {
+internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int> {
+
+    @CommandLine.ParentCommand
+    private var parent: MaestroCommand? = null
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -53,4 +75,67 @@ internal class PrintHierarchyCommand : EngineCommand {
         hidden = true
     )
     var deviceIndex: Int? = null
+
+    override fun call(): Int {
+        // The engine keeps its log where a run of flows keeps its files, as this command always has.
+        val logs = TestOutput(debugOutput = null, flatten = false).logs
+        EngineApi(engine, logs, parent?.verbose == true).use { api ->
+            try {
+                val asked = buildJsonObject {
+                    put("device", device(api))
+                    put("options", options())
+                }
+                print(api.call("hierarchy", asked).getValue("hierarchy").jsonPrimitive.content)
+                System.out.flush()
+            } catch (e: EngineApiException) {
+                throw CliError(e.message.orEmpty())
+            }
+        }
+        return 0
+    }
+
+    /**
+     * The device whose screen is asked for: the one the user named, or else the one that is up, of the
+     * platform the user named when there are more.
+     */
+    private fun device(api: EngineApi): String {
+        parent?.deviceId?.let { return it }
+        val platform = parent?.platform?.let(TestDevices::known)
+        // A browser is not up before it is asked for.
+        if (platform == "Web") return "chromium"
+
+        val up = EngineDevice.list(api, deviceOptions())
+            .filter { it.connected && (platform == null || it.platform.equals(platform, ignoreCase = true)) }
+        deviceIndex?.let { index ->
+            val device = up.getOrNull(index) ?: throw CliError("There is no device at index $index: ${up.size} connected.")
+            println("Running on ${device.name}")
+            return device.id
+        }
+        return when (up.size) {
+            0 -> throw CliError("No running devices found. Please either start a device manually or via running maestro start-device, and try again.")
+            1 -> up.single().id
+            else -> {
+                val hint = if (platform == null) " You can also narrow by platform using --platform <android|ios>." else ""
+                throw CliError("Multiple devices connected. Please specify a device using --device <id>.$hint")
+            }
+        }
+    }
+
+    /** Where the engine is to look for devices, when not on this machine. */
+    private fun deviceOptions(): JsonObject = buildJsonObject {
+        parent?.host?.let { put("host", it) }
+        parent?.port?.let { put("port", it) }
+    }
+
+    /** What the user asked for, by the names the Maestro 2 engine has for it. */
+    private fun options(): JsonObject = JsonObject(
+        deviceOptions() + buildJsonObject {
+            put("format", if (compact) "csv" else "tree")
+            put("reinstall_driver", reinstallDriver)
+            androidWebViewHierarchy?.let { put("android_webview_hierarchy", it) }
+            appleTeamId?.let { put("apple_team_id", it) }
+            parent?.driverHostPort?.let { put("driver_host_port", it) }
+            parent?.platform?.let { put("platform", it) }
+        }
+    )
 }

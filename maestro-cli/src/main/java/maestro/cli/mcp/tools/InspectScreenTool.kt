@@ -52,7 +52,7 @@ object InspectScreenTool {
 
                 CallToolResult(content = listOf(TextContent(result.getValue("hierarchy").jsonPrimitive.content)))
             } catch (e: Exception) {
-                failureResult("Failed to inspect screen", e)
+                errorResult("Failed to inspect screen: ${e.message}")
             }
         }
     }

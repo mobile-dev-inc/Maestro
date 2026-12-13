@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import maestro.cli.mcp.tools.ViewHierarchyFormatters
 import maestro.device.Device
 import maestro.device.DeviceService
 import okio.Buffer
@@ -19,7 +18,7 @@ import java.util.Base64
 
 internal fun engineApiMethods(sessions: DeviceSessions): Map<String, EngineApiMethod> = mapOf<String, EngineApiMethod>(
     "devices" to { params, _ -> devices(params.options()) },
-    "hierarchy" to { params, _ -> hierarchy(sessions, params.device(), params.options()) },
+    "hierarchy" to { params, _ -> HierarchyMethod.hierarchy(sessions, params.device(), params.options()) },
     "screenshot" to { params, _ -> screenshot(sessions, params.device(), params.options()) },
     "run" to { params, emit -> RunMethod.run(sessions, params, emit) },
     "plan" to { params, _ -> PlanMethod.plan(params) },
@@ -86,18 +85,6 @@ private fun devices(options: JsonObject): JsonObject {
     } catch (e: Exception) {
         throw EngineApiError("Failed to list devices: ${e.message}")
     }
-}
-
-private fun hierarchy(sessions: DeviceSessions, deviceId: String, options: JsonObject): JsonObject {
-    val hierarchy = try {
-        sessions.withSession(deviceId, options) { session ->
-            val viewHierarchy = runBlocking { session.maestro.viewHierarchy() }
-            ViewHierarchyFormatters.extractCompactJsonOutput(viewHierarchy.root, session.platform)
-        }
-    } catch (e: Exception) {
-        throw EngineApiError("Failed to inspect screen: ${e.message}")
-    }
-    return buildJsonObject { put("hierarchy", hierarchy) }
 }
 
 private fun screenshot(sessions: DeviceSessions, deviceId: String, options: JsonObject): JsonObject {

@@ -36,7 +36,8 @@ internal object TestDevices {
         return up.filter { platform == null || it.platform.equals(known(platform), ignoreCase = true) }.distinctBy { it.id }
     }
 
-    private fun known(platform: String): String =
+    /** [platform] as Maestro writes it. Throws [CliError] for one there is not. */
+    fun known(platform: String): String =
         PLATFORMS.firstOrNull { it.equals(platform, ignoreCase = true) }
             ?: throw CliError("Unknown platform: '$platform'. Must be one of: ${PLATFORMS.joinToString()}")
 }

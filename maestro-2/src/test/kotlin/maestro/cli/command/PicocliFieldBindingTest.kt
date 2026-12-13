@@ -23,14 +23,14 @@ class PicocliFieldBindingTest {
 
     @Test
     fun `picocli never binds into a final field`() {
-        val commandClasses = commandClasses()
-
-        // Guards the test itself: an empty or tiny set would make the assertion below vacuous.
-        assertThat(commandClasses.size).isGreaterThan(5)
-
-        val finalBoundFields = commandClasses
+        val boundFields = commandClasses()
             .flatMap { clazz -> clazz.declaredFields.map { field -> clazz to field } }
             .filter { (_, field) -> field.annotations.any { isPicocliAnnotation(it) } }
+
+        // Guards the test itself: with few fields found, the assertion below would say little.
+        assertThat(boundFields.size).isGreaterThan(20)
+
+        val finalBoundFields = boundFields
             .filter { (_, field) -> Modifier.isFinal(field.modifiers) }
             .map { (clazz, field) -> "${clazz.simpleName}.${field.name}" }
 

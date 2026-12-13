@@ -76,8 +76,10 @@ Takes `device` and `options`. Answers `png`, the screen as a PNG in base64.
 
 ### `hierarchy`
 
-Takes `device` and `options`. Answers `hierarchy`, the screen's view hierarchy as text for an agent to read.
-The form of the text is the engine's own.
+Takes `device` and `options`. Answers `hierarchy`, the screen's view hierarchy as text. The client does not
+read it: `maestro hierarchy` prints it, and the MCP server hands it to an agent. The form of the text is the
+engine's own. Where an engine has more than one form, its `options` say which: what the user asked of
+`maestro hierarchy` is among them, and the MCP server asks with none.
 
 ### `plan`
 

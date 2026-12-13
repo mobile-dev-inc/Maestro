@@ -62,7 +62,7 @@ class EngineApiTest {
             api.call("hierarchy", buildJsonObject { put("device", "missing") })
         }
 
-        assertThat(failure.message).isEqualTo("Failed to inspect screen: Device with id missing is not connected")
+        assertThat(failure.message).isEqualTo("Device with id missing is not connected")
     }
 
     @Test
