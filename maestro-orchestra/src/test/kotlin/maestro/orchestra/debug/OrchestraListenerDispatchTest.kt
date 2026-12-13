@@ -5,11 +5,15 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import maestro.DeviceInfo
+import maestro.DeviceUnreachableException
 import maestro.KeyCode
 import maestro.Maestro
 import maestro.MaestroException
+import maestro.ScreenRecording
 import maestro.TreeNode
 import maestro.ViewHierarchy
 import maestro.device.Platform
@@ -33,6 +37,7 @@ import maestro.orchestra.RunFlowCommand
 import maestro.orchestra.StartRecordingCommand
 import maestro.orchestra.StopRecordingCommand
 import maestro.orchestra.TakeScreenshotCommand
+import okio.Buffer
 import okio.Sink
 import okio.buffer
 import org.junit.jupiter.api.Test
@@ -45,6 +50,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.file.Path
 import javax.imageio.ImageIO
 
@@ -451,16 +457,125 @@ class OrchestraListenerDispatchTest {
         assertThat(tempDir.resolve("manifest.json").toFile().readText()).contains("\"TAKE_SCREENSHOT\"")
     }
 
-    @Test
-    fun `startRecording writes into the bundle's startRecording folder`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `explicit and automatic stops write the recording exactly once`(explicit: Boolean) {
         val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "run1"))
         val stop = MaestroCommand(stopRecordingCommand = StopRecordingCommand())
-        val orchestra = Orchestra(maestro = mockMaestro(), artifactsDir = tempDir)
+        val maestro = mockMaestro()
+        val recording = mockk<ScreenRecording>()
+        coEvery { maestro.startScreenRecording(any()) } answers {
+            val sink = firstArg<Sink>()
+            every { recording.close() } answers {
+                val bytes = Buffer().writeUtf8("recording")
+                sink.write(bytes, bytes.size)
+            }
+            recording
+        }
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir)
 
-        runBlocking { orchestra.runFlow(listOf(start, stop)) }
+        runBlocking { orchestra.runFlow(if (explicit) listOf(start, stop) else listOf(start)) }
 
-        assertThat(tempDir.resolve("startRecording/run1.mp4").toFile().exists()).isTrue()
+        verify(exactly = 1) { recording.close() }
+        assertThat(tempDir.resolve("startRecording/run1.mp4").toFile().readText()).isEqualTo("recording")
         assertThat(tempDir.resolve("manifest.json").toFile().readText()).contains("\"START_SCREEN_RECORDING\"")
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a failed or cancelled flow closes its recording without masking the failure`(cancel: Boolean) {
+        val failure = if (cancel) CancellationException("cancelled") else IllegalStateException("failed")
+        val maestro = mockMaestro(openLinkThrows = failure)
+        val recording = mockk<ScreenRecording> { every { close() } throws IllegalStateException("stop failed") }
+        coEvery { maestro.startScreenRecording(any()) } returns recording
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir)
+        val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "run1"))
+
+        val thrown = assertThrows<IllegalStateException> { runBlocking { orchestra.runFlow(listOf(start, failedLeaf)) } }
+
+        assertThat(thrown).isSameInstanceAs(failure)
+        verify(exactly = 1) { recording.close() }
+        assertThat(tempDir.resolve("startRecording/run1.mp4").toFile().exists()).isFalse()
+        assertThat(tempDir.resolve("manifest.json").toFile().readText()).doesNotContain("START_SCREEN_RECORDING")
+    }
+
+    @Test
+    fun `a recording error preserves the failed flow result when onCommandFailed returns FAIL`() {
+        val maestro = mockMaestroForLeafOutcomes()
+        val recording = mockk<ScreenRecording> { every { close() } throws IllegalStateException("stop failed") }
+        coEvery { maestro.startScreenRecording(any()) } returns recording
+        val orchestra = Orchestra(
+            maestro = maestro,
+            artifactsDir = tempDir,
+            onCommandFailed = { _, _, _ -> Orchestra.ErrorResolution.FAIL },
+        )
+        val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "run1"))
+
+        val result = runBlocking { orchestra.runFlow(listOf(start, failedLeaf)) }
+
+        verify(exactly = 1) { recording.close() }
+        assertThat(result.success).isFalse()
+    }
+
+    @Test
+    fun `a device disconnect during automatic stop propagates when onCommandFailed returns FAIL`() {
+        val maestro = mockMaestroForLeafOutcomes()
+        val failure = DeviceUnreachableException("pull", IOException("device disconnected"))
+        val recording = mockk<ScreenRecording> { every { close() } throws failure }
+        coEvery { maestro.startScreenRecording(any()) } returns recording
+        val orchestra = Orchestra(
+            maestro = maestro,
+            artifactsDir = tempDir,
+            onCommandFailed = { _, _, _ -> Orchestra.ErrorResolution.FAIL },
+        )
+        val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "run1"))
+
+        val thrown = assertThrows<DeviceUnreachableException> {
+            runBlocking { orchestra.runFlow(listOf(start, failedLeaf)) }
+        }
+
+        assertThat(thrown).isSameInstanceAs(failure)
+        verify(exactly = 1) { recording.close() }
+    }
+
+    @Test
+    fun `cancelling onFlowComplete closes the recording started by the hook`() {
+        val maestro = mockMaestro(openLinkThrows = CancellationException("cancelled"))
+        val recording = mockk<ScreenRecording>(relaxed = true)
+        coEvery { maestro.startScreenRecording(any()) } returns recording
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir)
+        val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "hook"))
+        val config = MaestroConfig(onFlowComplete = MaestroOnFlowComplete(commands = listOf(start, failedLeaf)))
+        val command = MaestroCommand(applyConfigurationCommand = ApplyConfigurationCommand(config = config))
+
+        assertThrows<CancellationException> { runBlocking { orchestra.runFlow(listOf(command)) } }
+
+        verify(exactly = 1) { recording.close() }
+        assertThat(tempDir.resolve("manifest.json").toFile().readText()).doesNotContain("START_SCREEN_RECORDING")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "partial"])
+    fun `failed stopRecording keeps only nonempty output and preserves the failure`(content: String) {
+        val maestro = mockMaestro()
+        val failure = IllegalStateException("Recorder failed")
+        coEvery { maestro.startScreenRecording(any()) } answers {
+            val bytes = Buffer().writeUtf8(content)
+            firstArg<Sink>().write(bytes, bytes.size)
+            mockk<ScreenRecording> { every { close() } throws failure }
+        }
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir)
+        val start = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "run1"))
+        val stop = MaestroCommand(stopRecordingCommand = StopRecordingCommand())
+
+        val thrown = assertThrows<IllegalStateException> { runBlocking { orchestra.runFlow(listOf(start, stop)) } }
+
+        assertThat(thrown).isSameInstanceAs(failure)
+        val file = tempDir.resolve("startRecording/run1.mp4").toFile()
+        val manifest = tempDir.resolve("manifest.json").toFile().readText()
+        assertThat(file.exists()).isEqualTo(content.isNotEmpty())
+        assertThat(manifest.contains("START_SCREEN_RECORDING")).isEqualTo(content.isNotEmpty())
+        if (file.exists()) assertThat(file.readText()).isEqualTo(content)
     }
 
     @Test

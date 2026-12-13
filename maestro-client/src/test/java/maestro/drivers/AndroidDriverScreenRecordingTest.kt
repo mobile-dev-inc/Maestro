@@ -2,16 +2,24 @@ package maestro.drivers
 
 import com.google.common.truth.Truth.assertThat
 import dadb.AdbShellResponse
+import dadb.Dadb
+import dadb.SyncResult
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import maestro.DeviceUnreachableException
 import maestro.android.AndroidDeviceConnection
 import maestro.android.AndroidOperationFailedException
+import maestro.android.FakeDadb
 import okio.Buffer
+import okio.Sink
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,12 +27,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * [AndroidDriver.startScreenRecording] against a fake adb. The recorder command blocks on
- * [recorderRunning] the way a live `screenrecord` would; the tests release it on teardown
+ * [recorderRunning] the way a live `screenrecord` would. Startup tests release it on teardown
  * instead of calling close(), which pads to a 3s minimum duration.
  */
 class AndroidDriverScreenRecordingTest {
 
-    private val recorderRunning = CountDownLatch(1)
+    private var recorderRunning = CountDownLatch(1)
 
     /** The thread the recorder command ran on, to check it does not outlive the recording. */
     @Volatile
@@ -50,11 +58,85 @@ class AndroidDriverScreenRecordingTest {
             recorderExit()
         }
         // SIGINT ends a live screenrecord.
-        every { connection.shell("killall -INT screenrecord screenrecord-bin") } answers {
+        every { connection.shell(match { it.startsWith("kill -INT ") }) } answers {
             recorderRunning.countDown()
             reply(0)
         }
         return connection
+    }
+
+    @Test
+    fun `a recorder that ignores SIGINT exits before the next recording starts`() {
+        val connection = connection(recorderExit = { reply(1, "Killed") })
+        every { connection.shell("test -e /sdcard/maestro-screenrecording.mp4") } returns reply(0)
+        every { connection.shell(match { it.startsWith("kill -INT ") }) } returns reply(1)
+        every { connection.shell(match { it.startsWith("kill -KILL ") }) } answers {
+            recorderRunning.countDown()
+            reply(0)
+        }
+        val driver = AndroidDriver(connection)
+        val recording = driver.startScreenRecording(Buffer())
+
+        val failure = assertThrows<AndroidOperationFailedException> { recording.close() }
+
+        assertThat(failure).hasMessageThat().contains("did not stop")
+        val thread = checkNotNull(recorderThread)
+        thread.join(2_000)
+        assertThat(thread.isAlive).isFalse()
+
+        recorderRunning = CountDownLatch(1)
+        driver.startScreenRecording(Buffer())
+        verify(timeout = 2_000, exactly = 2) { connection.shell(match { it.startsWith("screenrecord ") }) }
+    }
+
+    @Test
+    fun `a clean exit after the SIGINT timeout still pulls the recording`() {
+        val connection = connection(recorderExit = { reply(0) })
+        every { connection.shell("test -e /sdcard/maestro-screenrecording.mp4") } returns reply(0)
+        every { connection.shell(match { it.startsWith("kill -INT ") }) } returns reply(0)
+        var killCommand = ""
+        every { connection.shell(match { it.startsWith("kill -KILL ") }) } answers {
+            killCommand = firstArg()
+            recorderRunning.countDown()
+            reply(1, "No such process")
+        }
+        val adb = object : Dadb by FakeDadb(onShell = connection::shell) {
+            override fun pull(sink: Sink, remotePath: String): SyncResult {
+                val video = Buffer().writeUtf8("video")
+                sink.write(video, video.size)
+                return SyncResult.Success
+            }
+        }
+        val output = Buffer()
+
+        AndroidDriver(AndroidDeviceConnection.forTest(adb)).startScreenRecording(output).close()
+
+        val path = "/sdcard/maestro-screenrecording.mp4"
+        val pattern = killCommand.substringAfter("pgrep -f '").substringBefore("'")
+        assertThat("screenrecord --bit-rate 100000 $path").matches(pattern)
+        assertThat("/data/local/tmp/screenrecord-bin --bit-rate 100000 $path ").matches(pattern)
+        assertThat("screenrecord --bit-rate 100000 $path.bak").doesNotContainMatch(pattern)
+        assertThat(output.readUtf8()).isEqualTo("video")
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a disconnect while forcing the recorder to stop reaches the caller`(disconnectOnKill: Boolean) {
+        val failure = DeviceUnreachableException("screenrecord", IOException("device disconnected"))
+        val connection = connection(recorderExit = { if (disconnectOnKill) reply(0) else throw failure })
+        every { connection.shell("test -e /sdcard/maestro-screenrecording.mp4") } returns reply(0)
+        every { connection.shell(match { it.startsWith("kill -INT ") }) } returns reply(0)
+        every { connection.shell(match { it.startsWith("kill -KILL ") }) } answers {
+            if (disconnectOnKill) throw failure
+            recorderRunning.countDown()
+            reply(0)
+        }
+        val recording = AndroidDriver(connection).startScreenRecording(Buffer())
+
+        val thrown = assertThrows<DeviceUnreachableException> { recording.close() }
+
+        assertThat(thrown).isSameInstanceAs(failure)
+        verify(exactly = 1) { connection.shell(match { it.startsWith("kill -KILL ") }) }
     }
 
     @Test
@@ -122,7 +204,7 @@ class AndroidDriverScreenRecordingTest {
         }
 
         // Otherwise screenrecord keeps running on the device with nothing left to stop it.
-        verify { connection.shell("killall -INT screenrecord screenrecord-bin") }
+        verify { connection.shell(match { it.startsWith("kill -INT ") }) }
     }
 
     @Test
@@ -136,7 +218,7 @@ class AndroidDriverScreenRecordingTest {
         }
 
         assertThat(failure).hasMessageThat().contains("did not start within 300ms")
-        verify { connection.shell("killall -INT screenrecord screenrecord-bin") }
+        verify { connection.shell(match { it.startsWith("kill -INT ") }) }
     }
 
     @Test
