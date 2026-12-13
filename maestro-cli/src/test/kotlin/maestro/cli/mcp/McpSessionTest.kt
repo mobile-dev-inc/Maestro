@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.add
 import maestro.cli.analytics.PostHogStandIn
+import maestro.cli.cloud.writeIosApp
 import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
@@ -113,9 +114,9 @@ class McpSessionTest {
     }
 
     @Test
-    fun `the cloud tools talk to Maestro Cloud themselves, and have the engine prepare what they upload`() {
-        Files.writeString(dir.resolve("app.zip"), "an app")
-        Files.createDirectories(dir.resolve("flows"))
+    fun `the cloud tools talk to Maestro Cloud themselves, and ask the engine about the flows they upload`() {
+        writeIosApp(dir.resolve("app.zip"))
+        Files.writeString(Files.createDirectories(dir.resolve("flows")).resolve("login.yaml"), "a flow")
         startSession("mcp", "--no-viewer")
 
         val cloudDevices = call("list_cloud_devices")
@@ -137,14 +138,15 @@ class McpSessionTest {
         assertThat(submitted.getValue("upload_id").jsonPrimitive.content).isEqualTo("upload-1")
         assertThat(submitted.getValue("project_id").jsonPrimitive.content).isEqualTo("proj_1")
 
-        // The engine is asked once, for what to send.
+        // The engine is asked about the flows, then whether they are for the app.
         assertThat(Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("method").jsonPrimitive.content })
-            .containsExactly("prepare_upload")
+            .containsExactly("plan", "plan")
         val upload = cloud.uploads().single()
         assertThat(upload.project).isEqualTo("proj_1")
         assertThat(upload.authorization).isEqualTo("Bearer the-key")
         assertThat(upload.request).containsEntry("deviceOs", "android-34")
-        assertThat(upload.files).containsExactly("workspace", "the flows", "app_binary", "an app")
+        assertThat(upload.files.keys).containsExactly("workspace", "app_binary")
+        assertThat(upload.files.getValue("workspace")).contains("login.yaml")
 
         // What the engine finds wrong is said in its words, and nothing more is sent.
         Files.createDirectories(dir.resolve("other-app-flows"))
@@ -202,8 +204,7 @@ class McpSessionTest {
         val asked = Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("params").jsonObject }
         assertThat(asked[0].getValue("files").jsonArray.single().jsonPrimitive.content)
             .isEqualTo(workspace.resolve("flows").resolve("login.yaml").toString())
-        assertThat(asked[1].getValue("flows").jsonPrimitive.content).isEqualTo(workspace.resolve("flows").toString())
-        assertThat(asked[1].getValue("app_file").jsonPrimitive.content).isEqualTo(workspace.resolve("app.zip").toString())
+        assertThat(asked[1].getValue("flows").jsonArray.single().jsonPrimitive.content).isEqualTo(workspace.resolve("flows").toString())
     }
 
     @Test

@@ -1,4 +1,4 @@
-package maestro.cli.util
+package maestro.cli.cloud
 
 import com.google.common.truth.Truth.assertThat
 import com.hominux.compress4j.archivers.zip.ZipArchiveExtractor

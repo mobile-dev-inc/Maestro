@@ -63,7 +63,7 @@ class CloudInteractorTest {
         System.setOut(originalOut)
     }
 
-    // ---- Fixtures: what they hold is the engine's to read, and nothing here reads them ----
+    // ---- Fixtures: nothing here reads what they hold ----
 
     private fun androidFlowFile(): File = createFlowFile("com.example.android")
     private fun iosFlowFile(): File = createFlowFile("com.example.ios")
@@ -121,12 +121,12 @@ class CloudInteractorTest {
         )
     }
 
-    /** What an engine prepared for an upload. Nothing here reads it. */
+    /** What was prepared for an upload. Nothing here reads it. */
     private fun prepared(
         app: File? = iosApp(),
         env: Map<String, String> = emptyMap(),
         deviceSpec: JsonNode? = null,
-    ) = UploadEngine.Prepared(
+    ) = UploadPreparer.Prepared(
         workspace = Files.writeString(tempDir.toPath().resolve("workspace.zip"), "the flows"),
         app = app,
         forBrowser = false,
@@ -145,10 +145,10 @@ class CloudInteractorTest {
         )
     }
 
-    // ---- An app and flows the engine finds nothing wrong with (happy path) ----
+    // ---- An app and flows with nothing wrong with them (happy path) ----
 
     @Test
-    fun `upload sends the app and the flows as the engine prepared them`() {
+    fun `upload sends the app and the flows as they were prepared`() {
         stubUploadResponse(platform = "IOS")
         val upload = prepared()
 
@@ -300,7 +300,7 @@ class CloudInteractorTest {
     // ---- Env vars passed through ----
 
     @Test
-    fun `upload passes what the engine says the flows run with to api client`() {
+    fun `upload passes what the flows run with to api client`() {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
@@ -343,7 +343,7 @@ class CloudInteractorTest {
     }
 
     @Test
-    fun `a device spec from the engine is sent in place of the loose device fields`() {
+    fun `a device spec is sent in place of the loose device fields`() {
         stubUploadResponse()
         val spec = jacksonObjectMapper().readTree(
             """{"platform":"ANDROID","model":"pixel_6","os":"android-34","systemImage":"system-images;android-34;google_apis_playstore;arm64-v8a"}"""
@@ -374,7 +374,7 @@ class CloudInteractorTest {
     }
 
     @Test
-    fun `without a device spec from the engine the loose deviceOs is sent as it was given`() {
+    fun `without a device spec the loose deviceOs is sent as it was given`() {
         stubUploadResponse()
 
         val result = createCloudInteractor().upload(

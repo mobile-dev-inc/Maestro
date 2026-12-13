@@ -21,10 +21,10 @@ import kotlin.io.path.writeText
  * `ApiClient.upload` no longer has an `androidSystemImage` param — it takes a `deviceSpec`
  * instead, and it's a dumb pass-through: whatever the caller sends is what lands in the multipart
  * `request` part. (The `--device-os` shape branching — deriving a device spec from a full
- * 'system-images;...' path — is the engine's job, covered by its UploadMethodTest; nulling the
+ * 'system-images;...' path — is `EngineUploads`' job, covered by EngineUploadsTest; nulling the
  * loose fields is `CloudInteractor`'s, covered by CloudInteractorTest.) This exercises the wire
  * contract at the `ApiClient.upload` boundary: a `deviceSpec` goes under the "deviceSpec" key as
- * the engine wrote it, a loose `deviceOs` still goes under "deviceOs", and "androidSystemImage"
+ * it was prepared, a loose `deviceOs` still goes under "deviceOs", and "androidSystemImage"
  * never appears. A `priority` goes under "priority" as its lowercase name, and only when set.
  */
 class ApiClientUploadRequestTest {
@@ -48,7 +48,7 @@ class ApiClientUploadRequestTest {
     }
 
     @Test
-    fun `a passed deviceSpec sends a deviceSpec part as the engine wrote it`() {
+    fun `a passed deviceSpec sends a deviceSpec part as it was given`() {
         val spec = mapper.readTree(
             """{"platform":"ANDROID","model":"pixel_6","os":"android-36","systemImage":"system-images;android-36;google_apis_playstore;arm64-v8a"}"""
         )

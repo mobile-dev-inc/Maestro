@@ -41,7 +41,7 @@ val terminalStatuses = listOf(FlowStatus.CANCELED, FlowStatus.STOPPED, FlowStatu
 
 /**
  * Runs flows on Maestro Cloud: signs in, uploads the flows and the app, and follows the run to its end.
- * What it uploads is what the engine that runs the flows prepared. See [UploadEngine].
+ * What it uploads has been prepared for it. See [UploadPreparer].
  */
 internal class CloudInteractor(
     private val client: ApiClient,
@@ -53,7 +53,7 @@ internal class CloudInteractor(
 ) {
 
     fun upload(
-        upload: UploadEngine.Prepared,
+        upload: UploadPreparer.Prepared,
         flowFile: File,
         async: Boolean,
         mapping: File? = null,
@@ -112,8 +112,8 @@ internal class CloudInteractor(
         val progressBar = ProgressBar(20)
         val appFileToSend = upload.app
 
-        // The --device-os shape is the only switch: a full 'system-images;<os>;<tag>;<abi>' path comes back
-        // from the engine as a device spec, which is sent instead of the loose fields below; a version-shaped
+        // The --device-os shape is the only switch: a full 'system-images;<os>;<tag>;<abi>' path was made into
+        // a device spec, which is sent instead of the loose fields below; a version-shaped
         // or absent --device-os keeps today's loose-field send.
         val androidDeviceSpec = upload.deviceSpec
 

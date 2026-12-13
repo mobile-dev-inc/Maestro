@@ -3,17 +3,17 @@ package maestro.cli.mcp.tools
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import kotlinx.serialization.json.*
-import maestro.cli.cloud.EngineApiUploads
+import maestro.cli.cloud.EngineUploads
 import maestro.cli.engine.EngineApi
 
 /**
  * The Maestro Cloud tools: what they are and what they do. They talk to the cloud from here. `run_on_cloud`
- * has the engine check and package what it uploads.
+ * asks the engine which flows it is given and what they need.
  */
 internal object CloudTools {
 
     fun create(engine: EngineApi): List<RegisteredTool> {
-        val uploads = EngineApiUploads(engine)
+        val uploads = EngineUploads(engine)
         return listOf(
             tool(listCloudDevices) { ListCloudDevicesTool.handle() },
             tool(runOnCloud) { arguments -> RunOnCloudTool.handle(arguments, uploads) },

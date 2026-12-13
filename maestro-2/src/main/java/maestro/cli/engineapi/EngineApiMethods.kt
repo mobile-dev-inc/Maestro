@@ -21,7 +21,7 @@ internal fun engineApiMethods(sessions: McpMaestroSessionManager): Map<String, E
     "hierarchy" to { params -> hierarchy(sessions, params.device()) },
     "screenshot" to { params -> screenshot(sessions, params.device()) },
     "run" to { params -> RunMethod.run(sessions, params) },
-    "prepare_upload" to { params -> UploadMethod.prepare(params) },
+    "plan" to { params -> PlanMethod.plan(params) },
 )
 
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

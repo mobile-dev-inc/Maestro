@@ -175,7 +175,7 @@ class ApiClient(
         projectId: String,
         deviceModel: String? = null,
         deviceOs: String? = null,
-        /** The device to run on, as the engine describes it, in place of the loose device fields. */
+        /** The device to run on, described whole, in place of the loose device fields. */
         deviceSpec: JsonNode? = null,
         androidApiLevel: Int?,
         iOSVersion: String? = null,

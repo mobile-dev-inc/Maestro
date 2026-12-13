@@ -39,12 +39,13 @@ import kotlin.system.exitProcess
  * `viewer` events say what a run is doing as it does it: the commands of the flow and their state, and the
  * taps, swipes and text sent to the device.
  *
- * An upload to Maestro Cloud is the client's to make. It asks here, once for an upload, for what only an
- * engine knows about the flows and the app (see `UploadMethod.kt`):
+ * `plan` says which flows a selection holds and in what order they run, without running them, and what it
+ * takes to run them somewhere else. The client goes by it to send flows to Maestro Cloud, which is the
+ * client's to talk to (see `PlanMethod.kt`):
  *
- * | Method           | Params                                                                                 | Result                                                              |
- * |------------------|----------------------------------------------------------------------------------------|---------------------------------------------------------------------|
- * | `prepare_upload` | `flows`, `dir`, `config`, `app_file` or `app_binary_id`, `include_tags`, `exclude_tags`, `env`, `device_model`, `device_os`, `device_locale` | `workspace` and `app`: the archives to send, in `dir`; `web`: no app is needed; `env`: what the flows run with; `device_spec`, when `device_os` is a whole system image |
+ * | Method | Params                                                                              | Result                                                              |
+ * |--------|-------------------------------------------------------------------------------------|---------------------------------------------------------------------|
+ * | `plan` | `flows`, `config`, `include_tags`, `exclude_tags`, `env`, `workspace`, `app_id` | `groups`: the flows, in the order they run, each with its `path` and, for a browser, its `url`; `workspace`, when asked for: the `files` to take along, under `root`, their `config` and the `env` the flows are given |
  *
  * The client reports each run to analytics itself, and the engine reports nothing.
  */

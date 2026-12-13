@@ -3,8 +3,8 @@ package maestro.cli.command
 import maestro.cli.CliError
 import maestro.cli.api.ApiClient
 import maestro.cli.cloud.CloudInteractor
-import maestro.cli.cloud.EngineApiUploads
-import maestro.cli.cloud.UploadEngine
+import maestro.cli.cloud.EngineUploads
+import maestro.cli.cloud.UploadPreparer
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineProcess
@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
     ]
 )
 internal class CloudCommand(
-    /** Asked about the flows and the app, which are the engine's to know. See [UploadEngine]. */
+    /** Asked about the flows, which are the engine's to know. See [EngineUploads]. */
     private val engine: Engine,
 ) : Callable<Int> {
 
@@ -179,9 +179,9 @@ internal class CloudCommand(
         checkFiles()
 
         TempFileHandler().use { temp ->
-            // The engine is asked once, and is not kept for as long as the cloud takes to run the flows.
+            // The engine is asked about the flows, and is not kept for as long as the cloud takes to run them.
             val prepared = EngineApi { EngineProcess(engine).startApi() }.use { engineApi ->
-                prepare(EngineApiUploads(engineApi), temp.createTempDirectory().toPath())
+                prepare(EngineUploads(engineApi), temp.createTempDirectory().toPath())
             }
 
             return CloudInteractor(
@@ -251,14 +251,11 @@ internal class CloudCommand(
         if (!hasWorkspace) throw CommandLine.MissingParameterException(spec!!.commandLine(), spec!!.findOption("--flows"), "Missing required parameter for option '--flows'")
     }
 
-    /**
-     * Has the engine check the flows and the app and write what to send into [dir], and checks that there is
-     * an app to run the flows on.
-     */
-    private fun prepare(uploads: UploadEngine, dir: Path): UploadEngine.Prepared {
+    /** Has what to send written into [dir], and checks that there is an app to run the flows on. */
+    private fun prepare(uploads: UploadPreparer, dir: Path): UploadPreparer.Prepared {
         PrintUtils.message("Evaluating flow(s)...")
         val prepared = uploads.prepare(
-            UploadEngine.Request(
+            UploadPreparer.Request(
                 flows = flowsFile,
                 config = configFile,
                 appFile = appFile,

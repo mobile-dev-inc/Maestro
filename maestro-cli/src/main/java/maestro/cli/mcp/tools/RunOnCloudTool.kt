@@ -4,7 +4,7 @@ import kotlinx.serialization.json.*
 import maestro.cli.CliError
 import maestro.cli.api.ApiClient
 import maestro.cli.auth.ApiKey
-import maestro.cli.cloud.UploadEngine
+import maestro.cli.cloud.UploadPreparer
 import maestro.cli.command.UploadPriority
 import maestro.cli.util.WorkingDirectory
 import maestro.cli.view.TestSuiteStatusView
@@ -12,8 +12,8 @@ import maestro.utils.TempFileHandler
 import java.io.ByteArrayInputStream
 
 object RunOnCloudTool {
-    /** [engine] checks and packages the flows and the app, which are the engine's to know. */
-    internal fun handle(arguments: JsonObject?, engine: UploadEngine): CloudToolResult {
+    /** [uploads] checks the flows and the app, and packages them. */
+    internal fun handle(arguments: JsonObject?, uploads: UploadPreparer): CloudToolResult {
         val originalOut = System.out
         val originalIn = System.`in`
         System.setOut(System.err)
@@ -102,8 +102,8 @@ object RunOnCloudTool {
 
             val response = TempFileHandler().use { temp ->
                 val upload = try {
-                    engine.prepare(
-                        UploadEngine.Request(
+                    uploads.prepare(
+                        UploadPreparer.Request(
                             flows = flowsFile,
                             appFile = appFile,
                             includeTags = includeTags,
@@ -113,7 +113,7 @@ object RunOnCloudTool {
                         temp.createTempDirectory().toPath(),
                     )
                 } catch (e: CliError) {
-                    // What the engine found wrong with the flows or the app, in its own words.
+                    // What is wrong with the flows or the app.
                     return errorResult(e.message.orEmpty())
                 }
 

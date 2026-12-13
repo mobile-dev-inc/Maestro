@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import maestro.cli.cloud.UploadEngine
+import maestro.cli.cloud.UploadPreparer
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 
@@ -40,7 +40,7 @@ class RunOnCloudToolTest {
         }
     }
 
-    private object NoEngine : UploadEngine {
-        override fun prepare(request: UploadEngine.Request, dir: Path) = error("the engine was asked to prepare an upload")
+    private object NoEngine : UploadPreparer {
+        override fun prepare(request: UploadPreparer.Request, dir: Path) = error("the engine was asked to prepare an upload")
     }
 }

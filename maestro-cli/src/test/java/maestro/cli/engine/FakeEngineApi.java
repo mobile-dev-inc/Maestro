@@ -8,12 +8,17 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 
 /**
@@ -25,8 +30,7 @@ public class FakeEngineApi {
 
     private static final Pattern ID = Pattern.compile("\"id\":(\\d+)");
     private static final Pattern METHOD = Pattern.compile("\"method\":\"([a-z_]+)\"");
-    private static final Pattern DIR = Pattern.compile("\"dir\":\"((?:[^\"\\\\]|\\\\.)*)\"");
-    private static final Pattern APP_FILE = Pattern.compile("\"app_file\":\"((?:[^\"\\\\]|\\\\.)*)\"");
+    private static final Pattern FLOWS = Pattern.compile("\"flows\":\\[\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private static PrintStream out;
 
@@ -84,23 +88,14 @@ public class FakeEngineApi {
                     + "[{\"commandId\":\"1\",\"yaml\":\"- tapOn: Search\",\"depth\":0,\"status\":\"failed\",\"errorMessage\":\"not found\"}]}}");
                 result(id, "{\"success\":false,\"output\":{\"success\":false,\"device_id\":\"fake-1\",\"message\":\"Some flows failed to execute\"}}");
                 break;
-            // An upload's flows are told apart by where they are: this engine reads none of them.
-            case "prepare_upload":
+            // Flows are told apart by where they are: this engine reads none of them.
+            case "plan":
                 if (request.contains("unrunnable-flows")) {
-                    error(id, "Upload aborted. Received error when evaluating flow(s):\\n\\nFlow inclusion pattern(s) did not match any Flow files");
-                } else if (request.contains("other-app-flows")) {
+                    error(id, "Flow inclusion pattern(s) did not match any Flow files");
+                } else if (request.contains("other-app-flows") && request.contains("\"app_id\"")) {
                     error(id, "No flows in workspace match app ID");
                 } else {
-                    // The folder is the client's to make. The archive is written there, as an engine does.
-                    String workspace = Paths.get(text(find(DIR, request)), "workspace.zip").toString();
-                    Files.write(Paths.get(workspace), "the flows".getBytes(StandardCharsets.UTF_8));
-                    String app = find(APP_FILE, request);
-                    result(id, "{\"workspace\":\"" + json(workspace) + "\""
-                        + (app.isEmpty() ? "" : ",\"app\":\"" + app + "\"")
-                        + ",\"web\":" + request.contains("browser-flows")
-                        + ",\"env\":{\"FROM_ENGINE\":\"yes\"}"
-                        + (request.contains("\"device_os\":\"system-images;") ? ",\"device_spec\":{\"platform\":\"ANDROID\",\"model\":\"fake\"}" : "")
-                        + "}");
+                    result(id, plan(Paths.get(text(find(FLOWS, request))), request));
                 }
                 break;
             case "slow":
@@ -123,6 +118,33 @@ public class FakeEngineApi {
                 error(id, "Unknown method: " + method);
                 break;
         }
+    }
+
+    /**
+     * Every file of the folder that was given is a flow, in one group, or the one file that was given is. A
+     * flow is for a browser when it is somewhere called `browser-flows`.
+     */
+    private static String plan(Path given, String request) throws Exception {
+        Path root = Files.isDirectory(given) ? given : given.getParent();
+        List<Path> files;
+        if (Files.isDirectory(given)) {
+            try (Stream<Path> walk = Files.walk(given)) {
+                files = walk.filter(Files::isRegularFile).sorted().collect(Collectors.toList());
+            }
+        } else {
+            files = Collections.singletonList(given);
+        }
+        String url = request.contains("browser-flows") ? ",\"url\":\"https://example.com\"" : "";
+        String flows = files.stream()
+            .map(file -> "{\"path\":\"" + json(file.toString()) + "\"" + url + "}")
+            .collect(Collectors.joining(","));
+        String plan = "{\"groups\":[{\"stop_on_failure\":false,\"flows\":[" + flows + "]}]";
+        if (request.contains("\"workspace\":true")) {
+            plan += ",\"workspace\":{\"root\":\"" + json(root.toString()) + "\",\"files\":["
+                + files.stream().map(file -> "\"" + json(file.toString()) + "\"").collect(Collectors.joining(","))
+                + "],\"config\":\"flows:\\n  - '*'\\n\",\"env\":{\"FROM_ENGINE\":\"yes\"}}";
+        }
+        return plan + "}";
     }
 
     private static void result(String id, String result) {

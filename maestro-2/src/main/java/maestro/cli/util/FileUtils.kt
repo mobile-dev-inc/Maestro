@@ -5,18 +5,8 @@ import maestro.orchestra.yaml.YamlCommandReader
 import maestro.utils.StringUtils.toRegexSafe
 import java.io.File
 import java.nio.file.Path
-import java.util.zip.ZipInputStream
 
 object FileUtils {
-
-    fun File.isZip(): Boolean {
-        return try {
-            ZipInputStream(inputStream()).close()
-            true
-        } catch (ignored: Exception) {
-            false
-        }
-    }
 
     fun File.isWebFlow(): Boolean {
         if (isDirectory) {

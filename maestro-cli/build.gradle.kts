@@ -63,6 +63,8 @@ dependencies {
     implementation(libs.square.okhttp)
     implementation(libs.commons.codec)
     implementation(libs.compress4j)
+    implementation(libs.apk.parser)
+    implementation(libs.dd.plist)
     implementation(libs.appdirs)
     implementation(libs.kotlinx.html)
     implementation(libs.mordant)

@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.PostHogStandIn
+import maestro.cli.cloud.writeIosApp
 import maestro.cli.engine.FakeEngine
 import maestro.cli.engine.FakeEngineApi
 import maestro.cli.engine.WindowsArguments
@@ -200,37 +201,44 @@ class ClientProcessTest {
     }
 
     @Test
-    fun `cloud has the engine say what to send, and sends it to Maestro Cloud`() {
-        Files.writeString(dir.resolve("app.zip"), "an app")
-        Files.createDirectories(dir.resolve("flows"))
+    fun `cloud asks the engine about the flows, and sends them and the app to Maestro Cloud`() {
+        writeIosApp(dir.resolve("app.zip"), bundleId = "com.example.ios")
+        Files.writeString(Files.createDirectories(dir.resolve("flows")).resolve("login.yaml"), "a flow")
 
         PostHogStandIn().use { cloud ->
             val client = client(
                 "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async",
-                "--device-os", "system-images;android-34;google_apis;arm64-v8a", "--device-model", "pixel_6", "-e", "USERNAME=ada",
+                "--device-os", "iOS-18-2", "--device-model", "iPhone-16", "-e", "USERNAME=ada",
                 "--include-tags", "smoke", "app.zip", "flows",
                 postHog = cloud,
                 environment = mapOf("FAKE_ENGINE_REQUESTS" to requests.toString(), "MAESTRO_API_URL" to cloud.url),
             )
 
             assertWithMessage(Files.readString(stdout) + Files.readString(stderr)).that(client.exitCode).isEqualTo(0)
-            // The engine is asked once, and is handed what the user gave.
-            assertThat(engineAsked()).containsExactly("prepare_upload")
-            val asked = Files.readString(requests)
-            assertThat(asked).containsMatch(""""app_file":"[^"]*app\.zip"""")
-            assertThat(asked).contains(""""include_tags":["smoke"]""")
-            assertThat(asked).contains(""""env":{"USERNAME":"ada"}""")
-            assertThat(asked).contains(""""device_os":"system-images;android-34;google_apis;arm64-v8a"""")
-            assertThat(asked).contains(""""device_model":"pixel_6"""")
+            // The engine is asked which flows there are and what they need, then whether they are for the app.
+            assertThat(engineAsked()).containsExactly("plan", "plan").inOrder()
+            val asked = Files.readAllLines(requests)
+            asked.forEach {
+                assertThat(it).containsMatch(""""flows":\["[^"]*flows"]""")
+                assertThat(it).contains(""""include_tags":["smoke"]""")
+                assertThat(it).contains(""""env":{"USERNAME":"ada"}""")
+                assertThat(it).contains(""""workspace":true""")
+            }
+            assertThat(asked[0]).doesNotContain("app_id")
+            assertThat(asked[1]).contains(""""app_id":"com.example.ios"""")
             val upload = cloud.uploads().single()
             assertThat(upload.project).isEqualTo("proj_1")
             assertThat(upload.authorization).isEqualTo("Bearer the-key")
-            assertThat(upload.files).containsExactly("workspace", "the flows", "app_binary", "an app")
-            // What the flows run with is the engine's to say, and so is a device it describes.
+            // Archives, which name what they hold: the files the engine listed and the configuration it gave.
+            assertThat(upload.files.keys).containsExactly("workspace", "app_binary")
+            assertThat(upload.files.getValue("workspace")).contains("login.yaml")
+            assertThat(upload.files.getValue("workspace")).contains("config.yaml")
+            assertThat(upload.files.getValue("app_binary")).contains("Example.app/Info.plist")
+            // What the flows run with is the engine's to say. Which device to run on is the cloud's to be asked.
             assertThat(upload.request).containsEntry("env", mapOf("FROM_ENGINE" to "yes"))
-            assertThat(upload.request).containsEntry("deviceSpec", mapOf("platform" to "ANDROID", "model" to "fake"))
-            assertThat(upload.request).doesNotContainKey("deviceOs")
-            assertThat(upload.request).doesNotContainKey("deviceModel")
+            assertThat(upload.request).containsEntry("deviceOs", "iOS-18-2")
+            assertThat(upload.request).containsEntry("deviceModel", "iPhone-16")
+            assertThat(upload.request).doesNotContainKey("deviceSpec")
             val said = Files.readString(stdout)
             assertThat(said).contains("Evaluating flow(s)...")
             assertThat(said).contains("Uploading Flow(s)...")
@@ -247,7 +255,7 @@ class ClientProcessTest {
 
     @Test
     fun `what the engine finds wrong with an upload is said, and nothing is sent`() {
-        Files.writeString(dir.resolve("app.zip"), "an app")
+        writeIosApp(dir.resolve("app.zip"))
         Files.createDirectories(dir.resolve("other-app-flows"))
         Files.createDirectories(dir.resolve("unrunnable-flows"))
 
@@ -263,7 +271,7 @@ class ClientProcessTest {
                 "cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "app.zip", "unrunnable-flows",
             )
             assertThat(unrunnable.exitCode).isEqualTo(1)
-            // In the engine's words, whole.
+            // In the engine's words, after the client's.
             assertThat(clientErrors()).isEqualTo(
                 "Upload aborted. Received error when evaluating flow(s):\n\n" +
                     "Flow inclusion pattern(s) did not match any Flow files" + System.lineSeparator()
@@ -300,18 +308,18 @@ class ClientProcessTest {
             )
             assertThat(noApp.exitCode).isEqualTo(2)
             assertThat(clientErrors()).startsWith("Missing required parameter for option '--app-file' or '--app-binary-id'")
-            assertThat(engineAsked()).containsExactly("prepare_upload")
+            assertThat(engineAsked()).containsExactly("plan")
 
             // Flows that cannot be run are the first thing that is wrong.
             val unrunnable = client("cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "unrunnable-flows")
             assertThat(unrunnable.exitCode).isEqualTo(1)
             assertThat(clientErrors()).startsWith("Upload aborted. Received error when evaluating flow(s):")
 
-            // The fake engine has no app to send for a browser's flows, where a real one sends where they start.
+            // Where a browser's flows start is sent in place of an app.
+            Files.writeString(dir.resolve("browser-flows").resolve("search.yaml"), "a flow")
             val browser = client("cloud", "--api-url", cloud.url, "--api-key", "the-key", "--project-id", "proj_1", "--async", "browser-flows")
-            assertThat(Files.readString(stdout)).contains("Uploading Flow(s)...")
-            assertThat(browser.exitCode).isEqualTo(1)
-            assertThat(cloud.uploads()).isEmpty()
+            assertWithMessage(Files.readString(stdout) + Files.readString(stderr)).that(browser.exitCode).isEqualTo(0)
+            assertThat(cloud.uploads().single().files.getValue("app_binary")).isEqualTo("{\n    \"url\": \"https://example.com\"\n}")
         }
     }
 
