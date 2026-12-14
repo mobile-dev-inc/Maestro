@@ -41,6 +41,13 @@ tasks.named("compileKotlin") {
     dependsOn("generateProto")
 }
 
+// Gradle requires tasks that read & write the same resources to have their
+// relationship explicitly declared. Without this block, ./gradlew assemble can
+// fail, as the Android driver build writes the APKs that processResources reads.
+tasks.named("processResources") {
+    mustRunAfter(":maestro-android:copyMaestroAndroid", ":maestro-android:copyMaestroServer")
+}
+
 kotlin.sourceSets.all {
     // Prevent build warnings for grpc's generated opt-in code
     languageSettings.optIn("kotlin.RequiresOptIn")
