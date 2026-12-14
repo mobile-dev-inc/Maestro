@@ -1,20 +1,18 @@
 package maestro.cli.cloud
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.google.common.truth.Truth.assertThat
 import io.mockk.*
 import maestro.cli.CliError
 import maestro.cli.api.ApiClient
 import maestro.cli.api.DeviceConfiguration
-import maestro.cli.api.UploadPriority
 import maestro.cli.api.UploadResponse
 import maestro.cli.api.UploadStatus
 import maestro.cli.auth.Auth
+import maestro.cli.command.ReportFormat
+import maestro.cli.command.UploadPriority
 import maestro.cli.model.FlowStatus
-import maestro.cli.report.ReportFormat
-import maestro.device.CPU_ARCHITECTURE
-import maestro.device.DeviceSpec
-import maestro.orchestra.validation.AppMetadataAnalyzer
-import maestro.orchestra.validation.WorkspaceValidator
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.AfterEach
@@ -23,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 class CloudInteractorTest {
@@ -64,19 +63,14 @@ class CloudInteractorTest {
         System.setOut(originalOut)
     }
 
-    // ---- Fixtures from test resources ----
+    // ---- Fixtures: nothing here reads what they hold ----
 
-    private fun resourceFile(path: String): File =
-        File(javaClass.getResource(path)!!.toURI())
+    private fun androidFlowFile(): File = createFlowFile("com.example.android")
+    private fun iosFlowFile(): File = createFlowFile("com.example.ios")
+    private fun taggedFlowDir(): File = File(tempDir, "tagged").also { it.mkdirs() }
+    private fun iosApp(): File = File(tempDir, "app.zip").also { it.writeText("an app") }
 
-    private fun androidFlowFile(): File = resourceFile("/workspaces/cloud_test/android/flow.yaml")
-    private fun iosFlowFile(): File = resourceFile("/workspaces/cloud_test/ios/flow.yaml")
-    private fun webFlowFile(): File = resourceFile("/workspaces/cloud_test/web/flow.yaml")
-    private fun taggedFlowDir(): File = resourceFile("/workspaces/cloud_test/tagged")
-    private fun iosApp(): File = resourceFile("/apps/test-ios.zip")
-    private fun webManifest(): File = resourceFile("/apps/web-manifest.json")
-
-    /** Creates a flow file with a custom appId in tempDir (for mismatch / error tests). */
+    /** Creates a flow file with a custom appId in tempDir. */
     private fun createFlowFile(appId: String): File {
         return File(tempDir, "flow.yaml").also {
             it.writeText("appId: $appId\n---\n- launchApp\n")
@@ -96,7 +90,7 @@ class CloudInteractorTest {
                 excludeTags = any(), disableNotifications = any(),
                 deviceLocale = any(), progressListener = any(),
                 projectId = any(), deviceModel = any(), deviceOs = any(),
-                androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+                androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
                 priority = any(),
             )
         } returns UploadResponse(
@@ -127,14 +121,22 @@ class CloudInteractorTest {
         )
     }
 
-    private fun createCloudInteractor(
-        webManifestProvider: (() -> File?)? = null,
-    ): CloudInteractor {
+    /** What was prepared for an upload. Nothing here reads it. */
+    private fun prepared(
+        app: File? = iosApp(),
+        env: Map<String, String> = emptyMap(),
+        deviceSpec: JsonNode? = null,
+    ) = UploadPreparer.Prepared(
+        workspace = Files.writeString(tempDir.toPath().resolve("workspace.zip"), "the flows"),
+        app = app,
+        forBrowser = false,
+        env = env,
+        deviceSpec = deviceSpec,
+    )
+
+    private fun createCloudInteractor(): CloudInteractor {
         return CloudInteractor(
             client = mockApiClient,
-            appFileValidator = { AppMetadataAnalyzer.validateAppFile(it) },
-            workspaceValidator = WorkspaceValidator(),
-            webManifestProvider = webManifestProvider,
             auth = mockAuth,
             waitTimeoutMs = TimeUnit.SECONDS.toMillis(1),
             minPollIntervalMs = TimeUnit.MILLISECONDS.toMillis(10),
@@ -143,15 +145,16 @@ class CloudInteractorTest {
         )
     }
 
-    // ---- iOS .app + matching workspace (happy path) ----
+    // ---- An app and flows with nothing wrong with them (happy path) ----
 
     @Test
-    fun `upload with iOS app file and matching workspace succeeds`() {
+    fun `upload sends the app and the flows as they were prepared`() {
         stubUploadResponse(platform = "IOS")
+        val upload = prepared()
 
         val result = createCloudInteractor().upload(
+            upload = upload,
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
             projectId = "proj_1",
         )
@@ -159,8 +162,8 @@ class CloudInteractorTest {
         assertThat(result).isEqualTo(0)
         verify { mockApiClient.upload(
             authToken = "test-token",
-            appFile = any(),
-            workspaceZip = any(),
+            appFile = upload.app!!.toPath(),
+            workspaceZip = upload.workspace,
             uploadName = any(),
             mappingFile = any(),
             repoOwner = any(),
@@ -179,7 +182,7 @@ class CloudInteractorTest {
             deviceModel = any(),
             deviceOs = any(),
             androidApiLevel = any(),
-            deviceSpec = any<DeviceSpec.Android>(),
+            deviceSpec = any(),
             iOSVersion = any(),
         ) }
     }
@@ -189,8 +192,8 @@ class CloudInteractorTest {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
+            upload = prepared(),
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
             projectId = "proj_1",
             priority = UploadPriority.HIGH,
@@ -204,60 +207,9 @@ class CloudInteractorTest {
             excludeTags = any(), disableNotifications = any(),
             deviceLocale = any(), progressListener = any(),
             projectId = any(), deviceModel = any(), deviceOs = any(),
-            androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
             priority = UploadPriority.HIGH,
         ) }
-    }
-
-    // ---- Web flow (no app file) ----
-
-    @Test
-    fun `upload with web flow and no app file succeeds`() {
-        stubUploadResponse(platform = "WEB")
-
-        val result = createCloudInteractor(webManifestProvider = { webManifest() }).upload(
-            flowFile = webFlowFile(),
-            appFile = null,
-            async = true,
-            projectId = "proj_1",
-        )
-
-        assertThat(result).isEqualTo(0)
-    }
-
-    // ---- Missing app file + no binary ID + not web ----
-
-    @Test
-    fun `upload throws CliError when no app file, no binary id, and not web flow`() {
-        val error = assertThrows<CliError> {
-            createCloudInteractor().upload(
-                flowFile = androidFlowFile(),
-                appFile = null,
-                async = true,
-                projectId = "proj_1",
-            )
-        }
-
-        assertThat(error.message).contains("Missing required parameter")
-    }
-
-    // ---- Workspace with no matching flows ----
-
-    @Test
-    fun `upload throws CliError when workspace flows do not match app id`() {
-        // Flow has appId=com.example.SimpleWebViewApp but we tell the server the app is "com.different.app"
-        val flowFile = createFlowFile("com.nonexistent.app")
-
-        val error = assertThrows<CliError> {
-            createCloudInteractor().upload(
-                flowFile = flowFile,
-                appFile = iosApp(),
-                async = true,
-                projectId = "proj_1",
-            )
-        }
-
-        assertThat(error.message).contains("No flows in workspace match app ID")
     }
 
     // ---- --device-locale passed through ----
@@ -267,8 +219,8 @@ class CloudInteractorTest {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
+            upload = prepared(),
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
             deviceLocale = "fr_FR",
             projectId = "proj_1",
@@ -282,19 +234,19 @@ class CloudInteractorTest {
             excludeTags = any(), disableNotifications = any(),
             deviceLocale = eq("fr_FR"), progressListener = any(),
             projectId = any(), deviceModel = any(), deviceOs = any(),
-            androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
         ) }
     }
 
     // ---- --include-tags passed through ----
 
     @Test
-    fun `upload passes include tags to workspace validation and api client`() {
+    fun `upload passes include tags to api client`() {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
+            upload = prepared(),
             flowFile = taggedFlowDir(),
-            appFile = iosApp(),
             async = true,
             includeTags = listOf("smoke"),
             projectId = "proj_1",
@@ -309,7 +261,7 @@ class CloudInteractorTest {
             excludeTags = any(), disableNotifications = any(),
             deviceLocale = any(), progressListener = any(),
             projectId = any(), deviceModel = any(), deviceOs = any(),
-            androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
         ) }
     }
 
@@ -320,8 +272,8 @@ class CloudInteractorTest {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
+            upload = prepared(),
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
             repoOwner = "acme",
             repoName = "app",
@@ -341,21 +293,20 @@ class CloudInteractorTest {
             excludeTags = any(), disableNotifications = any(),
             deviceLocale = any(), progressListener = any(),
             projectId = any(), deviceModel = any(), deviceOs = any(),
-            androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
         ) }
     }
 
     // ---- Env vars passed through ----
 
     @Test
-    fun `upload passes env vars to api client`() {
+    fun `upload passes what the flows run with to api client`() {
         stubUploadResponse(platform = "IOS")
 
         createCloudInteractor().upload(
+            upload = prepared(env = mapOf("API_KEY" to "secret")),
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
-            env = mapOf("API_KEY" to "secret"),
             projectId = "proj_1",
         )
 
@@ -369,7 +320,7 @@ class CloudInteractorTest {
             disableNotifications = any(), deviceLocale = any(),
             progressListener = any(), projectId = any(),
             deviceModel = any(), deviceOs = any(),
-            androidApiLevel = any(), deviceSpec = any<DeviceSpec.Android>(), iOSVersion = any(),
+            androidApiLevel = any(), deviceSpec = any(), iOSVersion = any(),
         ) }
     }
 
@@ -380,8 +331,8 @@ class CloudInteractorTest {
         stubUploadResponse(platform = "IOS")
 
         val result = createCloudInteractor().upload(
+            upload = prepared(),
             flowFile = iosFlowFile(),
-            appFile = iosApp(),
             async = true,
             projectId = "proj_1",
             deviceModel = "iPhone-14",
@@ -391,26 +342,21 @@ class CloudInteractorTest {
         assertThat(result).isEqualTo(0)
     }
 
-    // ---- --device-os (full Android system image) ----
-
     @Test
-    fun `a full-path device-os builds a typed deviceSpec and nulls the loose device fields`() {
+    fun `a device spec is sent in place of the loose device fields`() {
         stubUploadResponse()
+        val spec = jacksonObjectMapper().readTree(
+            """{"platform":"ANDROID","model":"pixel_6","os":"android-34","systemImage":"system-images;android-34;google_apis_playstore;arm64-v8a"}"""
+        )
 
         val result = createCloudInteractor().upload(
-            flowFile = androidFlowFile(), appFile = null, async = true,
+            upload = prepared(app = null, deviceSpec = spec), flowFile = androidFlowFile(), async = true,
             projectId = "proj_1", appBinaryId = "app_binary_1",
             deviceOs = "system-images;android-34;google_apis_playstore;arm64-v8a",
             deviceModel = "pixel_6",
         )
 
         assertThat(result).isEqualTo(0)
-        val expectedSpec = DeviceSpec.Android(
-            model = "pixel_6",
-            os = "android-34",
-            systemImageOverride = "system-images;android-34;google_apis_playstore;arm64-v8a",
-            cpuArchitecture = CPU_ARCHITECTURE.ARM64,
-        )
         verify {
             mockApiClient.upload(
                 authToken = any(), appFile = any(), workspaceZip = any(),
@@ -421,18 +367,18 @@ class CloudInteractorTest {
                 deviceLocale = isNull(), progressListener = any(),
                 projectId = any(), deviceModel = isNull(), deviceOs = isNull(),
                 androidApiLevel = isNull(),
-                deviceSpec = eq(expectedSpec),
+                deviceSpec = eq(spec),
                 iOSVersion = isNull(),
             )
         }
     }
 
     @Test
-    fun `a version-shaped device-os keeps sending the loose deviceOs and no deviceSpec`() {
+    fun `without a device spec the loose deviceOs is sent as it was given`() {
         stubUploadResponse()
 
         val result = createCloudInteractor().upload(
-            flowFile = androidFlowFile(), appFile = null, async = true,
+            upload = prepared(app = null), flowFile = androidFlowFile(), async = true,
             projectId = "proj_1", appBinaryId = "app_binary_1",
             deviceOs = "android-34",
         )
@@ -447,7 +393,7 @@ class CloudInteractorTest {
                 excludeTags = any(), disableNotifications = any(),
                 deviceLocale = any(), progressListener = any(),
                 projectId = any(), deviceModel = any(), deviceOs = eq("android-34"),
-                androidApiLevel = any(), deviceSpec = isNull<DeviceSpec.Android>(), iOSVersion = any(),
+                androidApiLevel = any(), deviceSpec = isNull(), iOSVersion = any(),
             )
         }
     }
@@ -457,7 +403,7 @@ class CloudInteractorTest {
         stubUploadResponse()
 
         val result = createCloudInteractor().upload(
-            flowFile = androidFlowFile(), appFile = null, async = true,
+            upload = prepared(app = null), flowFile = androidFlowFile(), async = true,
             projectId = "proj_1", appBinaryId = "app_binary_1",
         )
 
@@ -471,23 +417,9 @@ class CloudInteractorTest {
                 excludeTags = any(), disableNotifications = any(),
                 deviceLocale = any(), progressListener = any(),
                 projectId = any(), deviceModel = any(), deviceOs = isNull(),
-                androidApiLevel = any(), deviceSpec = isNull<DeviceSpec.Android>(), iOSVersion = any(),
+                androidApiLevel = any(), deviceSpec = isNull(), iOSVersion = any(),
             )
         }
-    }
-
-    @Test
-    fun `a full-path device-os on a locally-validated non-Android app fails fast`() {
-        val error = assertThrows<CliError> {
-            createCloudInteractor().upload(
-                flowFile = iosFlowFile(), appFile = iosApp(), async = true,
-                projectId = "proj_1",
-                deviceOs = "system-images;android-34;google_apis_playstore;arm64-v8a",
-            )
-        }
-
-        assertThat(error.message).contains("system-images;android-34;google_apis_playstore;arm64-v8a")
-        assertThat(error.message).contains("iOS")
     }
 
     @Test

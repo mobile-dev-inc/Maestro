@@ -34,9 +34,10 @@ object TestSuiteStatusView {
         println()
     }
 
+    /** [uploadUrl] is where the run is to be seen on Maestro Cloud, when it was made there. */
     fun showSuiteResult(
         suite: TestSuiteViewModel,
-        uploadUrl: String,
+        uploadUrl: String = "",
     ) {
         val hasError = suite.flows.find { it.status == FlowStatus.ERROR } != null
         val canceledFlows = suite.flows

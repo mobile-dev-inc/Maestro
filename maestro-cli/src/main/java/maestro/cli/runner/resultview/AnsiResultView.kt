@@ -1,45 +1,19 @@
-/*
- *
- *  Copyright (c) 2022 mobile.dev inc.
- *
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
- *
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- *
- *
- */
-
 package maestro.cli.runner.resultview
 
-import maestro.device.Device
-import maestro.device.Platform
-import maestro.cli.runner.CommandState
-import maestro.orchestra.debug.CommandStatus
-import maestro.device.DeviceSpec
-import maestro.orchestra.AssertWithAICommand
-import maestro.orchestra.ElementSelector
-import maestro.orchestra.LaunchAppCommand
-import maestro.orchestra.MaestroCommand
-import maestro.orchestra.TapOnElementCommand
-import maestro.orchestra.TapOnPointV2Command
-import maestro.utils.Insight
+import maestro.cli.engine.FlowRun
 import maestro.utils.chunkStringByWordCount
 import org.jline.jansi.Ansi
 
-class AnsiResultView(
+/**
+ * Draws a flow on a terminal that can be drawn over: each time something changes, the whole flow again, in
+ * the place of what was drawn before.
+ */
+internal class AnsiResultView(
+    /** A line under the commands that says what the user may do, when there is such a thing. */
     private val prompt: String? = null,
-    private val printCommandLogs: Boolean = true,
-    private val useEmojis: Boolean = true,
+    /** Keeps each screen that is drawn, for a video of the run. */
     private val frameRecorder: FrameRecorder? = null,
-    // False renders frames only for the recorder, when the terminal shows a different view.
+    /** False draws for the recorder only, where the terminal shows the flow another way. */
     private val printToTerminal: Boolean = true,
 ) : ResultView {
 
@@ -52,7 +26,7 @@ class AnsiResultView(
 
     override fun setState(state: UiState) {
         when (state) {
-            is UiState.Running -> renderRunningState(state)
+            is UiState.Running -> renderRunningState(state.flow)
             is UiState.Error -> renderErrorState(state)
         }
     }
@@ -65,27 +39,27 @@ class AnsiResultView(
         }
     }
 
-    private fun renderRunningState(state: UiState.Running) = renderFrame {
-        state.device?.let {
-            render("Running on ${state.device.description}\n")
+    private fun renderRunningState(flow: FlowProgress) = renderFrame {
+        flow.device?.let {
+            render("Running on $it\n")
         }
         render("\n")
-        if (state.onFlowStartCommands.isNotEmpty()) {
+        if (flow.onStart.isNotEmpty()) {
             render(" ║\n")
             render(" ║  > On Flow Start\n")
             render(" ║\n")
-            renderCommands(state.onFlowStartCommands)
+            renderCommands(flow.onStart)
         }
         render(" ║\n")
-        render(" ║  > Flow: ${state.flowName}\n")
+        render(" ║  > Flow: ${flow.name}\n")
         render(" ║\n")
-        renderCommands(state.commands)
+        renderCommands(flow.commands)
         render(" ║\n")
-        if (state.onFlowCompleteCommands.isNotEmpty()) {
+        if (flow.onComplete.isNotEmpty()) {
             render(" ║\n")
             render(" ║  > On Flow Complete\n")
             render(" ║\n")
-            renderCommands(state.onFlowCompleteCommands)
+            renderCommands(flow.onComplete)
         }
         renderPrompt()
     }
@@ -98,66 +72,60 @@ class AnsiResultView(
     }
 
     private fun Ansi.renderCommands(
-        commands: List<CommandState>,
+        commands: List<FlowProgress.Command>,
         indent: Int = 0,
     ) {
         commands
-            .filter { it.command.asCommand()?.visible() ?: true }
+            .filter { !it.hidden }
             .forEach { renderCommand(it, indent) }
     }
 
-    private fun Ansi.renderCommand(commandState: CommandState, indent: Int) {
-        val statusSymbol = status(commandState.status)
+    private fun Ansi.renderCommand(command: FlowProgress.Command, indent: Int) {
+        val statusSymbol = status(command.status)
 
         fgDefault()
         renderLineStart(indent)
         render(statusSymbol)
         render(" ".repeat(2))
 
-        renderCommandDescriptionSafely(commandState.command.description())
+        renderCommandDescriptionSafely(command.text)
 
-        if (commandState.status == CommandStatus.SKIPPED) {
+        val runs = command.runs
+        if (command.status == FlowRun.Status.SKIPPED) {
             render(" (skipped)")
-        } else if (commandState.status == CommandStatus.WARNED) {
+        } else if (command.status == FlowRun.Status.WARNED) {
             render(" (warned)")
-        } else if (commandState.numberOfRuns != null) {
-            val timesWord = if (commandState.numberOfRuns == 1) "time" else "times"
-            render(" (completed ${commandState.numberOfRuns} $timesWord)")
+        } else if (runs != null) {
+            val timesWord = if (runs == 1) "time" else "times"
+            render(" (completed $runs $timesWord)")
         }
 
         render("\n")
 
-        if (printCommandLogs && commandState.logMessages.isNotEmpty()) {
-            printLogMessages(indent, commandState)
+        if (command.logs.isNotEmpty()) {
+            printLogMessages(indent, command.logs)
         }
 
-        if (commandState.insight.level != Insight.Level.NONE) {
-            printInsight(indent, commandState.insight)
-        }
+        command.insight?.let { printInsight(indent, it) }
 
-
-        val subCommandsHasNotPending = (commandState.subCommands
-            ?.any { subCommand -> subCommand.status != CommandStatus.PENDING } ?: false)
-        val onStartHasNotPending = (commandState.subOnStartCommands
-            ?.any { subCommand -> subCommand.status != CommandStatus.PENDING } ?: false)
-        val onCompleteHasNotPending = (commandState.subOnCompleteCommands
-            ?.any { subCommand -> subCommand.status != CommandStatus.PENDING } ?: false)
-        val expandSubCommands = commandState.status in setOf(CommandStatus.RUNNING, CommandStatus.FAILED) &&
-                (subCommandsHasNotPending || onStartHasNotPending || onCompleteHasNotPending)
+        // What a command runs is shown while it runs, and where it failed, from the first of them that is shown.
+        fun List<FlowProgress.Command>?.anyStarted() = this?.any { !it.hidden && it.status != FlowRun.Status.PENDING } ?: false
+        val expandSubCommands = command.status in setOf(FlowRun.Status.RUNNING, FlowRun.Status.FAILED) &&
+            (command.commands.anyStarted() || command.onStart.anyStarted() || command.onComplete.anyStarted())
 
         if (expandSubCommands) {
-            commandState.subOnStartCommands?.let {
+            command.onStart?.let {
                 render(" ║\n")
                 render(" ║  > On Flow Start\n")
                 render(" ║\n")
                 renderCommands(it)
             }
 
-            commandState.subCommands?.let { subCommands ->
+            command.commands?.let { subCommands ->
                 renderCommands(subCommands, indent + 1)
             }
 
-            commandState.subOnCompleteCommands?.let {
+            command.onComplete?.let {
                 render(" ║\n")
                 render(" ║  > On Flow Complete\n")
                 render(" ║\n")
@@ -181,12 +149,12 @@ class AnsiResultView(
         }
     }
 
-    private fun Ansi.printLogMessages(indent: Int, commandState: CommandState) {
+    private fun Ansi.printLogMessages(indent: Int, logs: List<String>) {
         renderLineStart(indent + 1)
         render("   ")   // Space that a status symbol would normally occupy
         render("@|yellow Log messages:|@\n")
 
-        commandState.logMessages.forEach {
+        logs.forEach {
             renderLineStart(indent + 2)
             render("   ")   // Space that a status symbol would normally occupy
             a(it)           // Append literal text; bypasses Jansi @|...|@ markup parsing
@@ -194,13 +162,13 @@ class AnsiResultView(
         }
     }
 
-    private fun Ansi.printInsight(indent: Int, insight: Insight) {
+    private fun Ansi.printInsight(indent: Int, insight: FlowRun.Insight) {
         val color = when (insight.level) {
-            Insight.Level.WARNING -> "yellow"
-            Insight.Level.INFO -> "cyan"
+            "warning" -> "yellow"
+            "info" -> "cyan"
             else -> "default"
         }
-        val level = insight.level.toString().lowercase().replaceFirstChar(Char::uppercase)
+        val level = insight.level.replaceFirstChar(Char::uppercase)
         renderLineStart(indent + 1)
         render("   ")   // Space that a status symbol would normally occupy
         render("@|$color $level:|@\n")
@@ -223,14 +191,11 @@ class AnsiResultView(
     }
 
     private fun renderFrame(block: Ansi.() -> Any) {
-        renderFrame(StringBuilder().apply {
+        val frame = StringBuilder().apply {
             val ansi = Ansi().cursor(0, 0)
             ansi.block()
             append(ansi)
-        }.toString())
-    }
-
-    private fun renderFrame(frame: String) {
+        }.toString()
         frameRecorder?.record(frame)
         if (printToTerminal) printFrame(frame)
     }
@@ -255,112 +220,14 @@ class AnsiResultView(
         previousFrame = frame
     }
 
-    private fun status(status: CommandStatus): String {
-        if (useEmojis) {
-            return when (status) {
-                CommandStatus.COMPLETED -> "✅ "
-                CommandStatus.FAILED -> "❌ "
-                CommandStatus.RUNNING -> "⏳ "
-                CommandStatus.PENDING -> "\uD83D\uDD32 " // 🔲
-                CommandStatus.WARNED -> "⚠️ "
-                CommandStatus.SKIPPED -> "⚪️ "
-            }
-        } else {
-            return when (status) {
-                CommandStatus.COMPLETED -> "+ "
-                CommandStatus.FAILED -> "X "
-                CommandStatus.RUNNING -> "> "
-                CommandStatus.PENDING -> "  "
-                CommandStatus.WARNED -> "! "
-                CommandStatus.SKIPPED -> "- "
-            }
+    private fun status(status: FlowRun.Status): String {
+        return when (status) {
+            FlowRun.Status.COMPLETED -> "✅ "
+            FlowRun.Status.FAILED -> "❌ "
+            FlowRun.Status.RUNNING -> "⏳ "
+            FlowRun.Status.PENDING -> "\uD83D\uDD32 " // 🔲
+            FlowRun.Status.WARNED -> "⚠️ "
+            FlowRun.Status.SKIPPED -> "⚪️ "
         }
     }
-}
-
-// Helper launcher to play around with presentation
-fun main() {
-    val view = AnsiResultView("> Press [ENTER] to restart the Flow\n")
-
-    view.setState(
-        UiState.Running(
-            flowName = "Flow for playing around",
-            device = Device.Connected(
-                instanceId = "device",
-                deviceSpec = DeviceSpec.Android.DEFAULT,
-                description = "description",
-                platform = Platform.ANDROID,
-                deviceType = Device.DeviceType.EMULATOR
-            ),
-            onFlowStartCommands = listOf(),
-            onFlowCompleteCommands = listOf(),
-            commands = listOf(
-                CommandState(
-                    command = MaestroCommand(launchAppCommand = LaunchAppCommand("com.example.example")),
-                    status = CommandStatus.COMPLETED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(
-                        assertWithAICommand = AssertWithAICommand(
-                            assertion = "There are no bananas visible",
-                            optional = true
-                        ),
-                    ),
-                    status = CommandStatus.WARNED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                    insight = Insight(
-                        message = """
-                        |Assertion is false: There are no bananas visible
-                        |Reasoning: The screen shows a login screen and no images of bananas are present.
-                        """.trimMargin(),
-                        level = Insight.Level.WARNING,
-                    ),
-                ),
-                CommandState(
-                    command = MaestroCommand(
-                        tapOnElement = TapOnElementCommand(
-                            selector = ElementSelector("id", "login")
-                        ),
-                    ),
-                    status = CommandStatus.SKIPPED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(
-                        tapOnElement = TapOnElementCommand(
-                            selector = ElementSelector("id", "login"),
-                            label = "Use JS value: \${output.some_var}",
-                        ),
-                    ),
-                    status = CommandStatus.RUNNING,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
-                    status = CommandStatus.PENDING,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
-                    status = CommandStatus.FAILED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                    insight = Insight("This is insight message", Insight.Level.NONE),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
-                    status = CommandStatus.FAILED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                    insight = Insight("This is an error message", Insight.Level.INFO),
-                ),
-            )
-        )
-    )
 }

@@ -1,88 +1,63 @@
-/*
- *
- *  Copyright (c) 2022 mobile.dev inc.
- *
- *  Licensed under the Apache License, Version 2.0 (the "License");
- *  you may not use this file except in compliance with the License.
- *  You may obtain a copy of the License at
- *
- *    http://www.apache.org/licenses/LICENSE-2.0
- *
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
- *
- *
- */
-
 package maestro.cli.command
 
-import kotlinx.coroutines.CoroutineName
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
-import maestro.Maestro
-import maestro.cli.App
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import maestro.cli.CliError
-import maestro.cli.DisableAnsiMixin
-import maestro.cli.ShowHelpMixin
-import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.TestRunFailedEvent
-import maestro.cli.analytics.TestRunFinishedEvent
-import maestro.cli.analytics.TestRunStartedEvent
-import maestro.cli.analytics.WorkspaceRunFailedEvent
-import maestro.cli.analytics.WorkspaceRunFinishedEvent
-import maestro.cli.analytics.WorkspaceRunStartedEvent
-import maestro.device.Device
-import maestro.device.DeviceService
+import maestro.cli.api.ApiClient
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
+import maestro.cli.engine.EngineDevice
+import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.FlowPlan
+import maestro.cli.engine.withEngines
+import maestro.cli.insights.TestAnalysis
 import maestro.cli.model.TestExecutionSummary
-import maestro.cli.report.ReportFormat
+import maestro.cli.promotion.CloudPromotion
 import maestro.cli.report.ReporterFactory
-import maestro.cli.report.TestDebugReporter
-import maestro.cli.runner.TestRunner
-import maestro.cli.runner.TestSuiteInteractor
+import maestro.cli.runner.ContinuousFlow
+import maestro.cli.runner.ShardPlan
+import maestro.cli.runner.TestDevices
+import maestro.cli.runner.TestFlow
+import maestro.cli.runner.TestOutput
+import maestro.cli.runner.TestSuite
 import maestro.cli.runner.resultview.AnsiResultView
 import maestro.cli.runner.resultview.PlainTextResultView
-import maestro.cli.session.MaestroSessionManager
-import maestro.cli.util.CiUtils
-import maestro.cli.util.isPortAvailable
-import maestro.cli.util.EnvUtils
-import maestro.cli.util.FileUtils.isWebFlow
 import maestro.cli.util.PrintUtils
-import maestro.cli.insights.TestAnalysisManager
-import maestro.cli.view.greenBox
+import maestro.cli.view.AnsiOutput
 import maestro.cli.view.box
-import maestro.cli.view.green
-import maestro.cli.api.ApiClient
-import maestro.cli.auth.Auth
-import maestro.cli.model.FlowStatus
-import maestro.cli.view.cyan
-import maestro.cli.promotion.PromotionStateManager
-import maestro.orchestra.error.ValidationError
-import maestro.orchestra.workspace.WorkspaceExecutionPlanner
-import maestro.orchestra.workspace.WorkspaceExecutionPlanner.ExecutionPlan
 import maestro.utils.isSingleFile
 import okio.sink
-import org.slf4j.LoggerFactory
 import picocli.CommandLine
 import picocli.CommandLine.Option
 import java.io.File
 import java.nio.file.Path
-import java.time.LocalDate
-import java.net.ServerSocket
 import java.util.concurrent.Callable
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import kotlin.io.path.absolutePathString
-import kotlin.math.roundToInt
-import maestro.device.Platform
 
+/**
+ * `maestro test`: runs flows on the devices of this machine.
+ *
+ * The client runs them: it asks an engine which flows there are, and runs them one at a time through the
+ * engine's API. More than one flow, or one that a report is wanted of, is a suite: the flows run one after
+ * another, on each device with an engine of its own, and the client says how each went. One flow on its own
+ * ([runsOneFlow]) has its commands shown as they run, and with `--continuous` runs again each time it changes.
+ */
 @CommandLine.Command(
     name = "test",
     description = ["Test a Flow or set of Flows on a local iOS Simulator or Android Emulator"],
 )
-class TestCommand : Callable<Int> {
+internal class TestCommand(private val engine: Engine) : Callable<Int> {
+
+    @CommandLine.ParentCommand
+    private var parent: MaestroCommand? = null
+
+    @CommandLine.Spec
+    lateinit var commandSpec: CommandLine.Model.CommandSpec
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -90,120 +65,115 @@ class TestCommand : Callable<Int> {
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
 
-    // A `val` would compile to a final field; picocli writes this field reflectively.
-    @CommandLine.ParentCommand
-    private var parent: App? = null
-
     @CommandLine.Parameters(description = ["One or more flow files or folders containing flow files"], arity = "1..*")
-    private var flowFiles: Set<File> = emptySet()
+    var flowFiles: Set<File> = emptySet()
 
     @Option(
         names = ["--config"],
         description = ["Optional YAML configuration file for the workspace. If not provided, Maestro will look for a config.yaml file in the workspace's root directory."]
     )
-    private var configFile: File? = null
+    var configFile: File? = null
 
     @Option(
         names = ["-s", "--shards"],
         description = ["Number of parallel shards to distribute tests across"],
     )
-    @Deprecated("Use --shard-split or --shard-all instead")
-    private var legacyShardCount: Int? = null
+    var legacyShardCount: Int? = null
 
     @Option(
         names = ["--shard-split"],
         description = ["Run the tests across N connected devices, splitting the tests evenly across them"],
     )
-    private var shardSplit: Int? = null
+    var shardSplit: Int? = null
 
     @Option(
         names = ["--shard-all"],
         description = ["Run all the tests across N connected devices"],
     )
-    private var shardAll: Int? = null
+    var shardAll: Int? = null
 
     @Option(names = ["-c", "--continuous"])
-    private var continuous: Boolean = false
+    var continuous: Boolean = false
 
     @Option(names = ["-e", "--env"])
-    private var env: Map<String, String> = emptyMap()
+    var env: Map<String, String> = emptyMap()
 
     @Option(
         names = ["--format"],
         description = ["Test report format (default=\${DEFAULT-VALUE}): \${COMPLETION-CANDIDATES}"],
         converter = [ReportFormat.Converter::class]
     )
-    private var format: ReportFormat = ReportFormat.NOOP
+    var format: ReportFormat = ReportFormat.NOOP
 
     @Option(
         names = ["--test-suite-name"],
         description = ["Test suite name"],
     )
-    private var testSuiteName: String? = null
+    var testSuiteName: String? = null
 
     @Option(names = ["--output"])
-    private var output: File? = null
+    var output: File? = null
 
     @Option(
         names = ["--debug-output"],
         description = ["Configures the debug output in this path, instead of default"],
     )
-    private var debugOutput: String? = null
+    var debugOutput: String? = null
 
     @Option(
         names = ["--test-output-dir"],
         description = ["Directory for this run's artifacts — manifest.json, commands.json, logs/, takeScreenshot/, and startRecording/ written directly into it (overrides the default output location)"],
     )
-    private var testOutputDir: String? = null
+    var testOutputDir: String? = null
 
     @Option(
         names = ["--flatten-debug-output"],
         description = ["All file outputs from the test case are created in the folder without subfolders or timestamps for each run. It can be used with --debug-output. Useful for CI."]
     )
-    private var flattenDebugOutput: Boolean = false
+    var flattenDebugOutput: Boolean = false
 
     @Option(
         names = ["--include-tags"],
         description = ["List of tags that will remove the Flows that does not have the provided tags"],
         split = ",",
     )
-    private var includeTags: List<String> = emptyList()
+    var includeTags: List<String> = emptyList()
 
     @Option(
         names = ["--exclude-tags"],
         description = ["List of tags that will remove the Flows containing the provided tags"],
         split = ",",
     )
-    private var excludeTags: List<String> = emptyList()
+    var excludeTags: List<String> = emptyList()
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(
         names = ["--headless"],
         description = ["(Web only) Run the tests in headless mode"],
     )
-    private var headless: Boolean = false
+    var headless: Boolean = false
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(
         names = ["--screen-size"],
         description = ["(Web only) Set the size of the headless browser. Use the format {Width}x{Height}. Usage is --screen-size 1920x1080"],
     )
-    private var screenSize: String? = null
+    var screenSize: String? = null
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(
         names = ["--analyze"],
         description = ["[Beta] Enhance the test output analysis with AI Insights"],
     )
-    private var analyze: Boolean = false
+    var analyze: Boolean = false
 
     @Option(names = ["--api-url"], description = ["[Beta] API base URL"])
-    private var apiUrl: String = "https://api.copilot.mobile.dev"
+    var apiUrl: String = "https://api.copilot.mobile.dev"
 
     @Option(names = ["--api-key"], description = ["[Beta] API key"])
-    private var apiKey: String? = null
+    var apiKey: String? = null
 
-    private val client: ApiClient = ApiClient(baseUrl = apiUrl)
-    private val auth: Auth = Auth(client)
-    private val authToken: String? = auth.getAuthToken(apiKey, triggerSignIn = false)
-
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(
         names = ["--reinstall-driver"],
         description = ["Reinstalls driver before running the test. On iOS, reinstalls xctestrunner driver. On Android, reinstalls both driver and server apps. Set to false to skip reinstallation."],
@@ -211,14 +181,15 @@ class TestCommand : Callable<Int> {
         defaultValue = "true",
         fallbackValue = "true"
     )
-    private var reinstallDriver: Boolean = true
+    var reinstallDriver: Boolean = true
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(
         names = ["--apple-team-id"],
         description = ["The Team ID is a unique 10-character string generated by Apple that is assigned to your team's Apple account."],
         hidden = true
     )
-    private var appleTeamId: String? = null
+    var appleTeamId: String? = null
 
     @Option(names = ["-p", "--platform"], description = ["Select a platform to run on"])
     var platform: String? = null
@@ -229,36 +200,21 @@ class TestCommand : Callable<Int> {
     )
     var deviceId: String? = null
 
+    @EngineOnly(Engine.MAESTRO_2)
     @Option(names = ["--driver-host-port"], hidden = true)
     var driverHostPort: Int? = null
 
-    @CommandLine.Spec
-    lateinit var commandSpec: CommandLine.Model.CommandSpec
+    /**
+     * Whether what was asked for is run as one flow, with its commands shown as they run, rather than as a
+     * suite: one file, no report, and not the same file on every device.
+     */
+    fun runsOneFlow(): Boolean = flowFiles.isSingleFile && format == ReportFormat.NOOP && (shardAll ?: 1) <= 1
 
-    private val logger = LoggerFactory.getLogger(TestCommand::class.java)
-
-    internal fun executionPlanIncludesWebFlow(plan: ExecutionPlan): Boolean {
-        return plan.flowsToRun.any { it.toFile().isWebFlow() } ||
-               plan.sequence.flows.any { it.toFile().isWebFlow() }
-    }
-
-    internal fun allFlowsAreWebFlow(plan: ExecutionPlan): Boolean {
-        if(plan.flowsToRun.isEmpty() && plan.sequence.flows.isEmpty()) return false
-        return (plan.flowsToRun.all { it.toFile().isWebFlow() } && plan.sequence.flows.all { it.toFile().isWebFlow() })
-    }
-  
     override fun call(): Int {
-        TestDebugReporter.install(
-            debugOutputPathAsString = debugOutput,
-            flattenDebugOutput = flattenDebugOutput,
-            printToConsole = parent?.verbose == true,
-        )
-
         if (shardSplit != null && shardAll != null) {
             throw CliError("Options --shard-split and --shard-all are mutually exclusive.")
         }
 
-        @Suppress("DEPRECATION")
         if (legacyShardCount != null) {
             PrintUtils.warn("--shards option is deprecated and will be removed in the next Maestro version. Use --shard-split or --shard-all instead.")
             shardSplit = legacyShardCount
@@ -272,489 +228,180 @@ class TestCommand : Callable<Int> {
             throw CliError("Invalid screen size format. Please use the format {Width}x{Height}, e.g. 1920x1080.")
         }
 
-        val executionPlan = try {
-            WorkspaceExecutionPlanner.plan(
-                input = flowFiles.map { it.toPath().toAbsolutePath() }.toSet(),
-                includeTags = includeTags,
-                excludeTags = excludeTags,
-                config = configFile?.toPath()?.toAbsolutePath(),
+        val output = TestOutput(debugOutput, flattenDebugOutput)
+        val engines = CopyOnWriteArrayList<EngineApi>()
+        // Each engine keeps its log with the files of the run, and prints it as well when asked to.
+        fun newEngine(): EngineApi = EngineApi(engine, output.logs, parent?.verbose == true).also { engines += it }
+        return withEngines(close = { engines.forEach { it.close() } }) { leaving -> run(output, ::newEngine, leaving) }
+    }
+
+    /** Runs the flows on engines that [newEngine] starts, and returns the exit code. [leaving] says whether this process is ending. */
+    private fun run(output: TestOutput, newEngine: () -> EngineApi, leaving: () -> Boolean): Int {
+        val first = newEngine()
+        val plan = asking {
+            FlowPlan.ask(
+                first,
+                FlowPlan.Request(flows = flowFiles.toList(), config = configFile, includeTags = includeTags, excludeTags = excludeTags),
             )
-        } catch (e: ValidationError) {
-            throw CliError(e.message)
+        }
+        // The user's word on where the files go, then the workspace's.
+        val folder = output.folder((testOutputDir ?: plan.outputDir)?.let { File(it).toPath() })
+        val shards = ShardPlan.of(plan, shardSplit, shardAll)
+
+        if (plan.flows.any { it.url != null }) {
+            PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
         }
 
-        val resolvedTestOutputDir = resolveTestOutputDir(executionPlan)
-
-        // Update TestDebugReporter with the resolved test output directory
-        TestDebugReporter.updateTestOutputDir(resolvedTestOutputDir)
-        val debugOutputPath = TestDebugReporter.getDebugOutputPath()
-
-        // Track test execution start
-        val flowCount = executionPlan.flowsToRun.size
-        val platform = parent?.platform ?: "unknown"
-        val deviceCount = getDeviceCount(executionPlan)
-
-        val result = try {
-            handleSessions(debugOutputPath, executionPlan)
-        } catch (e: Exception) {
-            // Track workspace failure for runtime errors
-            if (flowCount > 1) {
-                Analytics.trackEvent(WorkspaceRunFailedEvent(
-                    error = e.message ?: "Unknown error occurred during workspace execution",
-                    flowCount = flowCount,
-                    platform = platform,
-                    deviceCount = deviceCount,
-                ))
-            } else {
-                Analytics.trackEvent(TestRunFailedEvent(
-                    error = e.message ?: "Unknown error occurred during workspace execution",
-                    platform = platform,
-                ))
-            }
-            throw e
-        }
-
-        // Flush analytics events immediately after tracking the upload finished event
-        Analytics.flush()
-
-        return result
-    }
-
-    /**
-     * Get the actual number of devices that will be used for test execution
-     */
-    private fun getDeviceCount(plan: ExecutionPlan): Int {
-        val deviceIds = getDeviceIds(plan)
-        return deviceIds.size
-    }
-
-    /**
-     * Get the list of device IDs that will be used for test execution
-     */
-    private fun getDeviceIds(plan: ExecutionPlan): List<String> {
-        val includeWeb = executionPlanIncludesWebFlow(plan)
-        val connectedDevices = DeviceService.listConnectedDevices(
-            includeWeb = includeWeb,
-            host = parent?.host,
-            port = parent?.port,
-        )
-        val availableDevices = connectedDevices.map { it.instanceId }.toSet()
-        return getPassedOptionsDeviceIds(plan)
-            .filter { device -> device in availableDevices }
-            .ifEmpty { availableDevices }
-            .toList()
-    }
-
-    private fun resolveTestOutputDir(plan: ExecutionPlan): Path? {
-        // Command line flag takes precedence
-        testOutputDir?.let { return File(it).toPath() }
-        
-        // Then check workspace config
-        plan.workspaceConfig.testOutputDir?.let { return File(it).toPath() }
-        
-        // No test output directory configured
-        return null
-    }
-
-    private fun handleSessions(debugOutputPath: Path, plan: ExecutionPlan): Int = runBlocking(Dispatchers.IO) {
-        val requestedShards = shardSplit ?: shardAll ?: 1
-        if (requestedShards > 1 && plan.sequence.flows.isNotEmpty()) {
-            error("Cannot run sharded tests with sequential execution")
-        }
-
-        val onlySequenceFlows = plan.sequence.flows.isNotEmpty() && plan.flowsToRun.isEmpty() // An edge case
-        val includeWeb = executionPlanIncludesWebFlow(plan);
-
-        if (includeWeb) {
-          PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
-        }
-
-        val connectedDevices = DeviceService.listConnectedDevices(
-            includeWeb = includeWeb,
-            host = parent?.host,
-            port = parent?.port,
-        )
-        val availableDevicesIds = connectedDevices.map { it.instanceId }.toSet()
-        val deviceIds = getPassedOptionsDeviceIds(plan)
-            .filter { device ->
-                if (device !in availableDevicesIds) {
-                    throw CliError("Device $device was requested, but it is not connected.")
-                } else {
-                    true
-                }
-            }
-            .ifEmpty {
-                val platform = platform ?: parent?.platform
-                connectedDevices
-                    .filter { platform == null || it.platform == Platform.fromString(platform) }
-                    .map { it.instanceId }.toSet()
-            }
-            .toList()
-
-        val missingDevices = requestedShards - deviceIds.size
-        if (missingDevices > 0) {
-            PrintUtils.warn("You have ${deviceIds.size} devices connected, which is not enough to run $requestedShards shards. Missing $missingDevices device(s).")
-            throw CliError("Not enough devices connected (${deviceIds.size}) to run the requested number of shards ($requestedShards).")
-        }
-
-        val effectiveShards = when {
-
-            onlySequenceFlows -> 1
-
-            shardAll == null -> requestedShards.coerceAtMost(plan.flowsToRun.size)
-
-            shardSplit == null -> requestedShards.coerceAtMost(deviceIds.size)
-
-            else -> 1
-        }
-
-        val warning = "Requested $requestedShards shards, " +
-                "but it cannot be higher than the number of flows (${plan.flowsToRun.size}). " +
-                "Will use $effectiveShards shards instead."
-        if (shardAll == null && requestedShards > plan.flowsToRun.size) PrintUtils.warn(warning)
-
-        val chunkPlans = makeChunkPlans(plan, effectiveShards, onlySequenceFlows)
-
-        val flowCount = if (onlySequenceFlows) plan.sequence.flows.size else plan.flowsToRun.size
-        val message = when {
-            shardAll != null -> "Will run $effectiveShards shards, with all $flowCount flows in each shard"
-            shardSplit != null -> {
-                val flowsPerShard = (flowCount.toFloat() / effectiveShards).roundToInt()
-                val isApprox = flowCount % effectiveShards != 0
-                val prefix = if (isApprox) "approx. " else ""
-                "Will split $flowCount flows across $effectiveShards shards (${prefix}$flowsPerShard flows per shard)"
-            }
-
-            else -> null
-        }
-        message?.let { PrintUtils.info(it) }
-
-        // Show cloud promotion message if there are more than 5 tests (at most once per day)
-        if (flowCount > 5) {
-            showCloudFasterResultsPromotionMessageIfNeeded()
-        }
-
-        val results = (0 until effectiveShards).map { shardIndex ->
-            async(Dispatchers.IO + CoroutineName("shard-$shardIndex")) {
-                runShardSuite(
-                    effectiveShards = effectiveShards,
-                    deviceIds = deviceIds,
-                    shardIndex = shardIndex,
-                    chunkPlans = chunkPlans,
-                    debugOutputPath = debugOutputPath,
-                )
-            }
-        }.awaitAll()
-
-        val passed = results.sumOf { it.first ?: 0 }
-        val total = results.sumOf { it.second ?: 0 }
-        val suites = results.mapNotNull { it.third }
-
-        // Show cloud debug promotion message if there are failures
-        if (passed != total) {
-            showCloudDebugPromotionMessageIfNeeded()
-        }
-
-        suites.mergeSummaries()?.saveReport()
-
-        if (effectiveShards > 1) printShardsMessage(passed, total, suites)
-        if (analyze) TestAnalysisManager(apiUrl = apiUrl, apiKey = apiKey).runAnalysis(debugOutputPath)
-        if (passed == total) 0 else 1
-    }
-
-    private fun runShardSuite(
-        effectiveShards: Int,
-        deviceIds: List<String>,
-        shardIndex: Int,
-        chunkPlans: List<ExecutionPlan>,
-        debugOutputPath: Path,
-    ): Triple<Int?, Int?, TestExecutionSummary?> {
-        val driverHostPort = selectPort(effectiveShards)
-        val deviceId = deviceIds[shardIndex]
-        val executionPlan = chunkPlans[shardIndex]
-
-        logger.info("[shard ${shardIndex + 1}] Selected device $deviceId using port $driverHostPort with execution plan $executionPlan")
-
-        return MaestroSessionManager.newSession(
-            host = parent?.host,
-            port = parent?.port,
-            teamId = appleTeamId,
-            driverHostPort = driverHostPort,
-            deviceId = deviceId,
+        val devices = TestDevices.choose(
+            devices = asking { EngineDevice.list(first, deviceOptions()) },
+            flows = plan.flows,
+            asked = deviceId ?: parent?.deviceId,
             platform = platform ?: parent?.platform,
-            isHeadless = headless,
-            screenSize = screenSize,
-            reinstallDriver = reinstallDriver,
-            executionPlan = executionPlan
-        ) { session ->
-            val maestro = session.maestro
-            val device = session.device
-
-            val isReplicatingSingleFile = shardAll != null && effectiveShards > 1 && flowFiles.isSingleFile
-            val isMultipleFiles = flowFiles.isSingleFile.not()
-            val isAskingForReport = format != ReportFormat.NOOP
-            if (isMultipleFiles || isAskingForReport || isReplicatingSingleFile) {
-                if (continuous) {
-                    throw CommandLine.ParameterException(
-                        commandSpec.commandLine(),
-                        "Continuous mode is not supported when running multiple flows. (${flowFiles.joinToString(", ")})",
-                    )
-                }
-                runBlocking {
-                    runMultipleFlows(
-                        maestro,
-                        device,
-                        chunkPlans,
-                        shardIndex,
-                        debugOutputPath,
-                        deviceId,
-                    )
-                }
-            } else {
-                val flowFile = flowFiles.first()
-                if (continuous) {
-                    if (!flattenDebugOutput) {
-                        TestDebugReporter.deleteOldFiles()
-                    }
-                    TestRunner.runContinuous(
-                        maestro,
-                        device,
-                        flowFile,
-                        env,
-                        analyze,
-                        authToken,
-                        deviceId,
-                    )
-                } else {
-                    runSingleFlow(maestro, device, flowFile, debugOutputPath, deviceId)
-                }
-            }
-        }
-    }
-
-    private fun selectPort(effectiveShards: Int): Int {
-        val userPort = driverHostPort ?: parent?.driverHostPort
-        if (userPort != null) {
-            if (!isPortAvailable(userPort)) {
-                throw CliError("Requested driver host port $userPort is not available")
-            }
-            return userPort
-        }
-        // Let the OS pick an available port. ServerSocket(0) guarantees no
-        // collision — simpler than scanning a fixed range.
-        return ServerSocket(0).use { it.localPort }
-    }
-
-    private fun runSingleFlow(
-        maestro: Maestro,
-        device: Device?,
-        flowFile: File,
-        debugOutputPath: Path,
-        deviceId: String?,
-    ): Triple<Int, Int, Nothing?> {
-        val resultView =
-            if (DisableAnsiMixin.ansiEnabled) {
-                AnsiResultView()
-            } else {
-                PlainTextResultView()
-            }
-
-        val startTime = System.currentTimeMillis()
-        Analytics.trackEvent(TestRunStartedEvent(
-            platform = device?.platform.toString()
-        ))
-
-        val resultSingle = TestRunner.runSingle(
-            maestro = maestro,
-            device = device,
-            flowFile = flowFile,
-            env = env,
-            resultView = resultView,
-            debugOutputPath = debugOutputPath,
-            analyze = analyze,
-            apiKey = authToken,
-            deviceId = deviceId,
         )
-        val duration = System.currentTimeMillis() - startTime
-
-        if (resultSingle == 1) {
-            printExitDebugMessage()
+        val requestedShards = ShardPlan.requested(shardSplit, shardAll)
+        val missingDevices = requestedShards - devices.size
+        if (missingDevices > 0) {
+            PrintUtils.warn("You have ${devices.size} devices connected, which is not enough to run $requestedShards shards. Missing $missingDevices device(s).")
+            throw CliError("Not enough devices connected (${devices.size}) to run the requested number of shards ($requestedShards).")
         }
 
+        shards.warning?.let { PrintUtils.warn(it) }
+        shards.notice?.let { PrintUtils.info(it) }
+        if (shards.flowCount > 5) CloudPromotion.fasterResults()
 
-        Analytics.trackEvent(
-            TestRunFinishedEvent(
-                status = if (resultSingle == 0) FlowStatus.SUCCESS else FlowStatus.ERROR,
-                platform = device?.platform.toString(),
-                durationMs = duration
+        if (runsOneFlow()) {
+            val flow = plan.flows.first()
+            if (!continuous) return runFlow(first, devices.first(), flow, engineOptions(plan, aiOutput = folder), folder)
+
+            // A flow that is run again each time it changes leaves no files, as it never did.
+            if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
+            ContinuousFlow(devices.first(), env, engineOptions(plan, aiOutput = null), newEngine, leaving) {
+                AnsiResultView("> Press [ENTER] to restart the Flow\n\n")
+            }.run(flow.path.toFile(), first)
+        }
+
+        if (continuous) {
+            throw CommandLine.ParameterException(
+                commandSpec.commandLine(),
+                "Continuous mode is not supported when running multiple flows. (${flowFiles.joinToString(", ")})",
             )
-        )
-
-        if (!flattenDebugOutput) {
-            TestDebugReporter.deleteOldFiles()
         }
 
-        val result = if (resultSingle == 0) 1 else 0
-        return Triple(result, 1, null)
-    }
-
-    private suspend fun runMultipleFlows(
-        maestro: Maestro,
-        device: Device?,
-        chunkPlans: List<ExecutionPlan>,
-        shardIndex: Int,
-        debugOutputPath: Path,
-        deviceId: String?,
-    ): Triple<Int?, Int?, TestExecutionSummary> {
-        val startTime = System.currentTimeMillis()
-        val totalFlowCount = chunkPlans.sumOf { it.flowsToRun.size }
-        Analytics.trackEvent(WorkspaceRunStartedEvent(
-            flowCount = totalFlowCount,
-            platform = parent?.platform.toString(),
-            deviceCount = chunkPlans.size
-        ))
-
-        val suiteResult = TestSuiteInteractor(
-            maestro = maestro,
-            device = device,
-            shardIndex = if (chunkPlans.size == 1) null else shardIndex,
-            reporter = ReporterFactory.buildReporter(format, testSuiteName),
-            captureSteps = format == ReportFormat.HTML_DETAILED,
-            captureFullArtifacts = analyze,
-        ).runTestSuite(
-            executionPlan = chunkPlans[shardIndex],
-            env = env,
-            reportOut = null,
-            debugOutputPath = debugOutputPath,
-            deviceId = deviceId,
-        )
-
-        val duration = System.currentTimeMillis() - startTime
-
-
-        if (!flattenDebugOutput) {
-            TestDebugReporter.deleteOldFiles()
-        }
-
-        Analytics.trackEvent(
-            WorkspaceRunFinishedEvent(
-                flowCount = totalFlowCount,
-                deviceCount = chunkPlans.size,
-                platform = parent?.platform.toString(),
-                durationMs = duration
-            )
-        )
-        return Triple(suiteResult.passedCount, suiteResult.totalTests, suiteResult)
-    }
-
-    private fun makeChunkPlans(
-        plan: ExecutionPlan,
-        effectiveShards: Int,
-        onlySequenceFlows: Boolean,
-    ) = when {
-        onlySequenceFlows -> listOf(plan) // We only want to run sequential flows in this case.
-        shardAll != null -> (0 until effectiveShards).reversed().map { plan.copy() }
-        else -> plan.flowsToRun
-            .withIndex()
-            .groupBy { it.index % effectiveShards }
-            .map { (_, files) ->
-                val flowsToRun = files.map { it.value }
-                ExecutionPlan(flowsToRun, plan.sequence, plan.workspaceConfig)
+        val options = engineOptions(plan, aiOutput = folder)
+        val sharded = shards.shards.size > 1
+        val summaries = inParallel(shards.shards.mapIndexed { index, groups ->
+            {
+                TestSuite(
+                    engine = if (index == 0) first else newEngine(),
+                    device = devices[index],
+                    shardIndex = index.takeIf { sharded },
+                    env = env,
+                    options = options,
+                    folder = folder,
+                    captureSteps = format == ReportFormat.HTML_DETAILED,
+                ).run(groups)
             }
+        })
+
+        val passed = summaries.sumOf { it.passedCount ?: 0 }
+        val total = summaries.sumOf { it.totalTests ?: 0 }
+        if (passed != total) CloudPromotion.debug()
+
+        summaries.merged()?.let { save(it) }
+        if (sharded) printShards(passed, total, summaries)
+        if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
+        // The analysis is Maestro Cloud's, which is the client's to ask.
+        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).analyze(folder)
+        return if (passed == total) 0 else 1
     }
 
-    private fun getPassedOptionsDeviceIds(plan: ExecutionPlan): List<String> {
-      val arguments = if (allFlowsAreWebFlow(plan)) {
-        "chromium"
-      } else deviceId ?: parent?.deviceId
-      val deviceIds = arguments
-        .orEmpty()
-        .split(",")
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-      return deviceIds
+    /** One flow on its own: its commands are shown as they run, and where its files are is said when it failed. */
+    private fun runFlow(engine: EngineApi, device: EngineDevice, flow: FlowPlan.Flow, options: JsonObject, folder: Path): Int {
+        val passed = TestFlow(engine, device, env, options, folder) {
+            if (AnsiOutput.ansiEnabled) AnsiResultView() else PlainTextResultView()
+        }.run(flow)
+
+        if (!passed) {
+            println()
+            println("==== Debug output (logs & screenshots) ====")
+            PrintUtils.message(folder.absolutePathString())
+        }
+        if (!flattenDebugOutput) TestOutput.deleteOldRuns(folder)
+        if (!passed) CloudPromotion.debug()
+        // The analysis is Maestro Cloud's, which is the client's to ask.
+        if (analyze) TestAnalysis(ApiClient(apiUrl), apiKey).analyze(folder)
+        return if (passed) 0 else 1
     }
 
-    private fun printExitDebugMessage() {
-        println()
-        println("==== Debug output (logs & screenshots) ====")
-        PrintUtils.message(TestDebugReporter.getDebugOutputPath().absolutePathString())
+    /** What the engine says is wrong is the user's to read. */
+    private fun <T> asking(ask: () -> T): T = try {
+        ask()
+    } catch (e: EngineApiException) {
+        throw CliError(e.message.orEmpty())
     }
 
-    private fun printShardsMessage(passedTests: Int, totalTests: Int, shardResults: List<TestExecutionSummary>) {
-        val lines = listOf("Passed: $passedTests/$totalTests") +
-                shardResults.mapIndexed { _, result ->
-                    "[ ${result.suites.first().deviceName} ] - ${result.passedCount ?: 0}/${result.totalTests ?: 0}"
+    /** Runs each of [shards] at the same time as the others, and fails with the first of them that fails. */
+    private fun inParallel(shards: List<() -> TestExecutionSummary>): List<TestExecutionSummary> {
+        shards.singleOrNull()?.let { return listOf(it()) }
+        val pool = Executors.newFixedThreadPool(shards.size) { task -> Thread(task, "shard").apply { isDaemon = true } }
+        try {
+            return shards.map { shard -> pool.submit<TestExecutionSummary> { shard() } }.map { running ->
+                try {
+                    running.get()
+                } catch (e: ExecutionException) {
+                    throw e.cause ?: e
                 }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /**
+     * What the user asked of the engine in particular, by the names the Maestro 2 engine has for it, on top of
+     * what the engine's plan asked to be handed back.
+     */
+    private fun engineOptions(plan: FlowPlan, aiOutput: Path?): JsonObject = JsonObject(
+        plan.options + deviceOptions() + buildJsonObject {
+            put("reinstall_driver", reinstallDriver)
+            if (headless) put("headless", true)
+            screenSize?.let { put("screen_size", it) }
+            (driverHostPort ?: parent?.driverHostPort)?.let { put("driver_host_port", it) }
+            appleTeamId?.let { put("apple_team_id", it) }
+            (platform ?: parent?.platform)?.let { put("platform", it) }
+            if (analyze) put("analyze", true)
+            // What the AI commands of the flows find is kept with the files of the run.
+            aiOutput?.let { put("ai_output", it.toAbsolutePath().toString()) }
+        }
+    )
+
+    /** Where the engine is to look for devices, when not on this machine. */
+    private fun deviceOptions(): JsonObject = buildJsonObject {
+        parent?.host?.let { put("host", it) }
+        parent?.port?.let { put("port", it) }
+    }
+
+    private fun printShards(passed: Int, total: Int, summaries: List<TestExecutionSummary>) {
+        val lines = listOf("Passed: $passed/$total") +
+            summaries.map { "[ ${it.suites.first().deviceName} ] - ${it.passedCount ?: 0}/${it.totalTests ?: 0}" }
         PrintUtils.message(lines.joinToString("\n").box())
     }
 
-    private fun TestExecutionSummary.saveReport() {
+    private fun save(summary: TestExecutionSummary) {
         val reporter = ReporterFactory.buildReporter(format, testSuiteName)
-
         format.fileExtension?.let { extension ->
             (output ?: File("report$extension")).sink()
         }?.also { sink ->
-            reporter.report(this, sink)
+            reporter.report(summary, sink)
         }
     }
 
-    private fun List<TestExecutionSummary>.mergeSummaries(): TestExecutionSummary? = reduceOrNull { acc, summary ->
+    private fun List<TestExecutionSummary>.merged(): TestExecutionSummary? = reduceOrNull { acc, summary ->
         TestExecutionSummary(
             passed = acc.passed && summary.passed,
             suites = acc.suites + summary.suites,
             passedCount = sumOf { it.passedCount ?: 0 },
             totalTests = sumOf { it.totalTests ?: 0 },
         )
-    }
-
-    private fun showCloudFasterResultsPromotionMessageIfNeeded() {
-        // Don't show in CI environments
-        if (CiUtils.getCiProvider() != null) {
-            return
-        }
-        
-        val promotionStateManager = PromotionStateManager()
-        val today = LocalDate.now().toString()
-        
-        // Don't show if already shown today
-        if (promotionStateManager.getLastShownDate("fasterResults") == today) {
-            return
-        }
-        
-        // Don't show if user has used cloud command within last 3 days
-        if (promotionStateManager.wasCloudCommandUsedWithinDays(3)) {
-            return
-        }
-        
-        val command = "maestro cloud app_file flows_folder/"
-        val message = "Get results faster by ${"executing flows in parallel".cyan()} on Maestro Cloud virtual devices. Run: \n${command.green()}"
-        PrintUtils.info(message.greenBox())
-        promotionStateManager.setLastShownDate("fasterResults", today)
-    }
-
-    private fun showCloudDebugPromotionMessageIfNeeded() {
-        // Don't show in CI environments
-        if (CiUtils.getCiProvider() != null) {
-            return
-        }
-        
-        val promotionStateManager = PromotionStateManager()
-        val today = LocalDate.now().toString()
-
-        // Don't show if already shown today
-        if (promotionStateManager.getLastShownDate("debug") == today) {
-          return
-        }
-
-        // Don't show if user has used cloud command within last 3 days
-        if (promotionStateManager.wasCloudCommandUsedWithinDays(3)) {
-          return
-        }
-        
-        val command = "maestro cloud app_file flows_folder/"
-        val message = "Debug tests faster by easy access to ${"test recordings, maestro logs, screenshots, and more".cyan()}.\n\nRun your flows on Maestro Cloud:\n${command.green()}"
-        PrintUtils.info(message.greenBox())
-        promotionStateManager.setLastShownDate("debug", today)
     }
 }

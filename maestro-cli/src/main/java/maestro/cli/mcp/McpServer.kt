@@ -10,20 +10,18 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
-import maestro.debuglog.LogConfig
+import maestro.cli.engine.EngineApi
 import maestro.cli.mcp.tools.ListDevicesTool
 import maestro.cli.mcp.tools.TakeScreenshotTool
 import maestro.cli.mcp.tools.RunTool
 import maestro.cli.mcp.tools.InspectScreenTool
 import maestro.cli.mcp.tools.CheatSheetTool
-import maestro.cli.mcp.tools.RunOnCloudTool
-import maestro.cli.mcp.tools.GetCloudRunStatusTool
-import maestro.cli.mcp.tools.DescribeCloudRunTool
-import maestro.cli.mcp.tools.ListCloudDevicesTool
+import maestro.cli.mcp.tools.CloudTools
 import maestro.cli.mcp.tools.OpenMaestroViewerTool
 import maestro.cli.mcp.viewer.withViewerHint
 import maestro.cli.util.WorkingDirectory
 import java.io.PrintStream
+import java.util.logging.LogManager
 
 internal val INSTRUCTIONS = """
     Maestro MCP authors, edits and runs UI tests via declarative YAML flows on Android emulators, iOS simulators, Chromium browsers, or Maestro Cloud. Use when the user wants to write, run, or debug a mobile or web UI test, reproduce a bug, or self-validate a user-facing change you just built.
@@ -58,22 +56,30 @@ private var mcpProtocolOut: PrintStream = System.out
 
 /**
  * Must run before any MCP-adjacent class loads: static init (kotlin-logging banner,
- * first-run analytics notice, third-party println-on-load) writes to whatever stdout
- * is at that moment and corrupts the JSON-RPC handshake for strict clients like
- * Claude Desktop.
+ * third-party println-on-load) writes to whatever stdout is at that moment and corrupts
+ * the JSON-RPC handshake for strict clients like Claude Desktop.
  */
 internal fun claimMcpStdout() {
     mcpProtocolOut = System.out
     System.setOut(System.err)
 }
 
-fun runMaestroMcpServer(viewerUrl: String? = null) {
-    // LogConfig silences log4j; the stdout redirect in `claimMcpStdout` catches
-    // everything else. Keep both; they cover different noise sources.
-    LogConfig.configure(logFileName = null, printToConsole = false)
+/**
+ * Nothing a library logs is for the MCP client to read. The MCP SDK and Ktor log through SLF4J, which this
+ * distribution binds to nothing. Netty does not accept that and falls back to java.util.logging, which prints
+ * to stderr until its handlers are taken away.
+ */
+internal fun silenceLibraryLogging() {
+    LogManager.getLogManager().reset()
+}
 
-    val sessionManager = McpMaestroSessionManager()
-
+/**
+ * Serves MCP on stdin and stdout until the client at the other end closes the session.
+ *
+ * The server and its tools are this process's. What a tool does on a device is the engine's, asked for through
+ * [engine]: this process never links against an engine, so it can serve whichever one a call needs.
+ */
+internal fun runMaestroMcpServer(engine: EngineApi, viewerUrl: String? = null) {
     val server = Server(
         serverInfo = Implementation(
             name = "maestro",
@@ -88,18 +94,14 @@ fun runMaestroMcpServer(viewerUrl: String? = null) {
     )
 
     server.addTools(listOf(
-        ListDevicesTool.create(),
-        TakeScreenshotTool.create(sessionManager),
-        RunTool.create(sessionManager),
-        InspectScreenTool.create(sessionManager),
+        ListDevicesTool.create(engine),
+        TakeScreenshotTool.create(engine),
+        RunTool.create(engine),
+        InspectScreenTool.create(engine),
         CheatSheetTool.create(),
     ).withViewerHint(viewerUrl) + listOf(
         OpenMaestroViewerTool.create(viewerUrl),
-        ListCloudDevicesTool.create(),
-        RunOnCloudTool.create(),
-        GetCloudRunStatusTool.create(),
-        DescribeCloudRunTool.create(),
-    ))
+    ) + CloudTools.create(engine))
 
     val transport = StdioServerTransport(
         System.`in`.asSource().buffered(),
@@ -108,14 +110,10 @@ fun runMaestroMcpServer(viewerUrl: String? = null) {
 
     System.err.println("MCP Server: Started. Waiting for messages. Working directory: ${WorkingDirectory.baseDir}")
 
-    try {
-        runBlocking {
-            val session = server.createSession(transport)
-            val done = Job()
-            session.onClose { done.complete() }
-            done.join()
-        }
-    } finally {
-        sessionManager.close()
+    runBlocking {
+        val session = server.createSession(transport)
+        val done = Job()
+        session.onClose { done.complete() }
+        done.join()
     }
 }

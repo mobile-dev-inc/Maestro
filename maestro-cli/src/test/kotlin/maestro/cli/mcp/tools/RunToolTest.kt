@@ -6,12 +6,11 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.addJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import maestro.cli.mcp.McpMaestroSessionManager
+import maestro.cli.engine.EngineApi
 import org.junit.jupiter.api.Test
 
 class RunToolTest {
@@ -163,7 +162,7 @@ class RunToolTest {
     fun `handle returns error result when args are invalid`() {
         val result = RunTool.handle(
             CallToolRequest(CallToolRequestParams(name = "run", arguments = buildArgs { put("yaml", "- tapOn: x") })),
-            McpMaestroSessionManager(),
+            EngineApi { error("invalid arguments must not reach the engine") },
         )
 
         assertThat(result.isError).isTrue()

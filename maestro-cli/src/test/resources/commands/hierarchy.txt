@@ -1,0 +1,18 @@
+Usage: maestro hierarchy [-h] [--compact] [--[no-]ansi] [--[no-]reinstall-driver]
+Print out the view hierarchy of the connected device
+      --compact   Output in CSV format with element_num,depth,attributes,parent_num columns
+  -h, --help      Display help message
+      --[no-]ansi, --[no-]color
+                  Enable / disable colors and ansi output
+      --[no-]reinstall-driver
+                  Reinstalls driver before running the test. On iOS, reinstalls xctestrunner driver. On Android, reinstalls both driver and server apps. Set to
+                    false to skip reinstallation.
+---
+command hierarchy
+option --android-webview-hierarchy  arity=1  type=String  hidden
+option --apple-team-id  arity=1  type=String  hidden
+option --compact  arity=0  type=boolean
+option --device-index  arity=1  type=Integer  hidden
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+option --reinstall-driver  arity=0  type=boolean  negatable  default=true  fallback=true

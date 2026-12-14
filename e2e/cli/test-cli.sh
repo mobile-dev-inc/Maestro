@@ -53,6 +53,14 @@ check "maestro bugreport gives instruction" \
 check "maestro record still accepts --local" \
   "maestro record --local does-not-exist.yaml" includes "File not found: does-not-exist.yaml"
 
+# The maestro command is a start script in front of a JVM. These check that what goes in and what comes
+# out are passed through as they are.
+check "maestro passes an argument with a space in it through whole" \
+  "maestro record --local 'does not exist.yaml'" includes "File not found: does not exist.yaml"
+
+check "maestro exits with the exit code of the command" \
+  "maestro record --local does-not-exist.yaml; echo \"exit code \$?\"" includes "exit code 2"
+
 echo ""
 echo "$PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

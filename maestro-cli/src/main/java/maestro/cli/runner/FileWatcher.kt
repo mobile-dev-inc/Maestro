@@ -6,11 +6,13 @@ import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchKey
 import kotlin.io.path.absolute
 
-class FileWatcher {
+/** Waits for a file to change, by watching the folders the files are in. */
+internal class FileWatcher {
 
     private val watchService = FileSystems.getDefault().newWatchService()
     private val watchKeys = mutableSetOf<WatchKey>()
 
+    /** Returns once one of [files] has been written, made or deleted. */
     fun waitForChange(files: Iterable<Path>) {
         watchKeys.forEach(WatchKey::cancel)
         watchKeys.clear()

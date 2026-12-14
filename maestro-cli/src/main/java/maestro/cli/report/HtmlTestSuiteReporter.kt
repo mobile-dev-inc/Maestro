@@ -141,7 +141,7 @@ class HtmlTestSuiteReporter(
                                                         +"File Name: ${flow.fileName}"
                                                         br {}
                                                     }
-                                                    
+
                                                     // Display tags if present
                                                     if (!flow.tags.isNullOrEmpty()) {
                                                         +"Tags: "
@@ -153,7 +153,7 @@ class HtmlTestSuiteReporter(
                                                         br {}
                                                     }
                                                 }
-                                                
+
                                                 val runId = flow.cloudRunId
                                                 val runUrl = flow.cloudRunUrl
                                                 if (runId != null && runUrl != null) {
@@ -189,7 +189,7 @@ class HtmlTestSuiteReporter(
                                                         }
                                                     }
                                                 }
-                                                
+
                                                 if (flow.failure != null) {
                                                     p(classes = "card-text text-danger") {
                                                         +flow.failure.message

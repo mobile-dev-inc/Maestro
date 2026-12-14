@@ -2,10 +2,9 @@ package maestro.cli.mcp.tools
 
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
-import maestro.cli.mcp.McpMaestroSessionManager
-import okio.Buffer
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
 import java.util.Base64
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -21,7 +20,7 @@ object TakeScreenshotTool {
     private const val MAX_IMAGE_DIMENSION = 2000
     private const val JPEG_QUALITY = 0.9f
 
-    internal fun create(sessionManager: McpMaestroSessionManager): RegisteredTool {
+    internal fun create(engine: EngineApi): RegisteredTool {
         return RegisteredTool(
             Tool(
                 name = "take_screenshot",
@@ -47,57 +46,17 @@ object TakeScreenshotTool {
                     )
                 }
 
-                val result = sessionManager.withSession(
-                    deviceId = deviceId,
-                ) { session ->
-                    val buffer = Buffer()
-                    runBlocking { session.maestro.takeScreenshot(buffer, true) }
-                    val pngBytes = buffer.readByteArray()
-
-                    // Convert PNG to JPEG, downscaling so the longest side stays within
-                    // MAX_IMAGE_DIMENSION. Drawing onto an RGB canvas applies the scale and
-                    // flattens any alpha channel, which JPEG cannot represent.
-                    val pngImage = ImageIO.read(ByteArrayInputStream(pngBytes))
-                        ?: error("Failed to decode screenshot image")
-
-                    val longestSide = maxOf(pngImage.width, pngImage.height)
-                    val scale = if (longestSide > MAX_IMAGE_DIMENSION) {
-                        MAX_IMAGE_DIMENSION.toDouble() / longestSide
-                    } else {
-                        1.0
-                    }
-                    val targetWidth = (pngImage.width * scale).toInt().coerceAtLeast(1)
-                    val targetHeight = (pngImage.height * scale).toInt().coerceAtLeast(1)
-
-                    val jpegImage = BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_RGB)
-                    val graphics = jpegImage.createGraphics()
-                    graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
-                    graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
-                    graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                    graphics.drawImage(pngImage, 0, 0, targetWidth, targetHeight, null)
-                    graphics.dispose()
-
-                    val jpegOutput = ByteArrayOutputStream()
-                    val writer = ImageIO.getImageWritersByFormatName("JPEG").next()
-                    val params = writer.defaultWriteParam.apply {
-                        compressionMode = ImageWriteParam.MODE_EXPLICIT
-                        compressionQuality = JPEG_QUALITY
-                    }
-                    ImageIO.createImageOutputStream(jpegOutput).use { imageOutputStream ->
-                        writer.output = imageOutputStream
-                        writer.write(null, IIOImage(jpegImage, null, null), params)
-                    }
-                    writer.dispose()
-
-                    Base64.getEncoder().encodeToString(jpegOutput.toByteArray())
-                }
+                val screenshot = engine.call("screenshot", buildJsonObject { put("device", deviceId) })
+                val image = Base64.getDecoder().decode(screenshot.getValue("image").jsonPrimitive.content)
 
                 val imageContent = ImageContent(
-                    data = result,
+                    data = Base64.getEncoder().encodeToString(toJpeg(image)),
                     mimeType = "image/jpeg"
                 )
 
                 CallToolResult(content = listOf(imageContent))
+            } catch (e: EngineApiException) {
+                errorResult(e.message.orEmpty())
             } catch (e: Exception) {
                 CallToolResult(
                     content = listOf(TextContent("Failed to take screenshot: ${e::class.simpleName}: ${e.message}")),
@@ -105,5 +64,45 @@ object TakeScreenshotTool {
                 )
             }
         }
+    }
+
+    /** The screenshot as the tool returns it: a JPEG no larger than a vision model accepts. */
+    internal fun toJpeg(pngBytes: ByteArray): ByteArray {
+        // Convert PNG to JPEG, downscaling so the longest side stays within
+        // MAX_IMAGE_DIMENSION. Drawing onto an RGB canvas applies the scale and
+        // flattens any alpha channel, which JPEG cannot represent.
+        val pngImage = ImageIO.read(ByteArrayInputStream(pngBytes))
+            ?: error("Failed to decode screenshot image")
+
+        val longestSide = maxOf(pngImage.width, pngImage.height)
+        val scale = if (longestSide > MAX_IMAGE_DIMENSION) {
+            MAX_IMAGE_DIMENSION.toDouble() / longestSide
+        } else {
+            1.0
+        }
+        val targetWidth = (pngImage.width * scale).toInt().coerceAtLeast(1)
+        val targetHeight = (pngImage.height * scale).toInt().coerceAtLeast(1)
+
+        val jpegImage = BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_RGB)
+        val graphics = jpegImage.createGraphics()
+        graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC)
+        graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+        graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        graphics.drawImage(pngImage, 0, 0, targetWidth, targetHeight, null)
+        graphics.dispose()
+
+        val jpegOutput = ByteArrayOutputStream()
+        val writer = ImageIO.getImageWritersByFormatName("JPEG").next()
+        val params = writer.defaultWriteParam.apply {
+            compressionMode = ImageWriteParam.MODE_EXPLICIT
+            compressionQuality = JPEG_QUALITY
+        }
+        ImageIO.createImageOutputStream(jpegOutput).use { imageOutputStream ->
+            writer.output = imageOutputStream
+            writer.write(null, IIOImage(jpegImage, null, null), params)
+        }
+        writer.dispose()
+
+        return jpegOutput.toByteArray()
     }
 }

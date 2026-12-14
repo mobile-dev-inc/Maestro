@@ -1,0 +1,14 @@
+Usage: maestro query [-h] [--[no-]ansi] [id=<id>] [text=<text>]
+Find elements in the view hierarchy of the connected device
+  -h, --help        Display help message
+  id=<id>
+      --[no-]ansi, --[no-]color
+                    Enable / disable colors and ansi output
+      text=<text>
+---
+command query  hidden
+option --apple-team-id  arity=1  type=String  hidden
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable
+option id  arity=1  type=String
+option text  arity=1  type=String

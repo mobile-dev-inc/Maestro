@@ -1,17 +1,10 @@
 package maestro.cli.command
 
-import maestro.auth.ApiKey
-import maestro.cli.DisableAnsiMixin
-import maestro.cli.ShowHelpMixin
 import maestro.cli.api.ApiClient
 import maestro.cli.auth.Auth
-import maestro.cli.util.PrintUtils.message
 import picocli.CommandLine
-import java.util.concurrent.Callable
-import kotlin.io.path.absolutePathString
-import maestro.cli.report.TestDebugReporter
-import maestro.debuglog.LogConfig
 import picocli.CommandLine.Option
+import java.util.concurrent.Callable
 
 @CommandLine.Command(
     name = "login",
@@ -19,7 +12,7 @@ import picocli.CommandLine.Option
         "Log into Maestro Cloud"
     ]
 )
-class LoginCommand : Callable<Int> {
+internal class LoginCommand : Callable<Int> {
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -28,15 +21,10 @@ class LoginCommand : Callable<Int> {
     var showHelpMixin: ShowHelpMixin? = null
 
     @Option(names = ["--api-url", "--apiUrl"], description = ["API base URL"])
-    private var apiUrl: String = "https://api.copilot.mobile.dev"
-
-    private val auth by lazy {
-        Auth(ApiClient(apiUrl))
-    }
+    var apiUrl: String = "https://api.copilot.mobile.dev"
 
     override fun call(): Int {
-        LogConfig.configure(logFileName = null, printToConsole = false) // Disable all logs from Login
-        auth.triggerSignInFlow()
+        Auth(ApiClient(apiUrl)).triggerSignInFlow()
 
         return 0
     }

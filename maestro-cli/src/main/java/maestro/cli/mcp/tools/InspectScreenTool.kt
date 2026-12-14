@@ -3,11 +3,10 @@ package maestro.cli.mcp.tools
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import kotlinx.serialization.json.*
-import maestro.cli.mcp.McpMaestroSessionManager
-import kotlinx.coroutines.runBlocking
+import maestro.cli.engine.EngineApi
 
 object InspectScreenTool {
-    internal fun create(sessionManager: McpMaestroSessionManager): RegisteredTool {
+    internal fun create(engine: EngineApi): RegisteredTool {
         return RegisteredTool(
             Tool(
                 name = "inspect_screen",
@@ -48,20 +47,12 @@ object InspectScreenTool {
                     )
                 }
 
-                val result = sessionManager.withSession(
-                    deviceId = deviceId,
-                ) { session ->
-                    val maestro = session.maestro
-                    val viewHierarchy = runBlocking { maestro.viewHierarchy() }
-                    ViewHierarchyFormatters.extractCompactJsonOutput(viewHierarchy.root, session.platform)
-                }
+                // The hierarchy comes as the engine words it for an agent, and is passed on as it is.
+                val result = engine.call("hierarchy", buildJsonObject { put("device", deviceId) })
 
-                CallToolResult(content = listOf(TextContent(result)))
+                CallToolResult(content = listOf(TextContent(result.getValue("hierarchy").jsonPrimitive.content)))
             } catch (e: Exception) {
-                CallToolResult(
-                    content = listOf(TextContent("Failed to inspect screen: ${e.message}")),
-                    isError = true
-                )
+                errorResult("Failed to inspect screen: ${e.message}")
             }
         }
     }

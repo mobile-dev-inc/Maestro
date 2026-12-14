@@ -1,8 +1,6 @@
 package maestro.cli.command
 
 import kotlinx.coroutines.runBlocking
-import maestro.cli.DisableAnsiMixin
-import maestro.cli.ShowHelpMixin
 import maestro.cli.util.FileDownloader
 import maestro.cli.util.PrintUtils.err
 import maestro.cli.util.PrintUtils.message
@@ -20,7 +18,7 @@ import java.util.concurrent.Callable
         "Download sample apps and flows for trying out maestro without setting up your own app"
     ]
 )
-class DownloadSamplesCommand : Callable<Int> {
+internal class DownloadSamplesCommand : Callable<Int> {
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null

@@ -1,0 +1,13 @@
+Usage: maestro mcp [--no-viewer] [--viewer-port=<viewerPort>] [--working-dir=<workingDir>]
+Starts the Maestro MCP server, exposing Maestro device and automation commands as Model Context Protocol (MCP) tools over STDIO for LLM agents and automation
+clients.
+      --no-viewer   Do not start the Maestro Viewer HTTP server.
+      --viewer-port=<viewerPort>
+                    Port for the Maestro Viewer HTTP server. Defaults to a free local port.
+      --working-dir=<workingDir>
+                    Base working directory for resolving files
+---
+command mcp
+option --no-viewer  arity=0  type=boolean
+option --viewer-port  arity=1  type=Integer
+option --working-dir  arity=1  type=File

@@ -19,21 +19,6 @@ import java.nio.file.attribute.PosixFilePermission
  */
 object Unpacker {
 
-    fun unpack(
-        jarPath: String,
-        target: File,
-    ) {
-        Unpacker::class.java.classLoader.getResource(jarPath)?.let { resource ->
-            if (target.exists()) {
-                if (sameContents(resource, target)) {
-                    return
-                }
-            }
-
-            target.writeBytes(resource.readBytes())
-        }
-    }
-
     /**
      * Unpack every classpath resource under [classpathPrefix] into [targetDir], preserving
      * the relative directory layout. Files whose path relative to [classpathPrefix] is in
@@ -106,10 +91,6 @@ object Unpacker {
 
     private fun applyPermissions(file: File, isExecutable: Boolean) {
         if (isExecutable) grantBinaryPermissions(file) else grantDataPermissions(file)
-    }
-
-    private fun sameContents(resource: URL, target: File): Boolean {
-        return resource.openStream().use { sameContents(it, target) }
     }
 
     private fun sameContents(resource: InputStream, target: File): Boolean {

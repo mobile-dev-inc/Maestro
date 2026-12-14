@@ -3,14 +3,6 @@ package maestro.cli.util
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 
-fun isPortAvailable(port: Int): Boolean {
-    return try {
-        ServerSocket(port).use { true }
-    } catch (e: Exception) {
-        false
-    }
-}
-
 /**
  * Picks a free TCP port, optionally probing on a specific [host]. The host-bound probe matters when
  * the caller will bind to a specific interface (e.g. `127.0.0.1`): a default `ServerSocket(0)` probe

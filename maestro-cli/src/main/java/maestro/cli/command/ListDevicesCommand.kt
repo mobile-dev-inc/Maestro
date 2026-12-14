@@ -1,41 +1,35 @@
 package maestro.cli.command
 
-import maestro.cli.App
 import maestro.cli.CliError
-import maestro.cli.ShowHelpMixin
-import maestro.cli.report.TestDebugReporter
+import maestro.cli.cloud.Platform
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApiException
+import maestro.cli.engine.EngineDevice
 import maestro.cli.util.PrintUtils
 import maestro.cli.view.bold
 import maestro.cli.view.cyan
 import maestro.cli.view.faint
-import maestro.device.Device
-import maestro.device.DeviceService
-import maestro.device.Platform
 import picocli.CommandLine
 import java.util.concurrent.Callable
 
+/** `list-devices`: the devices the engine finds on this machine, by platform and by kind of device. */
 @CommandLine.Command(
     name = "list-devices",
     description = ["List local devices available, grouped by platform"],
 )
-class ListDevicesCommand : Callable<Int> {
+internal class ListDevicesCommand(private val engine: Engine) : Callable<Int> {
 
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
-
-    // A `val` would compile to a final field; picocli writes this field reflectively.
-    @CommandLine.ParentCommand
-    private var parent: App? = null
 
     @CommandLine.Option(
         names = ["--platform"],
         description = ["Filter by platform: android, ios, web"],
     )
-    private var platform: String? = null
+    var platform: String? = null
 
     override fun call(): Int {
-        TestDebugReporter.install(null, printToConsole = parent?.verbose == true)
-
         val platformFilter = platform?.let { input ->
             Platform.fromString(input)
         }
@@ -46,9 +40,13 @@ class ListDevicesCommand : Callable<Int> {
         PrintUtils.info("Local Devices", bold = true)
         println("─".repeat(SEPARATOR_WIDTH))
 
-        val devices = DeviceService.listDevices(includeWeb = true)
+        val devices = try {
+            EngineApi(engine).use { engineApi -> EngineDevice.list(engineApi) }
+        } catch (e: EngineApiException) {
+            throw CliError(e.message.orEmpty())
+        }
         val platforms = if (platformFilter != null) listOf(platformFilter) else Platform.entries
-        val sections = platforms.map { p -> p to devices.filter { it.platform == p }.groupedByModel() }
+        val sections = platforms.map { p -> p to devices.filter { it.platform.equals(p.name, ignoreCase = true) }.groupedByModel() }
             .filter { it.second.isNotEmpty() }
 
         if (sections.isEmpty()) {
@@ -69,13 +67,13 @@ class ListDevicesCommand : Callable<Int> {
         val osList: List<String>,
     )
 
-    private fun List<Device>.groupedByModel(): List<DeviceGroup> {
+    private fun List<EngineDevice>.groupedByModel(): List<DeviceGroup> {
         val groups = LinkedHashMap<String, MutableList<String>>()
         for (device in this) {
-            if (device.deviceSpec.model.isEmpty()) continue
-            val osList = groups.getOrPut(device.deviceSpec.model) { mutableListOf() }
-            if (device.deviceSpec.os.isNotEmpty() && device.deviceSpec.os !in osList) {
-                osList.add(device.deviceSpec.os)
+            if (device.model.isEmpty()) continue
+            val osList = groups.getOrPut(device.model) { mutableListOf() }
+            if (device.os.isNotEmpty() && device.os !in osList) {
+                osList.add(device.os)
             }
         }
         return groups.map { (model, osList) -> DeviceGroup(model, osList) }

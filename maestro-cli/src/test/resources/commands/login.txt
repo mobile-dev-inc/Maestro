@@ -1,0 +1,12 @@
+Usage: maestro login [-h] [--[no-]ansi] [--apiUrl=<apiUrl>]
+Log into Maestro Cloud
+      --apiUrl, --api-url=<apiUrl>
+               API base URL
+  -h, --help   Display help message
+      --[no-]ansi, --[no-]color
+               Enable / disable colors and ansi output
+---
+command login
+option --apiUrl, --api-url  arity=1  type=String
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable

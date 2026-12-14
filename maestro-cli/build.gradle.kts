@@ -1,21 +1,19 @@
 import org.jreleaser.model.Active.ALWAYS
+import org.gradle.language.jvm.tasks.ProcessResources
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 import org.jreleaser.model.Stereotype
-import org.gradle.language.jvm.tasks.ProcessResources
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.Properties
 
 @Suppress("DSL_SCOPE_VIOLATION")
 plugins {
     application
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.jreleaser)
-    alias(libs.plugins.kotlin.serialization)
 }
 
 group = "dev.mobile"
@@ -24,204 +22,105 @@ val CLI_VERSION: String by project
 
 application {
     applicationName = "maestro"
-    mainClass.set("maestro.cli.AppKt")
-    // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading
-    // their native library. Only takes effect for the generated bin/maestro launcher scripts
-    // (i.e. Homebrew, the install.sh distribution zip, and the documented Dockerfile that adds
-    // /opt/maestro/bin to PATH). Anyone launching the jars with `java` directly will still see
-    // the warning on Java 24+ unless they pass --enable-native-access=ALL-UNNAMED themselves;
-    // behaviour is otherwise unaffected.
+    mainClass.set("maestro.cli.MainKt")
+    // Suppresses the Java 24+ "restricted method" warning that Jansi/jline trip when loading their native
+    // library, which the client does to find out whether it is writing to a terminal.
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
-tasks.named<Jar>("jar") {
-    manifest {
-        attributes["Main-Class"] = "maestro.cli.AppKt"
-    }
-    // Include the driver source directly
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**",
-        )
-    }
+// The Maestro 2 engine: its jars and the manifest that says how to start it, built by `maestro-engine-2`. The
+// client does not link against it. It ships the directory and starts the engine as a JVM of its own.
+val engine2 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
 }
 
-tasks.named<JavaExec>("run") {
-    standardInput = System.`in`
-    workingDir = rootDir
-}
-
-/** The source that was used to create JvmVersion is here. It was compiled with JDK 1.1
- * on a Windows 32 bit machine using https://www.oracle.com/java/technologies/java-archive-downloads-javase11-downloads.html
- * with a META-INF/MANIFEST.MF of Main-Class: JvmVersion for the jvm-version.jar
- *
- * import java.util.StringTokenizer;
- *
- * class JvmVersion {
- *     public static void main(String[] args) {
- *         try {
- *             String javaVersion = System.getProperty("java.version");
- * 			StringTokenizer tokenizer = new StringTokenizer(javaVersion, ".");
- * 			String[] split = new String[tokenizer.countTokens()];
- * 			int count = 0;
- * 			while (tokenizer.hasMoreTokens()) {
- * 				split[count] = tokenizer.nextToken();
- * 				count++;
- * 			}
- *             if (javaVersion.startsWith("1.")) {
- *                 String version = split[1];
- *                 if (Integer.parseInt(version) >= 1 && Integer.parseInt(version) <= 8) {
- *                     System.out.println(version);
- *                     System.exit(0);
- *                 } else {
- * 					String base = "Expected a JVM version of 1.0 through to 1.8 for legacy JVM versioning. Instead got ";
- *                     String output = base.concat(version);
- *                     System.out.println(output);
- *                     System.exit(1);
- *                 }
- *             } else {
- *                 String version = split[0];
- *                 if (Integer.parseInt(version) >= 9) {
- *                     System.out.println(version);
- *                     System.exit(0);
- *                 } else {
- * 					String base = "Expected a JVM version of 9 or greater for new JVM versioning. Instead got ";
- * 					String output = base.concat(version);
- * 					System.out.println(output);
- *                     System.exit(1);
- *                 }
- *             }
- *         } catch (Exception e) {
- *             System.err.println(e.getMessage());
- *             System.exit(1);
- *         }
- *     }
- * }
- *
- */
-
-fun windowsMinimumJavaText(minimumJavaVersion: String): String = """
-set JAVA_VERSION=0
-for /f "tokens=*" %%g in ('cmd /c ""%JAVA_EXE%" -classpath "%APP_HOME%\bin\*" JvmVersion"') do (
-  set JAVA_VERSION=%%g
-)
-
-if %JAVA_VERSION% LSS $minimumJavaVersion (
-  echo.
-  echo ERROR: Java $minimumJavaVersion or higher is required.
-  echo.
-  echo Please update Java, then try again.
-  echo To check your Java version, run: java -version
-  echo.
-  echo See https://maestro.dev/blog/introducing-maestro-2-0-0 for more details.
-  goto fail
-)
-""".trimIndent().replace("\n", "\r\n")
-
-fun unixMinimumJavaText(minimumJavaVersion: String): String = """
-JAVA_VERSION=$( "${'$'}JAVACMD" -classpath "${'$'}APP_HOME"/bin/*.jar JvmVersion )
-if [ "${'$'}JAVA_VERSION" -lt $minimumJavaVersion ]; then
-  die "ERROR: Java $minimumJavaVersion or higher is required.
-
-Please update Java, then try again.
-To check your Java version, run: java -version
-
-See https://maestro.dev/blog/introducing-maestro-2-0-0 for more details."
-fi
-""".trimIndent()
-
-tasks.named<CreateStartScripts>("startScripts") {
-    doNotTrackState("classpath uses a JVM wildcard glob that cannot be statted on Windows")
-    classpath = files("${layout.buildDirectory.get().asFile}/libs/*")
-    doLast {
-        val minimumJavaVersion = "17"
-        val unixExec = "exec \"\$JAVACMD\" \"$@\""
-
-        val currentUnix = unixScript.readText()
-        val replacedUnix = currentUnix.replaceFirst(unixExec,
-            unixMinimumJavaText(minimumJavaVersion) + "\n\n" + unixExec)
-        unixScript.writeText(replacedUnix)
-
-        val currentWindows = windowsScript.readText()
-        val windowsExec = "@rem Execute maestro"
-        val replacedWindows = currentWindows.replaceFirst(windowsExec,
-            windowsMinimumJavaText(minimumJavaVersion) + "\r\n\r\n" + windowsExec)
-        windowsScript.writeText(replacedWindows)
-
-        val path = project.projectDir.toPath().resolve("jvm-version.jar")
-
-        copy {
-            from(path)
-            into(outputDir)
-        }
-    }
-}
-
+// What the client's own commands need, and what it does around every command: analytics, and the check for
+// a newer Maestro. There is no engine code here: for work on devices the client asks an engine, through its API.
 dependencies {
-    implementation(project(path = ":maestro-utils"))
-    annotationProcessor(libs.picocli.codegen)
+    engine2(project(path = ":maestro-engine-2", configuration = "engine"))
 
-    implementation(project(":maestro-orchestra"))
-    implementation(project(":maestro-client"))
-    implementation(project(":maestro-ios"))
-    implementation(project(":maestro-ios-driver"))
-    implementation(libs.apk.parser)
-    implementation(libs.dd.plist)
-    implementation(libs.posthog)
-    implementation(libs.dadb)
+    implementation(project(":maestro-utils"))
+    annotationProcessor(libs.picocli.codegen)
     implementation(libs.picocli)
-    implementation(libs.jackson.core.databind)
-    implementation(libs.jackson.module.kotlin)
-    implementation(libs.jackson.dataformat.yaml)
-    implementation(libs.jackson.dataformat.xml)
-    implementation(libs.jackson.datatype.jsr310)
-    implementation(libs.jansi)
-    implementation(libs.jansinative)
-    implementation(libs.jcodec)
-    implementation(libs.jcodec.awt)
-    implementation(libs.square.okhttp)
-    implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.netty)
-    implementation(platform(libs.netty.bom))
-    implementation(libs.ktor.server.cors)
-    implementation(libs.ktor.server.status.pages)
-    implementation(libs.compress4j)
-    implementation(libs.commons.codec)
     implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.html)
-    implementation(libs.skiko.macos.arm64)
-    implementation(libs.skiko.macos.x64)
-    implementation(libs.skiko.linux.arm64)
-    implementation(libs.skiko.linux.x64)
-    implementation(libs.skiko.windows.arm64)
-    implementation(libs.skiko.windows.x64)
     implementation(libs.kotlinx.serialization.json)
     implementation("org.jetbrains.kotlinx:kotlinx-io-core:0.2.0")
     implementation(libs.mcp.kotlin.sdk) {
         exclude(group = "org.slf4j", module = "slf4j-simple")
         exclude(group = "io.ktor")
     }
-    implementation(libs.logging.sl4j)
-    implementation(libs.logging.api)
-    implementation(libs.logging.layout.template)
-    implementation(libs.log4j.core)
+    implementation(libs.jackson.module.kotlin)
+    implementation(libs.jackson.dataformat.xml)
+    implementation(libs.jackson.datatype.jsr310)
+    implementation(libs.posthog)
+    implementation(libs.jansi)
+    implementation(libs.jansinative)
+    implementation(libs.ktor.server.core)
+    implementation(libs.ktor.server.netty)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.client.cio)
+    implementation(platform(libs.netty.bom))
+    implementation(libs.square.okhttp)
+    implementation(libs.commons.codec)
+    implementation(libs.compress4j)
+    implementation(libs.apk.parser)
+    implementation(libs.dd.plist)
+    implementation(libs.appdirs)
+    implementation(libs.kotlinx.html)
     implementation(libs.mordant)
+    implementation(libs.image.comparison)
+    // What `maestro record` makes its video with.
+    implementation(libs.jcodec)
+    implementation(libs.jcodec.awt)
+    implementation(libs.skiko.macos.arm64)
+    implementation(libs.skiko.macos.x64)
+    implementation(libs.skiko.linux.arm64)
+    implementation(libs.skiko.linux.x64)
+    implementation(libs.skiko.windows.arm64)
+    implementation(libs.skiko.windows.x64)
+    // The MCP SDK and Ktor log through SLF4J. Nothing they log is for the MCP client to read.
+    runtimeOnly(libs.slf4j.nop)
+    constraints {
+        // The client used to share a classpath with the engine, whose libraries ask for newer versions of these
+        // than the client's own do. It keeps the versions it has been released with.
+        implementation("org.jetbrains.kotlin:kotlin-reflect:1.9.20")
+        implementation("com.google.code.gson:gson:2.13.2")
+        implementation("org.jetbrains:annotations:26.1.0")
+    }
 
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
-    testImplementation(libs.mockk)
     testImplementation(libs.google.truth)
-    testImplementation(libs.system.stubs.jupiter)
+    testImplementation(libs.mockk)
     testImplementation(libs.square.mock.server)
 }
 
-tasks.named<Test>("test") {
-    useJUnitPlatform()
+// What `maestro --version` prints: the version of this distribution.
+val versionProperties by tasks.registering {
+    val version = CLI_VERSION
+    val dir = layout.buildDirectory.dir("generated/version")
+    inputs.property("version", version)
+    outputs.dir(dir)
+    doLast {
+        dir.get().file("version.properties").asFile.writeText("version=$version\n")
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(versionProperties)
+    }
+}
+
+distributions {
+    main {
+        contents {
+            into("lib/maestro-engine-2") {
+                from(engine2)
+            }
+        }
+    }
 }
 
 val mcpViewerDir = layout.projectDirectory.dir("mcp-viewer")
@@ -330,6 +229,130 @@ tasks.named<ProcessResources>("processResources") {
     }
 }
 
+tasks.named<JavaExec>("run") {
+    standardInput = System.`in`
+    workingDir = rootDir
+    // Run from the build tree, the client has no installation to find the engine in.
+    inputs.files(engine2)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dmaestro.engine2.dir=${engine2.singleFile}") })
+}
+
+/** The source that was used to create JvmVersion is here. It was compiled with JDK 1.1
+ * on a Windows 32 bit machine using https://www.oracle.com/java/technologies/java-archive-downloads-javase11-downloads.html
+ * with a META-INF/MANIFEST.MF of Main-Class: JvmVersion for the jvm-version.jar
+ *
+ * import java.util.StringTokenizer;
+ *
+ * class JvmVersion {
+ *     public static void main(String[] args) {
+ *         try {
+ *             String javaVersion = System.getProperty("java.version");
+ * 			StringTokenizer tokenizer = new StringTokenizer(javaVersion, ".");
+ * 			String[] split = new String[tokenizer.countTokens()];
+ * 			int count = 0;
+ * 			while (tokenizer.hasMoreTokens()) {
+ * 				split[count] = tokenizer.nextToken();
+ * 				count++;
+ * 			}
+ *             if (javaVersion.startsWith("1.")) {
+ *                 String version = split[1];
+ *                 if (Integer.parseInt(version) >= 1 && Integer.parseInt(version) <= 8) {
+ *                     System.out.println(version);
+ *                     System.exit(0);
+ *                 } else {
+ * 					String base = "Expected a JVM version of 1.0 through to 1.8 for legacy JVM versioning. Instead got ";
+ *                     String output = base.concat(version);
+ *                     System.out.println(output);
+ *                     System.exit(1);
+ *                 }
+ *             } else {
+ *                 String version = split[0];
+ *                 if (Integer.parseInt(version) >= 9) {
+ *                     System.out.println(version);
+ *                     System.exit(0);
+ *                 } else {
+ * 					String base = "Expected a JVM version of 9 or greater for new JVM versioning. Instead got ";
+ * 					String output = base.concat(version);
+ * 					System.out.println(output);
+ *                     System.exit(1);
+ *                 }
+ *             }
+ *         } catch (Exception e) {
+ *             System.err.println(e.getMessage());
+ *             System.exit(1);
+ *         }
+ *     }
+ * }
+ *
+ */
+
+fun windowsMinimumJavaText(minimumJavaVersion: String): String = """
+set JAVA_VERSION=0
+for /f "tokens=*" %%g in ('cmd /c ""%JAVA_EXE%" -classpath "%APP_HOME%\bin\*" JvmVersion"') do (
+  set JAVA_VERSION=%%g
+)
+
+if %JAVA_VERSION% LSS $minimumJavaVersion (
+  echo.
+  echo ERROR: Java $minimumJavaVersion or higher is required.
+  echo.
+  echo Please update Java, then try again.
+  echo To check your Java version, run: java -version
+  echo.
+  echo See https://maestro.dev/blog/introducing-maestro-2-0-0 for more details.
+  goto fail
+)
+""".trimIndent().replace("\n", "\r\n")
+
+fun unixMinimumJavaText(minimumJavaVersion: String): String = """
+JAVA_VERSION=$( "${'$'}JAVACMD" -classpath "${'$'}APP_HOME"/bin/*.jar JvmVersion )
+if [ "${'$'}JAVA_VERSION" -lt $minimumJavaVersion ]; then
+  die "ERROR: Java $minimumJavaVersion or higher is required.
+
+Please update Java, then try again.
+To check your Java version, run: java -version
+
+See https://maestro.dev/blog/introducing-maestro-2-0-0 for more details."
+fi
+""".trimIndent()
+
+/** Replaces each of [edits] once, and fails the build if a Gradle upgrade has changed the text it expects. */
+fun File.edit(vararg edits: Pair<String, String>) {
+    writeText(edits.fold(readText()) { script, (old, new) ->
+        check(old in script) { "$name: the generated start script no longer contains: $old" }
+        script.replaceFirst(old, new)
+    })
+}
+
+tasks.named<CreateStartScripts>("startScripts") {
+    doNotTrackState("classpath uses a JVM wildcard glob that cannot be statted on Windows")
+    classpath = files("${layout.buildDirectory.get().asFile}/libs/*")
+    doLast {
+        val minimumJavaVersion = "17"
+        val unixExec = "exec \"\$JAVACMD\" \"$@\""
+        val windowsExec = "@rem Execute maestro"
+
+        // JAVA_OPTS and MAESTRO_OPTS are for the engine. The client reads them and passes them on, and sets
+        // the system properties among them for itself (see JvmOptions.kt); applied whole to the client as
+        // well, a debugger port would be taken before the engine asks for it.
+        unixScript.edit(
+            "\"\$DEFAULT_JVM_OPTS \$JAVA_OPTS \$MAESTRO_OPTS\"" to "\"\$DEFAULT_JVM_OPTS\"",
+            unixExec to unixMinimumJavaText(minimumJavaVersion) + "\n\n" + unixExec,
+        )
+        windowsScript.edit(
+            "%DEFAULT_JVM_OPTS% %JAVA_OPTS% %MAESTRO_OPTS%" to "%DEFAULT_JVM_OPTS%",
+            windowsExec to windowsMinimumJavaText(minimumJavaVersion) + "\r\n\r\n" + windowsExec,
+        )
+
+        val path = project.projectDir.toPath().resolve("jvm-version.jar")
+
+        copy {
+            from(path)
+            into(outputDir)
+        }
+    }
+}
+
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -347,36 +370,14 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // No test sends analytics from the machine it runs on. One that checks what is sent starts a client of
+    // its own, without this, and points it at a stand-in.
     environment("MAESTRO_CLI_NO_ANALYTICS", "1")
-}
-
-tasks.create("createProperties") {
-    dependsOn("processResources")
-
-    doLast {
-        File("$buildDir/resources/main/version.properties").writer().use { w ->
-            val p = Properties()
-            p["version"] = CLI_VERSION
-            p.store(w, null)
-        }
-    }
-}
-
-tasks.register<Copy>("createTestResources") {
-    from("../maestro-ios-xctest-runner") {
-        into("driver/ios")
-        include(
-            "maestro-driver-ios/**",
-            "maestro-driver-iosUITests/**",
-            "maestro-driver-ios.xcodeproj/**"
-        )
-    }
-    into(layout.buildDirectory.dir("resources/test"))
-}
-
-tasks.named("classes") {
-    dependsOn("createTestResources")
-    dependsOn("createProperties")
+    // The engine this build ships, for the tests that run the client in front of it.
+    inputs.files(engine2)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dmaestro.engine2.dir=${engine2.singleFile}") })
+    // EngineConformanceTest checks more, or another engine, when it is asked to from outside: see there.
+    outputs.upToDateWhen { System.getenv().keys.none { it.startsWith("MAESTRO_CONFORMANCE_") } }
 }
 
 tasks.named<Zip>("distZip") {

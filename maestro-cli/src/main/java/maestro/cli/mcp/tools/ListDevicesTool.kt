@@ -3,10 +3,11 @@ package maestro.cli.mcp.tools
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import kotlinx.serialization.json.*
-import maestro.device.DeviceService
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineDevice
 
 object ListDevicesTool {
-    fun create(): RegisteredTool {
+    internal fun create(engine: EngineApi): RegisteredTool {
         return RegisteredTool(
             Tool(
                 name = "list_devices",
@@ -18,46 +19,24 @@ object ListDevicesTool {
             )
         ) { _ ->
             try {
-                val availableDevices = DeviceService.listAvailableForLaunchDevices(includeWeb = true)
-                val connectedDevices = DeviceService.listConnectedDevices()
-                
-                val allDevices = buildJsonArray {
-                    // Add connected devices
-                    connectedDevices.forEach { device ->
-                        addJsonObject {
-                            put("device_id", device.instanceId)
-                            put("name", device.description)
-                            put("platform", device.platform.name.lowercase())
-                            put("type", device.deviceType.name.lowercase())
-                            put("connected", true)
-                        }
-                    }
-                    
-                    // Add available devices that aren't already connected
-                    availableDevices.forEach { device ->
-                        val alreadyConnected = connectedDevices.any { it.instanceId == device.modelId }
-                        if (!alreadyConnected) {
+                // The engine's devices: the ones that are up, then the ones that can be started.
+                val devices = EngineDevice.list(engine)
+                val listed = buildJsonObject {
+                    putJsonArray("devices") {
+                        (devices.filter { it.connected } + devices.filterNot { it.connected }).forEach { device ->
                             addJsonObject {
-                                put("device_id", device.modelId)
-                                put("name", device.description)
-                                put("platform", device.platform.name.lowercase())
-                                put("type", device.deviceType.name.lowercase()) 
-                                put("connected", false)
+                                put("device_id", device.id)
+                                put("name", device.name)
+                                put("platform", device.platform)
+                                put("type", device.type)
+                                put("connected", device.connected)
                             }
                         }
                     }
                 }
-                
-                val result = buildJsonObject {
-                    put("devices", allDevices)
-                }
-                
-                CallToolResult(content = listOf(TextContent(result.toString())))
+                CallToolResult(content = listOf(TextContent(listed.toString())))
             } catch (e: Exception) {
-                CallToolResult(
-                    content = listOf(TextContent("Failed to list devices: ${e.message}")),
-                    isError = true
-                )
+                failureResult("Failed to list devices", e)
             }
         }
     }

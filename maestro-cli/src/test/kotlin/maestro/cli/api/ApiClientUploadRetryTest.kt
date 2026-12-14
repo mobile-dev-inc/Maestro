@@ -2,6 +2,7 @@ package maestro.cli.api
 
 import com.google.common.truth.Truth.assertThat
 import maestro.cli.CliError
+import maestro.cli.command.UploadPriority
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy

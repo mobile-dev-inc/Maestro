@@ -8,7 +8,6 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
-import maestro.auth.ApiKey
 import maestro.cli.api.ApiClient
 import maestro.cli.util.PrintUtils.err
 import maestro.cli.util.PrintUtils.info
@@ -61,10 +60,22 @@ private const val FAILURE_HTML = """
 </html>
 """
 
-class Auth(
-    private val apiClient: ApiClient
+/**
+ * Signing in to Maestro Cloud. The user signs in with their browser, which then calls a server started here
+ * for it, on this machine, with a code. The code is exchanged for the token, and the token is kept.
+ *
+ * [openBrowser] shows a page to the user, and says whether it could. [keepToken] is where the token goes.
+ */
+internal class Auth(
+    private val apiClient: ApiClient,
+    private val openBrowser: (url: String) -> Boolean = ::openInBrowser,
+    private val keepToken: (token: String) -> Unit = ApiKey::setToken,
 ) {
 
+    /**
+     * The token to call Maestro Cloud with: [apiKey] when there is one, else the token kept from signing in.
+     * With neither, the user is asked to sign in, unless [triggerSignIn] is false.
+     */
     fun getAuthToken(apiKey: String?, triggerSignIn: Boolean = true): String? {
         if (triggerSignIn) {
             return apiKey // Check for API key
@@ -75,7 +86,6 @@ class Auth(
             ?: ApiKey.getToken()
     }
 
-
     fun triggerSignInFlow(): String {
         val deferredToken = CompletableDeferred<String>()
 
@@ -85,9 +95,7 @@ class Auth(
         val authUrl = apiClient.getAuthUrl(port.toString())
         info("Your browser has been opened to visit:\n\n\t$authUrl")
 
-        if (Desktop.isDesktopSupported()) {
-            Desktop.getDesktop().browse(URI(authUrl))
-        } else {
+        if (!openBrowser(authUrl)) {
             err("Failed to open browser on this platform. Please open the above URL in your preferred browser.")
             throw UnsupportedOperationException("Failed to open browser automatically on this platform. Please open the above URL in your preferred browser.")
         }
@@ -96,7 +104,7 @@ class Auth(
             deferredToken.await()
         }
         server.stop(0, 0)
-        ApiKey.setToken(token)
+        keepToken(token)
         success("Authentication completed.")
         return token
     }
@@ -144,4 +152,12 @@ class Auth(
         }
     }
 
+}
+
+private fun openInBrowser(url: String): Boolean {
+    // Without this, macOS shows the JVM in the Dock for as long as it uses the desktop.
+    System.setProperty("apple.awt.UIElement", "true")
+    if (!Desktop.isDesktopSupported()) return false
+    Desktop.getDesktop().browse(URI(url))
+    return true
 }

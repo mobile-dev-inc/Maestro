@@ -33,11 +33,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import maestro.cli.Dependencies
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import maestro.cli.engine.EngineApi
 import maestro.cli.util.getFreePort
-import maestro.device.Device
-import maestro.device.DeviceService
-import maestro.device.Platform
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -68,10 +70,11 @@ internal enum class StreamDeviceType(@JsonValue val wire: String) {
             entries.firstOrNull { it.wire == value }
                 ?: throw IllegalArgumentException("Unknown StreamDeviceType: '$value'")
 
-        fun forConnected(device: Device.Connected): StreamDeviceType? = when {
-            device.platform == Platform.ANDROID && device.deviceType == Device.DeviceType.EMULATOR -> ANDROID
-            device.platform == Platform.ANDROID && device.deviceType == Device.DeviceType.REAL -> ANDROID_DEVICE
-            device.platform == Platform.IOS && device.deviceType == Device.DeviceType.SIMULATOR -> IOS
+        /** For a device as an engine lists it: its `platform` and `type`. */
+        fun forDevice(platform: String?, type: String?): StreamDeviceType? = when {
+            platform == "android" && type == "emulator" -> ANDROID
+            platform == "android" && type == "real" -> ANDROID_DEVICE
+            platform == "ios" && type == "simulator" -> IOS
             else -> null
         }
     }
@@ -105,7 +108,9 @@ internal class McpViewerServer private constructor(
             McpViewerServer::class.java.getResource("/mcp-viewer/index.html")?.readText()
                 ?: "<!doctype html><p>Viewer resource missing — build the CLI first.</p>"
 
-        fun start(port: Int? = null): McpViewerServer {
+        private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+        fun start(port: Int? = null, engine: EngineApi): McpViewerServer {
             val resolvedPort = port ?: getFreePort(host = "127.0.0.1")
             val mapper = jacksonObjectMapper()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -127,24 +132,38 @@ internal class McpViewerServer private constructor(
 
             suspend fun deviceStreamTargets(): List<DeviceStreamTarget> =
                 withContext(Dispatchers.IO) {
-                    DeviceService.listConnectedDevices()
+                    engine.call("devices").getValue("devices").jsonArray
                         .mapNotNull { device ->
-                            val type = StreamDeviceType.forConnected(device) ?: return@mapNotNull null
+                            device as JsonObject
+                            if ((device["connected"] as? JsonPrimitive)?.booleanOrNull != true) return@mapNotNull null
+                            val platform = device.string("platform") ?: return@mapNotNull null
+                            val type = StreamDeviceType.forDevice(platform, device.string("type")) ?: return@mapNotNull null
                             DeviceStreamTarget(
-                                platform = device.platform.name.lowercase(),
+                                platform = platform,
                                 deviceType = type,
-                                deviceId = device.instanceId,
+                                deviceId = device.string("device_id") ?: return@mapNotNull null,
                             )
                         }
                 }
 
-            val eventRegistration = McpViewerEvents.register { event ->
-                scope.launch(eventDispatcher) {
-                    events.publish(event)
+            // What a run is doing, as the engine tells it: the flow's commands and their state, and the taps,
+            // swipes and text sent to the device. The page is told in its own terms. A device being connected
+            // to is what this server acts on itself: it starts showing that device's screen.
+            val viewerEvents = ViewerEvents()
+            val eventRegistration = engine.onEvent { event ->
+                viewerEvents.forPage(event)?.let { json ->
+                    scope.launch(eventDispatcher) {
+                        events.publishJson(json)
+                    }
                 }
-                if (event is ViewerEvent.MaestroConnected && event.deviceType != null) {
-                    scope.launch {
-                        deviceStream.start(event.platform, event.deviceType, event.deviceId)
+                if (event.name == "connected") {
+                    val platform = event.data.string("platform")
+                    val deviceType = StreamDeviceType.forDevice(platform, event.data.string("type"))
+                    val deviceId = event.data.string("device_id")
+                    if (platform != null && deviceType != null && deviceId != null) {
+                        scope.launch {
+                            deviceStream.start(platform, deviceType, deviceId)
+                        }
                     }
                 }
             }
@@ -250,9 +269,9 @@ private class DeviceStream(
         setState(DeviceStreamState(status = "starting", platform = platform, deviceId = deviceId))
 
         runCatching {
-            Dependencies.installSimulatorServer()
+            SimulatorServer.install()
             val p = ProcessBuilder(
-                Dependencies.simulatorServerBinary().absolutePath,
+                SimulatorServer.binary().absolutePath,
                 deviceType.wire, "--id", deviceId,
             ).redirectErrorStream(false).start()
             process = p
@@ -330,8 +349,10 @@ private class DeviceStream(
 private class SseBroadcaster(private val mapper: ObjectMapper) {
     private val clients = CopyOnWriteArrayList<SseClient>()
 
-    suspend fun publish(value: Any) {
-        val message = "data: ${mapper.writeValueAsString(value)}\n\n"
+    suspend fun publish(value: Any) = publishJson(mapper.writeValueAsString(value))
+
+    suspend fun publishJson(json: String) {
+        val message = "data: $json\n\n"
         clients.toList().forEach { client ->
             try {
                 client.write(message)

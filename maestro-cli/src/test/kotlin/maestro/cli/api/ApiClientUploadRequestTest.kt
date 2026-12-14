@@ -2,10 +2,9 @@ package maestro.cli.api
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import com.fasterxml.jackson.databind.JsonNode
 import com.google.common.truth.Truth.assertThat
-import maestro.device.CPU_ARCHITECTURE
-import maestro.device.DeviceSpec
-import maestro.device.serialization.DeviceSpecModule
+import maestro.cli.command.UploadPriority
 import okhttp3.MultipartReader
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -19,24 +18,20 @@ import java.nio.file.Path
 import kotlin.io.path.writeText
 
 /**
- * `ApiClient.upload` no longer has an `androidSystemImage` param — it takes a typed
- * `deviceSpec: DeviceSpec?` instead, and it's a dumb pass-through: whatever the caller sends is
- * what lands in the multipart `request` part. (The `--device-os` shape branching — deriving a
- * `DeviceSpec.Android` from a full 'system-images;...' path and nulling the loose fields — is
- * `CloudInteractor`'s job, covered by CloudInteractorTest.) This exercises the wire contract at
- * the `ApiClient.upload` boundary: a `deviceSpec` is Jackson-serialized under the "deviceSpec"
- * key, a loose `deviceOs` still goes under "deviceOs", and "androidSystemImage" never appears.
- * A `priority` goes under "priority" as its lowercase name, and only when set.
+ * `ApiClient.upload` no longer has an `androidSystemImage` param — it takes a `deviceSpec`
+ * instead, and it's a dumb pass-through: whatever the caller sends is what lands in the multipart
+ * `request` part. (The `--device-os` shape branching — deriving a device spec from a full
+ * 'system-images;...' path — is `EngineUploads`' job, covered by EngineUploadsTest; nulling the
+ * loose fields is `CloudInteractor`'s, covered by CloudInteractorTest.) This exercises the wire
+ * contract at the `ApiClient.upload` boundary: a `deviceSpec` goes under the "deviceSpec" key as
+ * it was prepared, a loose `deviceOs` still goes under "deviceOs", and "androidSystemImage"
+ * never appears. A `priority` goes under "priority" as its lowercase name, and only when set.
  */
 class ApiClientUploadRequestTest {
 
     private lateinit var server: MockWebServer
 
-    // DeviceSpecModule must be registered for this test to parse the wire JSON at all: it's what
-    // makes systemImageOverride (@get:JsonIgnore on DeviceSpec.Android, see DeviceSpec.kt) visible
-    // under its "systemImage" wire name in the first place — the same module ApiClient itself
-    // must register on its own mapper for the real send to carry the override at all.
-    private val mapper = jacksonObjectMapper().registerModule(DeviceSpecModule())
+    private val mapper = jacksonObjectMapper()
 
     @TempDir
     lateinit var tempDir: Path
@@ -53,12 +48,9 @@ class ApiClientUploadRequestTest {
     }
 
     @Test
-    fun `a passed deviceSpec sends a deviceSpec part carrying the system-image override`() {
-        val spec = DeviceSpec.Android(
-            model = "pixel_6",
-            os = "android-36",
-            systemImageOverride = "system-images;android-36;google_apis_playstore;arm64-v8a",
-            cpuArchitecture = CPU_ARCHITECTURE.ARM64,
+    fun `a passed deviceSpec sends a deviceSpec part as it was given`() {
+        val spec = mapper.readTree(
+            """{"platform":"ANDROID","model":"pixel_6","os":"android-36","systemImage":"system-images;android-36;google_apis_playstore;arm64-v8a"}"""
         )
 
         upload(deviceSpec = spec)
@@ -67,11 +59,7 @@ class ApiClientUploadRequestTest {
         assertThat(requestPart).containsKey("deviceSpec")
         assertThat(requestPart).doesNotContainKey("deviceOs")
         assertThat(requestPart).doesNotContainKey("androidSystemImage")
-
-        @Suppress("UNCHECKED_CAST")
-        val specJson = requestPart["deviceSpec"] as Map<String, Any?>
-        val roundTripped = mapper.convertValue(specJson, DeviceSpec::class.java) as DeviceSpec.Android
-        assertThat(roundTripped).isEqualTo(spec)
+        assertThat(mapper.valueToTree<JsonNode>(requestPart["deviceSpec"])).isEqualTo(spec)
     }
 
     @Test
@@ -120,7 +108,7 @@ class ApiClientUploadRequestTest {
         assertThat(upload().warnings).isEmpty()
     }
 
-    private fun upload(deviceOs: String? = null, deviceSpec: DeviceSpec? = null, priority: UploadPriority? = null, ghActionVersion: String? = null): UploadResponse {
+    private fun upload(deviceOs: String? = null, deviceSpec: JsonNode? = null, priority: UploadPriority? = null, ghActionVersion: String? = null): UploadResponse {
         val workspaceZip = tempDir.resolve("workspace.zip").apply { writeText("not really a zip") }
 
         return ApiClient(server.url("/").toString().trimEnd('/')).upload(

@@ -42,6 +42,24 @@ object WorkspaceUtils {
             throw FileNotFoundException(configOverride.absolutePathString())
         }
 
+        val contents = workspaceContents(file, configOverride)
+        createWorkspaceZipFromFiles(contents.files, contents.root, out)
+        contents.config?.let { injectConfigYamlContent(out, it) }
+    }
+
+    /**
+     * What a workspace zip of [file] holds, before it is one: its [files], each at its place under [root], and
+     * the text of its one workspace configuration, [config], which goes to `/config.yaml`.
+     */
+    data class WorkspaceContents(val root: Path, val files: List<Path>, val config: String?)
+
+    /** What [createWorkspaceZip] writes, for a caller that makes the archive itself. */
+    fun workspaceContents(file: Path, configOverride: Path? = null): WorkspaceContents {
+        if (!file.exists()) throw FileNotFoundException(file.absolutePathString())
+        if (configOverride != null && !configOverride.exists()) {
+            throw FileNotFoundException(configOverride.absolutePathString())
+        }
+
         val walkedFiles = if (!file.isDirectory()) {
             DependencyResolver.discoverAllDependencies(file)
         } else {
@@ -54,7 +72,6 @@ object WorkspaceUtils {
         val filesToInclude = walkedFiles.filter { !isWorkspaceConfigYaml(it) }
 
         val relativeTo = if (file.isDirectory()) file else findCommonAncestor(filesToInclude)
-        createWorkspaceZipFromFiles(filesToInclude, relativeTo, out)
 
         val injectedConfigContent: String? = when {
             // --config=<path>: caller explicitly picked a config; use it verbatim,
@@ -71,9 +88,7 @@ object WorkspaceUtils {
             else -> syntheticSingleFlowConfig(file, relativeTo)
         }
 
-        if (injectedConfigContent != null) {
-            injectConfigYamlContent(out, injectedConfigContent)
-        }
+        return WorkspaceContents(root = relativeTo, files = filesToInclude, config = injectedConfigContent)
     }
 
     private fun findRootConfigFile(workspaceDir: Path): Path? {

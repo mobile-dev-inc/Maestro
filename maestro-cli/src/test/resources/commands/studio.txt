@@ -1,0 +1,9 @@
+Usage: maestro studio [-h] [--[no-]ansi]
+Launch Maestro Studio
+  -h, --help   Display help message
+      --[no-]ansi, --[no-]color
+               Enable / disable colors and ansi output
+---
+command studio  hidden
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable

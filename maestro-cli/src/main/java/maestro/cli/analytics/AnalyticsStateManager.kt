@@ -10,7 +10,6 @@ import maestro.cli.api.OrgResponse
 import maestro.cli.api.UserResponse
 import maestro.cli.util.CiUtils
 import maestro.cli.util.EnvUtils
-import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
@@ -53,11 +52,12 @@ data class AnalyticsState(
 class AnalyticsStateManager(
     private val analyticsStatePath: Path
 ) {
-    private val logger = LoggerFactory.getLogger(AnalyticsStateManager::class.java)
-    
-    private val JSON = jacksonObjectMapper().apply {
-        registerModule(JavaTimeModule())
-        enable(SerializationFeature.INDENT_OUTPUT)
+    // Not needed to know whether there is a state at all, which is asked on every run before anything else.
+    private val JSON by lazy {
+        jacksonObjectMapper().apply {
+            registerModule(JavaTimeModule())
+            enable(SerializationFeature.INDENT_OUTPUT)
+        }
     }
 
     private var _analyticsState: AnalyticsState? = null
@@ -112,8 +112,7 @@ class AnalyticsStateManager(
         val stateJson = JSON.writeValueAsString(state)
         analyticsStatePath.parent.toFile().mkdirs()
         analyticsStatePath.writeText(stateJson + "\n")
-        logger.trace("Saved analytics to {}, value: {}", analyticsStatePath, stateJson)
-        
+
         // Refresh the cached state
         _analyticsState = state
     }
@@ -126,7 +125,7 @@ class AnalyticsStateManager(
                 createDefaultState()
             }
         } catch (e: Exception) {
-            logger.warn("Failed to read analytics state: ${e.message}. Using default.")
+            // Unreadable, so the default it is
             createDefaultState()
         }
     }
@@ -223,7 +222,7 @@ private fun getOrgStatus(org: OrgResponse?): OrgStatus? {
  */
 private fun parseDate(dateString: String?): LocalDate? {
     if (dateString == null) return null
-    
+
     val formatters = listOf(
         DateTimeFormatter.ISO_LOCAL_DATE, // "2030-02-19"
         DateTimeFormatter.ofPattern("MMM d yyyy", Locale.ENGLISH), // "Sep 1 2025"
@@ -234,7 +233,7 @@ private fun parseDate(dateString: String?): LocalDate? {
         DateTimeFormatter.ofPattern("dd/MM/yyyy"), // "19/02/2030"
         DateTimeFormatter.ofPattern("yyyy-MM-dd"), // "2030-02-19"
     )
-    
+
     for (formatter in formatters) {
         try {
             return LocalDate.parse(dateString, formatter)

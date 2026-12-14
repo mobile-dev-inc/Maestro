@@ -18,6 +18,7 @@ dependencyResolutionManagement {
 
 
 include("maestro-utils")
+include("maestro-engine-2")
 include("maestro-android")
 include("maestro-cli")
 include("maestro-client")

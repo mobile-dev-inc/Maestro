@@ -5,29 +5,40 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.posthog.server.PostHog
 import com.posthog.server.PostHogConfig
 import com.posthog.server.PostHogInterface
-import maestro.auth.ApiKey
 import maestro.cli.api.ApiClient
+import maestro.cli.auth.ApiKey
 import maestro.cli.util.EnvUtils
-import org.slf4j.LoggerFactory
+import java.io.PrintStream
 import java.nio.file.Path
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.String
 
+/**
+ * Usage analytics, sent to PostHog. They are the client's: it reports every run of `maestro`, whichever
+ * engine does the work, and an engine reports nothing.
+ *
+ * Nothing here holds a run up. An event is handed to another thread, and what it takes to send one, the
+ * PostHog client, a look at the machine, the saved state, is made there when the first event needs it.
+ */
 object Analytics : AutoCloseable {
     private const val POSTHOG_API_KEY: String = "phc_XKhdIS7opUZiS58vpOqbjzgRLFpi0I6HU2g00hR7CVg"
     private const val POSTHOG_HOST: String = "https://us.i.posthog.com"
+    /** Names another host to send to, for a test to stand in for PostHog. */
+    private const val POSTHOG_HOST_PROPERTY = "maestro.analytics.host"
     private const val DISABLE_ANALYTICS_ENV_VAR = "MAESTRO_CLI_NO_ANALYTICS"
-    private val JSON = jacksonObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-    private val apiClient = ApiClient(EnvUtils.BASE_API_URL)
-    private val posthog: PostHogInterface = PostHog.with(
-        PostHogConfig.builder(POSTHOG_API_KEY)
-            .host(POSTHOG_HOST)
-            .build()
-    )
+    private val JSON by lazy { jacksonObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false) }
+    private val apiClient by lazy { ApiClient(EnvUtils.BASE_API_URL) }
+    private val posthogClient = lazy<PostHogInterface> {
+        PostHog.with(
+            PostHogConfig.builder(POSTHOG_API_KEY)
+                .host(System.getProperty(POSTHOG_HOST_PROPERTY) ?: POSTHOG_HOST)
+                .build()
+        )
+    }
+    private val posthog: PostHogInterface by posthogClient
 
-    private val logger = LoggerFactory.getLogger(Analytics::class.java)
     private val analyticsStatePath: Path = EnvUtils.xdgStateHome().resolve("analytics.json")
     private val analyticsStateManager = AnalyticsStateManager(analyticsStatePath)
 
@@ -38,7 +49,7 @@ object Analytics : AutoCloseable {
 
     private val eventDispatcher = EventDispatcher(
         executor = executor,
-        isEnabled = { analyticsStateManager.getState().enabled && !analyticsDisabledWithEnvVar },
+        isEnabled = { !analyticsDisabledWithEnvVar && analyticsStateManager.getState().enabled },
         readToken = ApiKey::getToken,
         identifyIfNeeded = ::identifyUserIfNeeded,
         readState = analyticsStateManager::getState,
@@ -58,33 +69,28 @@ object Analytics : AutoCloseable {
     /**
      * Super properties to be sent with the event
      */
-    private val superProperties = SuperProperties.create()
+    private val superProperties by lazy { SuperProperties.create() }
 
     /**
      * Sanitized representation of the CLI invocation (`maestro <subcommand> --flag value ...`),
-     * set once from `App.main()` via [CommandArgsSanitizer.sanitize]. When non-null, it is merged
+     * set once as a run starts via [CommandArgsSanitizer.sanitize]. When non-null, it is merged
      * into every PostHog event's properties under the key `commandStringUsed` by
      * [convertEventToEventData].
      *
-     * This effectively attaches `commandStringUsed` to every event the CLI fires today:
-     * - `maestro_cli_command_run`
-     * - `cloud_upload_triggered`, `cloud_upload_started`, `cloud_upload_succeeded`
-     * - `cloud_run_finished`
-     * - `test_run_started`, `test_run_failed`, `test_run_finished`
-     * - `workspace_run_started`, `workspace_run_failed`, `workspace_run_finished`
-     * - Auth and record events (harmless; filter out in PostHog queries if undesired).
+     * This gives a queryable signal for which flags are passed, deprecated and legacy ones included,
+     * without instrumenting each flag.
      */
     @Volatile
     var commandString: String? = null
 
     /**
-     * Call initially just to inform user and set a default state
+     * Call initially just to inform user and set a default state. The notice goes to [out].
      */
-    fun warnAndEnableAnalyticsIfNotDisable() {
+    fun warnAndEnableAnalyticsIfNotDisable(out: PrintStream = System.out) {
         if (hasRunBefore) return
         val analyticsShouldBeEnabled = !analyticsDisabledWithEnvVar
         if (analyticsShouldBeEnabled)
-            println("Anonymous analytics enabled. To opt out, set $DISABLE_ANALYTICS_ENV_VAR environment variable to any value before running Maestro.\n")
+            out.println("Anonymous analytics enabled. To opt out, set $DISABLE_ANALYTICS_ENV_VAR environment variable to any value before running Maestro.\n")
         analyticsStateManager.saveInitialState(granted = analyticsShouldBeEnabled, uuid = uuid)
     }
 
@@ -117,13 +123,16 @@ object Analytics : AutoCloseable {
             ), token)
         } catch (e: Exception) {
             // Analytics failures should never break CLI functionality or show errors to users
-            logger.trace("Failed to identify user: ${e.message}", e)
         }
     }
 
     /**
-     * Conditionally identify user based on current and cashed token
+     * Conditionally identify user based on current and cashed token.
+     *
+     * One event at a time: the events a run starts with are tracked together, and each would otherwise
+     * find the token new and identify the user again.
      */
+    @Synchronized
     private fun identifyUserIfNeeded(token: String) {
         val cachedToken = analyticsStateManager.getState().cachedToken
         // No identification needed if token is same as cachedToken
@@ -162,11 +171,12 @@ object Analytics : AutoCloseable {
      * Use this when you need to ensure events are sent before continuing
      */
     fun flush() {
+        // Nothing was sent, so there is nothing to flush, and no client to make for it.
+        if (!posthogClient.isInitialized()) return
         try {
             posthog.flush()
         } catch (e: Exception) {
             // Analytics failures should never break CLI functionality or show errors to users
-            logger.trace("Failed to flush PostHog: ${e.message}", e)
         }
     }
 
@@ -192,7 +202,6 @@ object Analytics : AutoCloseable {
             EventData(eventName, properties)
         } catch (e: Exception) {
             // Analytics failures should never break CLI functionality or show errors to users
-            logger.trace("Failed to serialize event ${event.name}: ${e.message}", e)
             EventData(event.name, mapOf())
         }
     }
@@ -207,7 +216,6 @@ object Analytics : AutoCloseable {
             executor.shutdown()
             if (!executor.awaitTermination(2, TimeUnit.SECONDS)) {
                 // Analytics failures should never break CLI functionality or show errors to users
-                logger.trace("Analytics executor did not shutdown gracefully, forcing shutdown")
                 executor.shutdownNow()
             }
         } catch (e: InterruptedException) {
@@ -219,11 +227,11 @@ object Analytics : AutoCloseable {
         flush()
 
         // Now shutdown PostHog to cleanup resources
+        if (!posthogClient.isInitialized()) return
         try {
             posthog.close()
         } catch (e: Exception) {
             // Analytics failures should never break CLI functionality or show errors to users
-            logger.trace("Failed to close PostHog: ${e.message}", e)
         }
     }
 }
@@ -244,8 +252,6 @@ internal class EventDispatcher(
     private val readState: () -> AnalyticsState,
     private val send: (PostHogEvent, Map<String, Any>) -> Unit,
 ) {
-    private val logger = LoggerFactory.getLogger(EventDispatcher::class.java)
-
     /**
      * [token] defaults to a read on the caller's thread: `maestro logout` deletes it right after
      * tracking, and its events must still count as logged in.
@@ -259,7 +265,6 @@ internal class EventDispatcher(
                 send(event, identityProperties(readState(), token))
             } catch (e: Throwable) {
                 // Analytics failures should never break CLI functionality
-                logger.trace("Failed to track event ${event.name}: ${e.message}", e)
             }
         }
     }
@@ -267,7 +272,6 @@ internal class EventDispatcher(
     private fun readTokenSafely(): String? = try {
         readToken()
     } catch (e: Exception) {
-        logger.trace("Failed to read token: ${e.message}", e)
         null
     }
 }

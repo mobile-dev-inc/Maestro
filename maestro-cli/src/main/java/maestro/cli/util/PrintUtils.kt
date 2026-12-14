@@ -1,8 +1,6 @@
 package maestro.cli.util
 
 import org.jline.jansi.Ansi
-import java.io.IOException
-import kotlin.system.exitProcess
 
 object PrintUtils {
 
@@ -18,15 +16,6 @@ object PrintUtils {
 
     fun message(message: String) {
         println(Ansi.ansi().render("@|cyan \n$message|@"))
-    }
-
-    fun prompt(message: String): String {
-        print(Ansi.ansi().render("\n@|yellow,bold $message\n>|@"))
-        try {
-            return readln().trim()
-        } catch (e: IOException) {
-            exitProcess(1)
-        }
     }
 
     fun success(message: String, bold: Boolean = false) {
@@ -71,11 +60,6 @@ object PrintUtils {
         } else {
             this
         }
-    }
-
-    fun clearConsole() {
-        print("\u001b[H\u001b[2J")
-        System.out.flush()
     }
 
 }

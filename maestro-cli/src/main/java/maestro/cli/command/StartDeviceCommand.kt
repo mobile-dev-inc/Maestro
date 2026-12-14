@@ -1,35 +1,40 @@
 package maestro.cli.command
 
-import maestro.cli.App
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import maestro.cli.CliError
-import maestro.cli.ShowHelpMixin
-import maestro.cli.device.DeviceCreateUtil
-import maestro.device.DeviceService
-import maestro.cli.report.TestDebugReporter
+import maestro.cli.device.DeviceStarter
+import maestro.cli.engine.Engine
+import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineOnly
+import maestro.cli.runner.TestDevices
+import maestro.cli.runner.TestOutput
 import maestro.cli.util.EnvUtils
-import maestro.device.CPU_ARCHITECTURE
-import maestro.device.DeviceSpec
-import maestro.device.Platform
-import maestro.device.locale.AndroidLocale
-import maestro.device.locale.IosLocale
-import maestro.device.locale.WebLocale
 import picocli.CommandLine
 import java.util.concurrent.Callable
 
+/**
+ * `maestro start-device`: starts a simulator, an emulator or a browser like the one asked for, and makes it
+ * first when there is none.
+ *
+ * The engine does that. The client hands it what the user asked for, by the names the Maestro 2 engine has
+ * for it, and asks the user what the engine leaves to a person (see [DeviceStarter]).
+ */
 @CommandLine.Command(
     name = "start-device",
     description = [
         "Starts or creates an iOS Simulator or Android Emulator similar to the ones in Maestro Cloud"
     ]
 )
-class StartDeviceCommand : Callable<Int> {
+@EngineOnly(Engine.MAESTRO_2)
+internal class StartDeviceCommand(private val engine: Engine) : Callable<Int> {
+
+    @CommandLine.ParentCommand
+    private var parent: MaestroCommand? = null
 
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
-
-    // A `val` would compile to a final field; picocli writes this field reflectively.
-    @CommandLine.ParentCommand
-    private var parent: App? = null
 
     @CommandLine.Option(
         order = 0,
@@ -37,23 +42,22 @@ class StartDeviceCommand : Callable<Int> {
         required = true,
         description = ["Platforms: android, ios, web"],
     )
-    private lateinit var platform: String
+    lateinit var platform: String
 
-    @Deprecated("Use --device-os instead")
     @CommandLine.Option(
         order = 1,
         hidden = true,
         names = ["--os-version"],
         description = ["OS version to use:", "iOS: 16, 17, 18, 26", "Android: 28, 29, 30, 31, 33, 34"],
     )
-    private var osVersion: String? = null
+    var osVersion: String? = null
 
     @CommandLine.Option(
         order = 2,
         names = ["--device-locale"],
         description = ["a combination of lowercase ISO-639-1 code and uppercase ISO-3166-1 code i.e. \"de_DE\" for Germany"],
     )
-    private var deviceLocale: String? = null
+    var deviceLocale: String? = null
 
     @CommandLine.Option(
         order = 3,
@@ -64,7 +68,7 @@ class StartDeviceCommand : Callable<Int> {
             "  Android: pixel_6, pixel_7, etc. Run command: maestro list-devices"
         ],
     )
-    private var deviceModel: String? = null
+    var deviceModel: String? = null
 
     @CommandLine.Option(
         order = 4,
@@ -76,82 +80,40 @@ class StartDeviceCommand : Callable<Int> {
             "  Android (full image): system-images;android-34;google_apis_playstore;arm64-v8a",
         ],
     )
-    private var deviceOs: String? = null
+    var deviceOs: String? = null
 
     @CommandLine.Option(
         order = 6,
         names = ["--force-create"],
         description = ["Will override existing device if it already exists"],
     )
-    private var forceCreate: Boolean = false
-
-    internal fun buildDeviceSpec(parsedPlatform: Platform): DeviceSpec = when (parsedPlatform) {
-        Platform.ANDROID -> {
-            val default = DeviceSpec.Android.DEFAULT
-            val isFullImage = deviceOs?.startsWith("system-images;") == true
-            DeviceSpec.Android(
-                // osVersion is nullable; ?.let prevents interpolating "android-null"
-                model = deviceModel ?: default.model,
-                // A full-image --device-os supplies os via its 2nd segment; otherwise the
-                // prefixed version, then --os-version, then the default.
-                os = if (isFullImage) deviceOs!!.split(";")[1]
-                     else deviceOs ?: osVersion?.let { "android-$it" } ?: default.os,
-                systemImageOverride = if (isFullImage) deviceOs else null,
-                // AndroidLocale is a data class (no pre-defined constant); parse the default
-                locale = deviceLocale?.let { AndroidLocale.fromString(it) } ?: default.locale,
-                cpuArchitecture = EnvUtils.getMacOSArchitecture(),
-            )
-        }
-        Platform.IOS -> {
-            val default = DeviceSpec.Ios.DEFAULT
-            DeviceSpec.Ios(
-                model = deviceModel ?: default.model,
-                os = deviceOs ?: osVersion?.let { "iOS-$it" } ?: default.os,
-                locale = deviceLocale?.let { IosLocale.fromString(it) } ?: default.locale,
-            )
-        }
-        Platform.WEB -> {
-            val default = DeviceSpec.Web.DEFAULT
-            DeviceSpec.Web(
-                model = deviceModel ?: default.model,
-                os = deviceOs ?: osVersion ?: default.os,
-                locale = deviceLocale?.let { WebLocale.fromString(it) } ?: default.locale,
-            )
-        }
-    }
+    var forceCreate: Boolean = false
 
     override fun call(): Int {
-        TestDebugReporter.install(null, printToConsole = parent?.verbose == true)
-
         if (EnvUtils.isWSL()) {
             throw CliError("This command is not supported in Windows WSL. You can launch your emulator manually.")
         }
+        // What is no platform takes no engine to say.
+        TestDevices.known(platform)
 
-        // Get the device configuration
-        val parsedPlatform = Platform.fromString(platform)
-        val deviceSpec: DeviceSpec = buildDeviceSpec(parsedPlatform)
-
-        // Get/Create the device
-        val device = DeviceCreateUtil.getOrCreateDevice(
-            deviceSpec,
-            forceCreate
-        )
-
-        // Snapshot the devices that are already connected so the freshly launched emulator can be
-        // told apart from them. Without this, locale setup may be applied to a pre-existing device
-        // (e.g. a physical phone or another emulator) instead of the one we just started (#2209).
-        val connectedDevices = DeviceService.listConnectedDevices(
-            host = parent?.host,
-            port = parent?.port,
-        ).map { it.instanceId }.toSet()
-
-        // Start Device
-        DeviceService.startDevice(
-            device = device,
-            driverHostPort = parent?.port,
-            connectedDevices = connectedDevices,
-        )
-
+        // The engine keeps its log where a run of flows keeps its files, as this command always has.
+        val logs = TestOutput(debugOutput = null, flatten = false).logs
+        EngineApi(engine, logs, parent?.verbose == true).use { api ->
+            DeviceStarter.start(api, options = options())
+        }
         return 0
+    }
+
+    /** What the user asked for, by the names the Maestro 2 engine has for it. */
+    private fun options(): JsonObject = buildJsonObject {
+        put("platform", platform)
+        deviceModel?.let { put("device_model", it) }
+        deviceOs?.let { put("device_os", it) }
+        osVersion?.let { put("os_version", it) }
+        deviceLocale?.let { put("device_locale", it) }
+        if (forceCreate) put("force_create", true)
+        parent?.host?.let { put("host", it) }
+        parent?.port?.let { put("port", it) }
+        parent?.driverHostPort?.let { put("driver_host_port", it) }
     }
 }

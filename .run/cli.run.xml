@@ -1,12 +1,14 @@
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="CLI" type="JetRunConfigurationType">
-    <option name="MAIN_CLASS_NAME" value="maestro.cli.AppKt" />
+    <option name="MAIN_CLASS_NAME" value="maestro.cli.MainKt" />
     <module name="maestro.maestro-cli.main" />
     <option name="PROGRAM_PARAMETERS" value="$Prompt$" />
+    <option name="VM_PARAMETERS" value="-Dmaestro.engine2.dir=$PROJECT_DIR$/maestro-engine-2/build/engine" />
     <option name="WORKING_DIRECTORY" value="$FilePrompt$" />
     <shortenClasspath name="NONE" />
     <method v="2">
       <option name="Make" enabled="true" />
+      <option name="Gradle.BeforeRunTask" enabled="true" tasks=":maestro-engine-2:engineDir" externalProjectPath="$PROJECT_DIR$" vmOptions="" scriptParameters="" />
     </method>
   </configuration>
 </component>

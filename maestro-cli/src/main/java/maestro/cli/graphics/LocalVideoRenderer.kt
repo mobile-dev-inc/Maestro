@@ -14,7 +14,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import kotlin.math.roundToLong
 
-interface FrameRenderer {
+internal interface FrameRenderer {
     fun render(
         outputWidthPx: Int,
         outputHeightPx: Int,
@@ -28,7 +28,7 @@ interface FrameRenderer {
  * written each time the screen or the terminal text changes, and shown until the next change, so
  * work and file size follow how much happens on screen rather than how long the flow runs.
  */
-class LocalVideoRenderer(
+internal class LocalVideoRenderer(
     private val frameRenderer: FrameRenderer,
     private val outputFile: File,
     /** Changes closer together than one frame at this rate are merged, keeping the last. */

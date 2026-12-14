@@ -1,0 +1,9 @@
+Usage: maestro bugreport [-h] [--[no-]ansi]
+Report a bug - Help us improve your experience!
+  -h, --help   Display help message
+      --[no-]ansi, --[no-]color
+               Enable / disable colors and ansi output
+---
+command bugreport
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable

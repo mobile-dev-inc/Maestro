@@ -1,15 +1,11 @@
 package maestro.cli.command
 
-import maestro.cli.App
-import maestro.cli.CliError
-import maestro.cli.ShowHelpMixin
 import maestro.cli.api.ApiClient
-import maestro.cli.report.TestDebugReporter
+import maestro.cli.cloud.Platform
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.PrintUtils
 import maestro.cli.view.bold
 import maestro.cli.view.cyan
-import maestro.device.Platform
 import picocli.CommandLine
 import java.util.concurrent.Callable
 
@@ -17,14 +13,10 @@ import java.util.concurrent.Callable
     name = "list-cloud-devices",
     description = ["List devices available on Maestro Cloud, grouped by platform"],
 )
-class ListCloudDevicesCommand : Callable<Int> {
+internal class ListCloudDevicesCommand : Callable<Int> {
 
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
-
-    // A `val` would compile to a final field; picocli writes this field reflectively.
-    @CommandLine.ParentCommand
-    private var parent: App? = null
 
     @CommandLine.Option(
         names = ["--platform"],
@@ -33,8 +25,6 @@ class ListCloudDevicesCommand : Callable<Int> {
     private var platform: String? = null
 
     override fun call(): Int {
-        TestDebugReporter.install(null, printToConsole = parent?.verbose == true)
-
         val platformFilter = platform?.let { input ->
             Platform.fromString(input)
         }

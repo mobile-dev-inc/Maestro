@@ -1,7 +1,7 @@
 package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
-import maestro.cli.api.UploadPriority
+import maestro.cli.engine.Engine
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import picocli.CommandLine
@@ -12,7 +12,7 @@ class CloudCommandTest {
     fun `help output documents the full-path device-os form and drops the dedicated flag`() {
         // picocli wraps long option descriptions across lines, so assert on a fragment that
         // survives wrapping rather than the whole "system-images;..." literal.
-        val help = CommandLine(CloudCommand()).usageMessage
+        val help = CommandLine(cloudCommand()).usageMessage
         assertThat(help).doesNotContain("--android-system-image")
         assertThat(help).contains("Android system image")
         assertThat(help).contains("system-images;")
@@ -38,6 +38,9 @@ class CloudCommandTest {
         }
     }
 
-    // App.kt enables case-insensitive enums on the root command; a bare CloudCommand needs it set here.
-    private fun commandLine() = CommandLine(CloudCommand()).setCaseInsensitiveEnumValuesAllowed(true)
+    // maestroCommandLine enables case-insensitive enums on the root command; a bare CloudCommand needs it set here.
+    private fun commandLine() = CommandLine(cloudCommand()).setCaseInsensitiveEnumValuesAllowed(true)
+
+    // No engine is asked anything for as long as the command is only parsed.
+    private fun cloudCommand() = CloudCommand(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
 }

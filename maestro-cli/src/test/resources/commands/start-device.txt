@@ -1,0 +1,26 @@
+Usage: maestro start-device [-h] [--force-create] [--device-locale=<deviceLocale>] [--device-model=<deviceModel>] [--device-os=<deviceOs>] --platform=<platform>
+Starts or creates an iOS Simulator or Android Emulator similar to the ones in Maestro Cloud
+      --device-locale=<deviceLocale>
+                       a combination of lowercase ISO-639-1 code and uppercase ISO-3166-1 code i.e. "de_DE" for Germany
+      --device-model=<deviceModel>
+                       Device model to run against
+                         iOS: iPhone-11, iPhone-17-Pro, etc. Run command: maestro list-devices
+                         Android: pixel_6, pixel_7, etc. Run command: maestro list-devices
+      --device-os=<deviceOs>
+                       OS version to use, or a full Android system image:
+                         iOS: iOS-18-2, iOS-26-2 etc. maestro list-devices
+                         Android: android-33, android-34, etc. maestro list-devices
+                         Android (full image): system-images;android-34;google_apis_playstore;arm64-v8a
+      --force-create   Will override existing device if it already exists
+  -h, --help           Display help message
+      --platform=<platform>
+                       Platforms: android, ios, web
+---
+command start-device
+option --device-locale  arity=1  type=String
+option --device-model  arity=1  type=String
+option --device-os  arity=1  type=String
+option --force-create  arity=0  type=boolean
+option -h, --help  arity=0  type=boolean  help
+option --os-version  arity=1  type=String  hidden
+option --platform  arity=1  type=String  required

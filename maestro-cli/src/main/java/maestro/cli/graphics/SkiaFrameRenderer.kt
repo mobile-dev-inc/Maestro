@@ -12,7 +12,7 @@ import org.jetbrains.skiko.toImage
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
-class SkiaFrameRenderer : FrameRenderer {
+internal class SkiaFrameRenderer : FrameRenderer {
 
     private val backgroundImage = ImageIO.read(SkiaFrameRenderer::class.java.getResource("/record-background.jpg")!!).toImage()
 

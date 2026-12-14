@@ -21,12 +21,12 @@ data class PromotionState(
 )
 
 /**
- * Manages promotion message state persistence.
- * Similar to AnalyticsStateManager, stores all promotion states in a single JSON file.
+ * Keeps when Maestro Cloud was last suggested, and the day `maestro cloud` was last used, in one file.
+ * Someone who has just used the cloud is not told about it, and nobody is told the same thing twice a day.
  */
 class PromotionStateManager {
     private val promotionStatePath: Path = EnvUtils.xdgStateHome().resolve("promotion-state.json")
-    
+
     private val JSON = jacksonObjectMapper().apply {
         registerModule(JavaTimeModule())
         enable(SerializationFeature.INDENT_OUTPUT)
@@ -59,12 +59,6 @@ class PromotionStateManager {
         saveState(updatedState)
     }
 
-    fun recordCloudCommandUsage() {
-        val today = LocalDate.now().toString()
-        val currentState = getState()
-        saveState(currentState.copy(cloudCommandLastUsed = today))
-    }
-
     fun wasCloudCommandUsedWithinDays(days: Int): Boolean {
         val lastUsed = getState().cloudCommandLastUsed ?: return false
         val lastUsedDate = try {
@@ -75,6 +69,11 @@ class PromotionStateManager {
         val today = LocalDate.now()
         val daysSince = ChronoUnit.DAYS.between(lastUsedDate, today)
         return daysSince < days
+    }
+
+    fun recordCloudCommandUsage() {
+        val today = LocalDate.now().toString()
+        saveState(getState().copy(cloudCommandLastUsed = today))
     }
 
     private fun saveState(state: PromotionState) {
@@ -96,4 +95,3 @@ class PromotionStateManager {
         }
     }
 }
-

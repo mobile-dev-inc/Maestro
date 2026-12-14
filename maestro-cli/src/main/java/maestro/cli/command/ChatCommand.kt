@@ -11,7 +11,7 @@ import java.util.concurrent.Callable
     ],
     hidden = true
 )
-class ChatCommand : Callable<Int> {
+internal class ChatCommand : Callable<Int> {
 
     // Accepted and ignored, so existing invocations reach the message instead of a usage dump.
     @CommandLine.Option(order = 0, names = ["--api-key", "--apiKey"], hidden = true)

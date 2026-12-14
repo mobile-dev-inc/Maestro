@@ -48,14 +48,14 @@ npm run dev
 
 For the CLI distribution, Gradle runs `npm run build`, which compiles the React app and inlines the generated JavaScript and CSS into one HTML resource at `maestro-cli/mcp-viewer/build/raw/index.html`.
 
-The viewer accepts lightweight runtime events via `POST /api/events` and streams them to connected browsers with `GET /api/events/stream`. Keep this route payload small and generic until the MCP server and Maestro driver event boundaries are more settled.
+What a run is doing reaches the viewer as events from the engine: the `flow`, `command` and `action` events of a `run`, and `connected` (see the engine API, below). `ViewerEvents` puts them the way the page reads them, and the server streams that to connected browsers with `GET /api/events/stream`. Keep the payloads small and generic until the MCP server and Maestro driver event boundaries are more settled.
 
 ## Developing
 
 ## Extending the MCP Server
 
 To add a new tool:
-1. Create a new file in `maestro-cli/src/main/java/maestro/cli/mcp/tools/` following the same patterns as the other tools.
+1. Create a new file in `maestro-cli/src/main/java/maestro/cli/mcp/tools/` following the same patterns as the other tools. A tool that works on a device asks the engine for it through `EngineApi`; if the engine API has no method for what the tool needs, add one in `maestro-engine-2/src/main/java/maestro/engine/api/`.
 2. Add your tool to the `addTools` call in `McpServer.kt`
 3. Build the CLI with `./gradlew :maestro-cli:installDist`
 4. Test your tool by running `./maestro-cli/src/test/mcp/test-single-mcp-tool.sh` with appropriate args for your tool
@@ -75,13 +75,15 @@ ANTHROPIC_API_KEY=<your_key> ./maestro-cli/src/test/mcp/run-mcp-server-evals.sh
 The [official MCP Kotlin SDK](https://github.com/modelcontextprotocol/kotlin-sdk) can't be used directly because it requires Java 21 and Kotlin 2.x, while Maestro is built on Java 8 and Kotlin 1.8.x for broad compatibility. However, we want to be able to benefit from features added to the SDK since the MCP spec is changing rapidly. So we created a fork that "downgrades" the reference SDK to Java 8 and Kotlin 1.8.22.
 
 
-### Why Integrate MCP Server Directly Into `maestro-cli`?
+### Where the MCP server runs
 
-- **Dependency Management:** The MCP server needs access to abstractions like `MaestroSessionManager` and other CLI internals. Placing it in a separate module (e.g., `maestro-mcp`) would create a circular dependency between `maestro-cli` and the new module.
-- **Simplicity:** Keeping all MCP logic within `maestro-cli` avoids complex build configurations and makes the integration easier to maintain and review.
-- **Extensibility:** This approach allows new tools to be added with minimal boilerplate and direct access to CLI features.
+The server, its tools and the viewer are part of `maestro-cli`, the `maestro` command itself, which links against no engine. What a tool does on a device (`list_devices`, `inspect_screen`, `take_screenshot`, `run`) it asks of an engine through the engine API: the engine runs as a second process for the length of the session, and the two exchange one JSON object a line over the engine's stdin and stdout. The methods and events are laid down in `maestro-cli/src/main/java/maestro/cli/engine/README.md`.
+
+- **One server, any engine:** the server depends on the API, not on the code behind it, so it can serve whichever engine a call needs.
+- **Small contract:** an engine offers a handful of methods, and says what a run is doing as it goes. It needs no MCP SDK and no knowledge of MCP or of the viewer.
+- **One flow a run:** an engine runs one flow at a time. The `run` tool runs files one after another, and asks the engine which flows a folder holds and in what order (`plan`).
+- **Cloud tools:** `list_cloud_devices`, `run_on_cloud`, `get_cloud_run_status` and `describe_cloud_run` talk to Maestro Cloud from here, as `maestro cloud` does. `run_on_cloud` asks the engine which flows it is given and which files they need (`plan`), and packages them itself.
 
 ### Potential Future Improvements
 
-- **Shared Abstractions:** If more MCP-related code or other integrations are needed, consider extracting shared abstractions (e.g., session management, tool interfaces) into a `common` or `core` module. This would allow for a clean separation and potentially enable a standalone `maestro-mcp` module.
 - **Streamable HTTP:** The MCP tool channel currently uses STDIO; the viewer-side HTTP server is unrelated. Adding a Streamable HTTP transport for MCP tool calls is still future work.

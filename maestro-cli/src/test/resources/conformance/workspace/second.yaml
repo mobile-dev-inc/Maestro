@@ -1,0 +1,7 @@
+appId: com.example.conformance
+tags:
+  - regression
+properties:
+  owner: conformance
+---
+- evalScript: ${output.second = 1}

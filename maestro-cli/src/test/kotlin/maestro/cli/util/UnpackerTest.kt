@@ -12,23 +12,6 @@ class UnpackerTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `unpack closes streams when contents differ or match`() {
-        val resource = Unpacker::class.java.classLoader.getResource("unpacker/fixture.txt")!!
-        for (content in listOf("", "simulator binary fixture\n")) {
-            val target = tempDir.resolve("fixture.txt").toFile()
-            target.writeText(content)
-
-            Unpacker.unpack("unpacker/fixture.txt", target)
-
-            assertThat(target.readText()).isEqualTo("simulator binary fixture\n")
-            assertNoOpenStreams(target)
-            if (resource.protocol == "file") {
-                assertNoOpenStreams(File(resource.toURI()))
-            }
-        }
-    }
-
-    @Test
     fun `unpackTree closes target streams before replacing existing files`() {
         val target = tempDir.resolve("fixture.txt").toFile()
         for (content in listOf("", "simulator binary fixture\n")) {

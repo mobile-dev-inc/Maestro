@@ -1,37 +1,31 @@
 package maestro.cli.mcp.tools
 
 import com.google.common.truth.Truth.assertThat
-import io.mockk.mockk
-import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.put
+import maestro.cli.cloud.UploadPreparer
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 class RunOnCloudToolTest {
 
-    // Priority is checked before auth and before the files are resolved, so these never reach the network.
+    // Priority is checked before auth and before the files are resolved, so these never reach the network,
+    // nor the engine.
     private fun handle(priority: JsonElement): String {
-        val request = CallToolRequest(
-            CallToolRequestParams(
-                name = "run_on_cloud",
-                arguments = buildJsonObject {
-                    put("app_file", "missing.apk")
-                    put("flows", "missing.yaml")
-                    put("project_id", "proj_test")
-                    put("priority", priority)
-                },
-            )
+        val result = RunOnCloudTool.handle(
+            buildJsonObject {
+                put("app_file", "missing.apk")
+                put("flows", "missing.yaml")
+                put("project_id", "proj_test")
+                put("priority", priority)
+            },
+            NoEngine,
         )
-        val result = runBlocking { RunOnCloudTool.create().handler(mockk<ClientConnection>(), request) }
         assertThat(result.isError).isTrue()
-        return (result.content.single() as TextContent).text
+        return result.text
     }
 
     @Test
@@ -44,5 +38,9 @@ class RunOnCloudToolTest {
         listOf(JsonPrimitive("low"), JsonPrimitive("NORMAL"), JsonPrimitive("High"), JsonNull).forEach {
             assertThat(handle(it)).doesNotContain("Unknown priority")
         }
+    }
+
+    private object NoEngine : UploadPreparer {
+        override fun prepare(request: UploadPreparer.Request, dir: Path) = error("the engine was asked to prepare an upload")
     }
 }

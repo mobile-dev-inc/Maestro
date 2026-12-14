@@ -1,20 +1,20 @@
 package maestro.cli.runner.resultview
 
-import io.ktor.util.encodeBase64
 import java.time.Instant
+import java.util.Base64
 
 /**
  * Collects what a [ResultView] shows over time, so `maestro record` can overlay it on the screen recording.
  * Views only report to a recorder when given one, so commands that don't render video retain nothing.
  */
-class FrameRecorder(private val now: () -> Instant = Instant::now) {
+internal class FrameRecorder(private val now: () -> Instant = Instant::now) {
 
     // Timestamped with when each screen was shown, in epoch milliseconds.
     private val frames = mutableListOf<Frame>()
 
     /** Records [screen], the full text the view currently shows. */
     fun record(screen: String) {
-        frames.add(Frame(now().toEpochMilli(), screen.encodeBase64()))
+        frames.add(Frame(now().toEpochMilli(), Base64.getEncoder().encodeToString(screen.toByteArray())))
     }
 
     /**

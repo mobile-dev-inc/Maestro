@@ -1,9 +1,8 @@
 package maestro.cli.command
 
-import maestro.cli.DisableAnsiMixin
-import maestro.cli.ShowHelpMixin
-import maestro.debuglog.DebugLogStore
+import net.harawata.appdirs.AppDirsFactory
 import picocli.CommandLine
+import java.io.File
 import java.util.concurrent.Callable
 
 @CommandLine.Command(
@@ -12,7 +11,7 @@ import java.util.concurrent.Callable
         "Report a bug - Help us improve your experience!"
     ]
 )
-class BugReportCommand : Callable<Int> {
+internal class BugReportCommand : Callable<Int> {
 
     @CommandLine.Mixin
     var disableANSIMixin: DisableAnsiMixin? = null
@@ -23,10 +22,13 @@ class BugReportCommand : Callable<Int> {
     override fun call(): Int {
         val message = """
             Please open an issue on GitHub: https://github.com/mobile-dev-inc/Maestro/issues/new?template=bug_report.yaml
-            Attach the files found in this folder ${DebugLogStore.logDirectory}
+            Attach the files found in this folder ${logDirectory()}
             """.trimIndent()
         println(message)
         return 0
     }
+
+    /** Where an engine keeps the logs of its runs. */
+    private fun logDirectory() = File(AppDirsFactory.getInstance().getUserLogDir("maestro", null, "mobile_dev"))
 
 }

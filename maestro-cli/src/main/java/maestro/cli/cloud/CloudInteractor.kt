@@ -2,31 +2,23 @@ package maestro.cli.cloud
 
 import maestro.cli.CliError
 import maestro.cli.analytics.Analytics
+import maestro.cli.analytics.CloudRunFinishedEvent
+import maestro.cli.analytics.CloudUploadSucceededEvent
 import maestro.cli.analytics.CloudUploadTriggeredEvent
 import maestro.cli.api.ApiClient
 import maestro.cli.api.DeviceConfiguration
 import maestro.cli.api.OrgResponse
 import maestro.cli.api.ProjectResponse
-import maestro.cli.api.UploadPriority
 import maestro.cli.api.UploadStatus
 import maestro.cli.auth.Auth
-import maestro.device.Platform
-import maestro.cli.insights.AnalysisDebugFiles
+import maestro.cli.command.ReportFormat
+import maestro.cli.command.UploadPriority
 import maestro.cli.model.FlowStatus
 import maestro.cli.model.TestExecutionSummary
-import maestro.cli.report.HtmlInsightsAnalysisReporter
-import maestro.cli.report.ReportFormat
+import maestro.cli.promotion.PromotionStateManager
 import maestro.cli.report.ReporterFactory
-import maestro.cli.util.FileUtils.isWebFlow
-import maestro.cli.util.FileUtils.isZip
 import maestro.cli.util.PrintUtils
-import maestro.cli.util.zipApp
-import maestro.orchestra.workspace.WorkspaceUtils
 import maestro.cli.view.ProgressBar
-import com.github.ajalt.mordant.terminal.Terminal
-import com.github.ajalt.mordant.input.interactiveSelectList
-import maestro.cli.analytics.CloudRunFinishedEvent
-import maestro.cli.analytics.CloudUploadSucceededEvent
 import maestro.cli.view.TestSuiteStatusView
 import maestro.cli.view.TestSuiteStatusView.TestSuiteViewModel.Companion.toViewModel
 import maestro.cli.view.TestSuiteStatusView.flowUrl
@@ -35,37 +27,24 @@ import maestro.cli.view.box
 import maestro.cli.view.cyan
 import maestro.cli.view.render
 import maestro.cli.view.yellow
-import maestro.cli.promotion.PromotionStateManager
-import maestro.orchestra.validation.AppMetadataAnalyzer
-import maestro.orchestra.validation.AppMetadata
-import maestro.cli.web.WebInteractor
-import maestro.orchestra.validation.AppValidationException
-import maestro.orchestra.validation.AppValidator
-import maestro.orchestra.validation.WorkspaceValidationException
-import maestro.orchestra.validation.WorkspaceValidator
-import maestro.device.CPU_ARCHITECTURE
-import maestro.device.DeviceSpec
-import maestro.device.locale.AndroidLocale
-import maestro.utils.TemporaryDirectory
+import com.github.ajalt.mordant.terminal.Terminal
+import com.github.ajalt.mordant.input.interactiveSelectList
 import okio.BufferedSink
 import okio.buffer
 import okio.sink
-import org.slf4j.LoggerFactory
 import java.io.File
-import java.nio.file.Path
-import java.util.*
 import java.util.concurrent.TimeUnit
 import kotlin.String
-import kotlin.io.path.absolute
 import kotlin.time.Duration.Companion.milliseconds
 
 val terminalStatuses = listOf(FlowStatus.CANCELED, FlowStatus.STOPPED, FlowStatus.SUCCESS, FlowStatus.ERROR)
 
-class CloudInteractor(
+/**
+ * Runs flows on Maestro Cloud: signs in, uploads the flows and the app, and follows the run to its end.
+ * What it uploads has been prepared for it. See [UploadPreparer].
+ */
+internal class CloudInteractor(
     private val client: ApiClient,
-    private val appFileValidator: (File) -> AppMetadata?,
-    private val workspaceValidator: WorkspaceValidator,
-    private val webManifestProvider: (() -> File?)? = null,
     private val auth: Auth = Auth(client),
     private val waitTimeoutMs: Long = TimeUnit.MINUTES.toMillis(30),
     private val minPollIntervalMs: Long = TimeUnit.SECONDS.toMillis(10),
@@ -73,13 +52,10 @@ class CloudInteractor(
     private val failOnTimeout: Boolean = true,
 ) {
 
-    private val logger = LoggerFactory.getLogger(CloudInteractor::class.java)
-
     fun upload(
+        upload: UploadPreparer.Prepared,
         flowFile: File,
-        appFile: File?,
         async: Boolean,
-        configFile: File? = null,
         mapping: File? = null,
         apiKey: String? = null,
         uploadName: String? = null,
@@ -88,7 +64,6 @@ class CloudInteractor(
         branch: String? = null,
         commitSha: String? = null,
         pullRequestId: String? = null,
-        env: Map<String, String> = emptyMap(),
         appBinaryId: String? = null,
         failOnCancellation: Boolean = false,
         includeTags: List<String> = emptyList(),
@@ -105,6 +80,7 @@ class CloudInteractor(
         iOSVersion: String? = null,
         priority: UploadPriority? = null,
     ): Int {
+        val env = upload.env
         if (!flowFile.exists()) throw CliError("File does not exist: ${flowFile.absolutePath}")
         if (mapping?.exists() == false) throw CliError("File does not exist: ${mapping.absolutePath}")
         if (async && reportFormat != ReportFormat.NOOP) throw CliError("Cannot use --format with --async")
@@ -120,7 +96,7 @@ class CloudInteractor(
         // Record cloud command usage for promotion message suppression
         PromotionStateManager().recordCloudCommandUsage()
 
-        // Track cloud upload triggered before any file I/O; platform unknown until binary is analyzed
+        // Track cloud upload triggered before anything is sent; the platform is not known here
         Analytics.trackEvent(CloudUploadTriggeredEvent(
             projectId = selectedProjectId,
             isBinaryUpload = appBinaryId != null,
@@ -131,160 +107,97 @@ class CloudInteractor(
       
         PrintUtils.message("Uploading Flow(s)...")
 
-        TemporaryDirectory.use { tmpDir ->
-            val workspaceZip = tmpDir.resolve("workspace.zip")
-            WorkspaceUtils.createWorkspaceZip(
-                file = flowFile.toPath().absolute(),
-                out = workspaceZip,
-                configOverride = configFile?.toPath()?.absolute(),
-            )
-            warnIfWorkspaceIsLarge(workspaceZip.toFile().length())
-            val progressBar = ProgressBar(20)
+        val workspaceZip = upload.workspace
+        warnIfWorkspaceIsLarge(workspaceZip.toFile().length())
+        val progressBar = ProgressBar(20)
+        val appFileToSend = upload.app
 
-            // Binary id or Binary file
-            val appFileToSend = getAppFile(appFile, appBinaryId, tmpDir, flowFile)
+        // The --device-os shape is the only switch: a full 'system-images;<os>;<tag>;<abi>' path was made into
+        // a device spec, which is sent instead of the loose fields below; a version-shaped
+        // or absent --device-os keeps today's loose-field send.
+        val androidDeviceSpec = upload.deviceSpec
 
-            // Validate app and resolve platform
-            // When appBinaryId is provided, skip CLI-side validation — the server validates
-            var resolvedPlatform: Platform? = null
-            if (appBinaryId == null) {
-                val appValidator = AppValidator(
-                    appFileValidator = appFileValidator,
-                    webManifestProvider = webManifestProvider,
-                    iosMinOSVersionProvider = { file ->
-                        val metadata = AppMetadataAnalyzer.getIosAppMetadata(file) ?: return@AppValidator null
-                        val major = metadata.minimumOSVersion.substringBefore(".").toIntOrNull() ?: return@AppValidator null
-                        AppValidator.IosMinOSVersion(major = major, full = metadata.minimumOSVersion)
-                    },
-                )
-                val resolvedAppValidation = try {
-                    appValidator.validate(appFile = appFileToSend, appBinaryId = null)
-                } catch (e: AppValidationException) {
-                    throw CliError(e.message ?: "App validation failed")
-                }
-                resolvedPlatform = resolvedAppValidation.platform
+        val response = client.upload(
+            authToken = authToken,
+            appFile = appFileToSend?.toPath(),
+            workspaceZip = workspaceZip,
+            uploadName = uploadName,
+            mappingFile = mapping?.toPath(),
+            repoOwner = repoOwner,
+            repoName = repoName,
+            branch = branch,
+            commitSha = commitSha,
+            pullRequestId = pullRequestId,
+            env = env,
+            appBinaryId = appBinaryId,
+            includeTags = includeTags,
+            excludeTags = excludeTags,
+            disableNotifications = disableNotifications,
+            projectId = selectedProjectId,
+            progressListener = { totalBytes, bytesWritten ->
+                progressBar.set(bytesWritten.toFloat() / totalBytes.toFloat())
+            },
+            deviceLocale = if (androidDeviceSpec != null) null else deviceLocale,
+            deviceModel = if (androidDeviceSpec != null) null else deviceModel,
+            deviceOs = if (androidDeviceSpec != null) null else deviceOs,
+            deviceSpec = androidDeviceSpec,
+            androidApiLevel = if (androidDeviceSpec != null) null else androidApiLevel,
+            iOSVersion = if (androidDeviceSpec != null) null else iOSVersion,
+            priority = priority,
+        )
 
-                // Validate workspace against appId before uploading to catch errors early
-                try {
-                    workspaceValidator.validate(
-                        workspace = workspaceZip.toFile(),
-                        appId = resolvedAppValidation.appIdentifier,
-                        env = env,
-                        includeTags = includeTags,
-                        excludeTags = excludeTags,
-                    )
-                } catch (e: WorkspaceValidationException) {
-                    throw CliError(e.message ?: "Workspace validation failed")
-                }
-            }
+        // Track finish after upload completion
+        val platform = response.deviceConfiguration?.platform?.lowercase() ?: "unknown"
+        Analytics.trackEvent(CloudUploadSucceededEvent(
+            projectId = selectedProjectId,
+            platform = platform,
+            isBinaryUpload = appBinaryId != null,
+            usesEnvironment = env.isNotEmpty(),
+            deviceModel = deviceModel,
+            deviceOs = deviceOs
+        ))
 
-            // The --device-os shape is the only switch: a full 'system-images;<os>;<tag>;<abi>'
-            // path builds a typed DeviceSpec.Android and is sent instead of the loose fields
-            // below; a version-shaped or absent --device-os keeps today's loose-field send.
-            val fullImage = deviceOs?.takeIf { it.startsWith("system-images;") }
-            val androidDeviceSpec: DeviceSpec.Android? = fullImage?.let { image ->
-                // A full system-image path is Android by construction. If we validated the
-                // binary locally (appBinaryId == null) and it isn't Android, fail fast rather
-                // than sending an Android spec for an iOS/web app. The backend guards too.
-                if (appBinaryId == null && resolvedPlatform != Platform.ANDROID) {
-                    throw CliError(
-                        "--device-os is a full Android system image ($image) but the app is ${resolvedPlatform?.description}."
-                    )
-                }
-                val segments = image.split(";")
-                DeviceSpec.Android(
-                    model = deviceModel ?: DeviceSpec.Android.DEFAULT.model,
-                    os = segments[1],
-                    systemImageOverride = image,
-                    locale = deviceLocale?.let { AndroidLocale.fromString(it) }
-                        ?: DeviceSpec.Android.DEFAULT.locale,
-                    cpuArchitecture = CPU_ARCHITECTURE.entries.firstOrNull { it.value == segments[3] }
-                        ?: CPU_ARCHITECTURE.ARM64,
-                )
-            }
+        val project = requireNotNull(selectedProjectId)
+        val appId = response.appId
+        val uploadUrl = uploadUrl(project, appId, response.uploadId, client.domain)
+        val deviceInfo =
+            if (response.deviceConfiguration != null) printDeviceInfo(response.deviceConfiguration, deviceModel, deviceOs, deviceLocale) else ""
+        val warnings =
+            if (response.warnings.isEmpty()) "" else response.warnings.joinToString("\n", prefix = "\n", postfix = "\n") { it.yellow() }
+        val deviceMessage = deviceInfo + warnings
 
-            val response = client.upload(
-                authToken = authToken,
-                appFile = appFileToSend?.toPath(),
-                workspaceZip = workspaceZip,
-                uploadName = uploadName,
-                mappingFile = mapping?.toPath(),
-                repoOwner = repoOwner,
-                repoName = repoName,
-                branch = branch,
-                commitSha = commitSha,
-                pullRequestId = pullRequestId,
-                env = env,
-                appBinaryId = appBinaryId,
-                includeTags = includeTags,
-                excludeTags = excludeTags,
-                disableNotifications = disableNotifications,
-                projectId = selectedProjectId,
-                progressListener = { totalBytes, bytesWritten ->
-                    progressBar.set(bytesWritten.toFloat() / totalBytes.toFloat())
-                },
-                deviceLocale = if (androidDeviceSpec != null) null else deviceLocale,
-                deviceModel = if (androidDeviceSpec != null) null else deviceModel,
-                deviceOs = if (androidDeviceSpec != null) null else deviceOs,
-                deviceSpec = androidDeviceSpec,
-                androidApiLevel = if (androidDeviceSpec != null) null else androidApiLevel,
-                iOSVersion = if (androidDeviceSpec != null) null else iOSVersion,
-                priority = priority,
-            )
+        val uploadResponse = printMaestroCloudResponse(
+            async,
+            authToken,
+            failOnCancellation,
+            reportFormat,
+            reportOutput,
+            testSuiteName,
+            uploadUrl,
+            deviceMessage,
+            appId,
+            response.appBinaryId,
+            response.uploadId,
+            selectedProjectId,
+        )
 
-            // Track finish after upload completion
-            val platform = response.deviceConfiguration?.platform?.lowercase() ?: "unknown"
-            Analytics.trackEvent(CloudUploadSucceededEvent(
-                projectId = selectedProjectId,
-                platform = platform,
-                isBinaryUpload = appBinaryId != null,
-                usesEnvironment = env.isNotEmpty(),
-                deviceModel = deviceModel,
-                deviceOs = deviceOs
-            ))
+        Analytics.trackEvent(CloudRunFinishedEvent(
+            projectId = selectedProjectId,
+            totalFlows = uploadResponse.flows.size,
+            totalPassedFlows = uploadResponse.flows.count { it.status == FlowStatus.SUCCESS },
+            totalFailedFlows = uploadResponse.flows.count { it.status == FlowStatus.ERROR },
+            appPackageId = uploadResponse.appPackageId ?: "",
+            wasAppLaunched = uploadResponse.wasAppLaunched
+        ))
 
-            val project = requireNotNull(selectedProjectId)
-            val appId = response.appId
-            val uploadUrl = uploadUrl(project, appId, response.uploadId, client.domain)
-            val deviceInfo =
-                if (response.deviceConfiguration != null) printDeviceInfo(response.deviceConfiguration, deviceModel, deviceOs, deviceLocale) else ""
-            val warnings =
-                if (response.warnings.isEmpty()) "" else response.warnings.joinToString("\n", prefix = "\n", postfix = "\n") { it.yellow() }
-            val deviceMessage = deviceInfo + warnings
+        Analytics.flush()
 
-            val uploadResponse = printMaestroCloudResponse(
-                async,
-                authToken,
-                failOnCancellation,
-                reportFormat,
-                reportOutput,
-                testSuiteName,
-                uploadUrl,
-                deviceMessage,
-                appId,
-                response.appBinaryId,
-                response.uploadId,
-                selectedProjectId,
-            )
-
-            Analytics.trackEvent(CloudRunFinishedEvent(
-                projectId = selectedProjectId,
-                totalFlows = uploadResponse.flows.size,
-                totalPassedFlows = uploadResponse.flows.count { it.status == FlowStatus.SUCCESS },
-                totalFailedFlows = uploadResponse.flows.count { it.status == FlowStatus.ERROR },
-                appPackageId = uploadResponse.appPackageId ?: "",
-                wasAppLaunched = uploadResponse.wasAppLaunched
-            ))
-
-            Analytics.flush()
-            
-            return when (uploadResponse.status) {
-                UploadStatus.Status.SUCCESS -> 0
-                UploadStatus.Status.ERROR -> 1
-                UploadStatus.Status.CANCELED -> if (failOnCancellation) 1 else 0
-                UploadStatus.Status.STOPPED -> 1
-                else -> 1
-            }
+        return when (uploadResponse.status) {
+            UploadStatus.Status.SUCCESS -> 0
+            UploadStatus.Status.ERROR -> 1
+            UploadStatus.Status.CANCELED -> if (failOnCancellation) 1 else 0
+            UploadStatus.Status.STOPPED -> 1
+            else -> 1
         }
     }
 
@@ -387,27 +300,6 @@ class CloudInteractor(
         
         val selectedIndex = choices.indexOf(selection)
         return orgs[selectedIndex]
-    }
-
-    private fun getAppFile(
-        appFile: File?,
-        appBinaryId: String?,
-        tmpDir: Path,
-        flowFile: File
-    ): File? {
-        when {
-            appBinaryId != null -> return null
-
-            appFile != null -> if (appFile.isZip()) {
-                return appFile
-            } else {
-                return zipApp(appFile.absoluteFile, tmpDir)
-            }
-
-            flowFile.isWebFlow() -> return WebInteractor.createManifestFromWorkspace(flowFile)
-
-            else -> return null
-        }
     }
 
     private fun printMaestroCloudResponse(
@@ -720,10 +612,8 @@ class CloudInteractor(
             appBinaryId = appBinaryId,
             flows = upload.flows.map { uploadFlowResult ->
                 val failure = uploadFlowResult.errors.firstOrNull()
+                // A flow without a runId has no Cloud run link in the report.
                 val runId = uploadFlowResult.runId
-                if (projectId != null && runId == null) {
-                    logger.debug("Flow '{}' has no runId; omitting its Cloud run link from the report", uploadFlowResult.name)
-                }
                 TestExecutionSummary.FlowResult(
                     name = uploadFlowResult.name,
                     fileName = null,
@@ -738,40 +628,6 @@ class CloudInteractor(
             duration = upload.totalTime?.milliseconds,
             startTime = upload.startTime
         )
-    }
-
-    fun analyze(
-        apiKey: String?,
-        debugFiles: AnalysisDebugFiles,
-        debugOutputPath: Path,
-    ): Int {
-        val authToken = auth.getAuthToken(apiKey)
-        if (authToken == null) throw CliError("Failed to get authentication token")
-
-        PrintUtils.info("\n\uD83D\uDD0E Analyzing Flow(s)...")
-
-        try {
-            val response = client.analyze(authToken, debugFiles)
-
-            if (response.htmlReport.isNullOrEmpty()) {
-                PrintUtils.info(response.output)
-                return 0
-            }
-
-            val outputFilePath = HtmlInsightsAnalysisReporter().report(response.htmlReport, debugOutputPath)
-            val os = System.getProperty("os.name").lowercase(Locale.getDefault())
-
-            val formattedOutput = response.output.replace(
-                "{{outputFilePath}}",
-                "file:${if (os.contains("win")) "///" else "//"}${outputFilePath}\n"
-            )
-
-            PrintUtils.info(formattedOutput);
-            return 0;
-        } catch (error: CliError) {
-            PrintUtils.err("Unexpected error while analyzing Flow(s): ${error.message}")
-            return 1
-        }
     }
 
     companion object {

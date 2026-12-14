@@ -2,16 +2,10 @@ package maestro.cli.util
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import maestro.cli.api.CliVersion
-import maestro.cli.update.Updates
-import maestro.cli.view.red
-import maestro.device.CPU_ARCHITECTURE
 import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Properties
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /** [raw] trimmed, or null if blank or not printable ASCII (unsafe as a header value). */
 internal fun sanitizeGhActionVersion(raw: String?): String? {
@@ -29,14 +23,6 @@ object EnvUtils {
 
     val CLI_VERSION: CliVersion? = getCLIVersion()
 
-    fun getVersion(): CliVersion? {
-        return getCLIVersion().apply {
-            if (this == null) {
-                System.err.println("\nWarning: Failed to parse current version".red())
-            }
-        }
-    }
-
     val BASE_API_URL: String
         get() = System.getenv("MAESTRO_API_URL") ?: PROD_API_URL
 
@@ -52,32 +38,8 @@ object EnvUtils {
         return Paths.get(System.getProperty("user.home"), ".maestro")
     }
 
-    /**
-     * @return true, if we're executing from Windows Linux shell (WSL)
-     */
-    fun isWSL(): Boolean {
-        try {
-            val p1 = ProcessBuilder("printenv", "WSL_DISTRO_NAME").start()
-            if (!p1.waitFor(20, TimeUnit.SECONDS)) throw TimeoutException()
-            if (p1.exitValue() == 0 && String(p1.inputStream.readBytes()).trim().isNotEmpty()) {
-                return true
-            }
-
-            val p2 = ProcessBuilder("printenv", "IS_WSL").start()
-            if (!p2.waitFor(20, TimeUnit.SECONDS)) throw TimeoutException()
-            if (p2.exitValue() == 0 && String(p2.inputStream.readBytes()).trim().isNotEmpty()) {
-                return true
-            }
-        } catch (ignore: Exception) {
-            // ignore
-        }
-
-        return false
-    }
-
-    fun isWindows(): Boolean {
-        return OS_NAME.lowercase().startsWith("windows")
-    }
+    /** Whether this is a Linux shell on Windows (WSL), where an emulator is not started from. */
+    fun isWSL(): Boolean = listOf("WSL_DISTRO_NAME", "IS_WSL").any { !System.getenv(it).isNullOrBlank() }
 
     /**
      * Returns major version of Java, e.g. 8, 11, 17, 21.
@@ -117,68 +79,21 @@ object EnvUtils {
         return Pair(first = version.getOrNull(), second = channel.getOrNull())
     }
 
-    fun getMacOSArchitecture(): CPU_ARCHITECTURE {
-        return determineArchitectureDetectionStrategy().detectArchitecture()
-    }
-
-    private fun determineArchitectureDetectionStrategy(): ArchitectureDetectionStrategy {
-        return if (isWindows()) {
-            ArchitectureDetectionStrategy.WindowsArchitectureDetection
-        } else if (runProcess("uname").contains("Linux")) {
-            ArchitectureDetectionStrategy.LinuxArchitectureDetection
-        } else {
-            ArchitectureDetectionStrategy.MacOsArchitectureDetection
-        }
-    }
-
-    fun getCLIVersion(): CliVersion? {
+    /** The version of this distribution, which its build writes into `version.properties`. It is what `maestro --version` prints. */
+    fun versionString(): String? {
         val props = try {
-            Updates::class.java.classLoader.getResourceAsStream("version.properties").use {
+            EnvUtils::class.java.classLoader.getResourceAsStream("version.properties").use {
                 Properties().apply { load(it) }
             }
         } catch (e: Exception) {
             return null
         }
 
-        val versionString = props["version"] as? String ?: return null
-
-        return CliVersion.parse(versionString)
-    }
-}
-
-sealed interface ArchitectureDetectionStrategy {
-
-    fun detectArchitecture(): CPU_ARCHITECTURE
-
-    object MacOsArchitectureDetection : ArchitectureDetectionStrategy {
-        override fun detectArchitecture(): CPU_ARCHITECTURE {
-            fun runSysctl(property: String) = runProcess("sysctl", property).any { it.endsWith(": 1") }
-
-            // Prefer sysctl over 'uname -m' due to Rosetta making it unreliable
-            val isArm64 = runSysctl("hw.optional.arm64")
-            val isX86_64 = runSysctl("hw.optional.x86_64")
-            return when {
-                isArm64 -> CPU_ARCHITECTURE.ARM64
-                isX86_64 -> CPU_ARCHITECTURE.X86_64
-                else -> CPU_ARCHITECTURE.UNKNOWN
-            }
-        }
+        return props["version"] as? String
     }
 
-    object LinuxArchitectureDetection : ArchitectureDetectionStrategy {
-        override fun detectArchitecture(): CPU_ARCHITECTURE {
-            return when (runProcess("uname", "-m").first()) {
-              "x86_64" -> CPU_ARCHITECTURE.X86_64
-              "arm64" -> CPU_ARCHITECTURE.ARM64
-              else -> CPU_ARCHITECTURE.UNKNOWN
-            }
-        }
-    }
-
-    object WindowsArchitectureDetection: ArchitectureDetectionStrategy {
-        override fun detectArchitecture(): CPU_ARCHITECTURE {
-            return CPU_ARCHITECTURE.X86_64
-        }
+    fun getCLIVersion(): CliVersion? {
+        return CliVersion.parse(versionString() ?: return null)
     }
 }
 

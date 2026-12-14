@@ -1,9 +1,8 @@
 package maestro.cli.analytics
 
-import maestro.cli.model.FlowStatus
+import maestro.cli.util.AndroidEnvUtils
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.IOSEnvUtils
-import maestro.device.util.AndroidEnvUtils
 
 /**
  * Organization status enum
@@ -66,14 +65,15 @@ data class SuperProperties(
             "ios_versions" to ios_versions
         ) as Map<String, Any>
     }
-    
+
     /**
      * Create SuperProperties with current system information
      */
     companion object {
         fun create(): SuperProperties {
+            val (flutterVersion, flutterChannel) = EnvUtils.getFlutterVersionAndChannel()
             return SuperProperties(
-                app_version = EnvUtils.getVersion().toString(),
+                app_version = EnvUtils.CLI_VERSION.toString(),
                 platform = EnvUtils.OS_NAME,
                 env = if (System.getenv("MAESTRO_API_URL") != null) "dev" else "prod",
                 app = "cli",
@@ -82,8 +82,8 @@ data class SuperProperties(
                 os_arch = EnvUtils.OS_ARCH,
                 os_version = EnvUtils.OS_VERSION,
                 xcode_version = IOSEnvUtils.xcodeVersion,
-                flutter_version = EnvUtils.getFlutterVersionAndChannel().first,
-                flutter_channel = EnvUtils.getFlutterVersionAndChannel().second,
+                flutter_version = flutterVersion,
+                flutter_channel = flutterChannel,
                 android_versions = AndroidEnvUtils.androidEmulatorSdkVersions,
                 ios_versions = IOSEnvUtils.simulatorRuntimes
             )
@@ -159,54 +159,42 @@ data class CliCommandRunEvent(
 ) : CliUsageEvent
 
 /**
- * Test execution events
+ * How a command that an engine ran ended, which is as much as its exit code says: [ERROR] is a flow that
+ * failed as well as a run that could not start.
+ */
+enum class RunStatus {
+    SUCCESS,
+    ERROR,
+}
+
+/**
+ * Test execution events: `maestro test` of one flow
  */
 sealed interface TestRunEvent : PostHogEvent
 
 data class TestRunStartedEvent(
     override val name: String = "test_run_started",
-    val platform: String,
-) : TestRunEvent
-
-data class TestRunFailedEvent(
-    override val name: String = "test_run_failed",
-    val error: String,
-    val platform: String,
 ) : TestRunEvent
 
 data class TestRunFinishedEvent(
     override val name: String = "test_run_finished",
-    val status: FlowStatus,
-    val platform: String,
+    val status: RunStatus,
     val durationMs: Long
 ) : TestRunEvent
 
 
 /**
- * Workspace execution events
+ * Workspace execution events: `maestro test` of several flows, or of one as a suite
  */
 sealed interface WorkspaceRunEvent : PostHogEvent
 
 data class WorkspaceRunStartedEvent(
     override val name: String = "workspace_run_started",
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int
-) : WorkspaceRunEvent
-
-data class WorkspaceRunFailedEvent(
-    override val name: String = "workspace_run_failed",
-    val error: String,
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int,
 ) : WorkspaceRunEvent
 
 data class WorkspaceRunFinishedEvent(
     override val name: String = "workspace_run_finished",
-    val flowCount: Int,
-    val platform: String,
-    val deviceCount: Int,
+    val status: RunStatus,
     val durationMs: Long
 ) : WorkspaceRunEvent
 
@@ -217,14 +205,44 @@ sealed interface RecordEvent : PostHogEvent
 
 data class RecordStartedEvent(
     override val name: String = "maestro_cli_record_start",
-    val platform: String,
 ) : RecordEvent
 
 data class RecordFinishedEvent(
   override val name: String = "maestro_cli_record_finished",
-  val platform: String,
+  val status: RunStatus,
   val durationMs: Long
 ) : RecordEvent
+
+/**
+ * User Auth Event
+ */
+
+sealed interface AuthEvent : PostHogEvent
+
+data class UserAuthenticatedEvent(
+    override val name: String = "user_authenticated",
+    val isFirstAuth: Boolean,
+    val authMethod: String,
+) : AuthEvent
+
+data class UserLoggedOutEvent(
+  override val name: String = "user_logged_out",
+) : AuthEvent
+
+/**
+ * Print Hierarchy Events
+ */
+sealed interface PrintHierarchyEvent : PostHogEvent
+
+data class PrintHierarchyStartedEvent(
+    override val name: String = "print_hierarchy_started",
+) : PrintHierarchyEvent
+
+data class PrintHierarchyFinishedEvent(
+    override val name: String = "print_hierarchy_finished",
+    val success: Boolean,
+    val durationMs: Long,
+) : PrintHierarchyEvent
 
 /**
  * Cloud Upload Events
@@ -274,40 +292,6 @@ data class CloudRunFinishedEvent(
     val totalFailedFlows: Number,
     val wasAppLaunched: Boolean
 ) : CloudRunEvent
-
-/**
- * User Auth Event
- */
-
-sealed interface AuthEvent : PostHogEvent
-
-data class UserAuthenticatedEvent(
-    override val name: String = "user_authenticated",
-    val isFirstAuth: Boolean,
-    val authMethod: String,
-) : AuthEvent
-
-data class UserLoggedOutEvent(
-  override val name: String = "user_logged_out",
-) : AuthEvent
-
-/**
- * Print Hierarchy Events
- */
-sealed interface PrintHierarchyEvent : PostHogEvent
-
-data class PrintHierarchyStartedEvent(
-    override val name: String = "print_hierarchy_started",
-    val platform: String
-) : PrintHierarchyEvent
-
-data class PrintHierarchyFinishedEvent(
-    override val name: String = "print_hierarchy_finished",
-    val platform: String,
-    val success: Boolean,
-    val durationMs: Long,
-    val errorMessage: String? = null
-) : PrintHierarchyEvent
 
 /**
  * Trial Events

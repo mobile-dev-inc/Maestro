@@ -1,9 +1,6 @@
 package maestro.cli.mcp.tools
 
 import com.google.common.truth.Truth.assertThat
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -66,10 +63,8 @@ class DescribeCloudRunToolTest {
 
     @Test
     fun `handle rejects a missing run_id`() {
-        val result = DescribeCloudRunTool.handle(
-            CallToolRequest(CallToolRequestParams(name = "describe_cloud_run", arguments = buildJsonObject {}))
-        )
+        val result = DescribeCloudRunTool.handle(buildJsonObject {})
         assertThat(result.isError).isTrue()
-        assertThat((result.content.single() as TextContent).text).contains("run_id is required")
+        assertThat(result.text).contains("run_id is required")
     }
 }

@@ -18,7 +18,7 @@ import java.awt.image.DataBuffer
 import java.awt.image.DataBufferByte
 import java.awt.image.Raster
 
-object SkiaFonts {
+internal object SkiaFonts {
 
     val SANS_SERIF_FONT_FAMILIES = listOf("Inter", "Roboto", "Arial", "Avenir Next", "Avenir", "Helvetica Neue", "Helvetica", "Arial Nova", "Arimo", "Noto Sans", "Liberation Sans", "DejaVu Sans", "Nimbus Sans", "Clear Sans", "Lato", "Cantarell", "Arimo", "Ubuntu")
     val MONOSPACE_FONT_FAMILIES = listOf("Cascadia Code", "Source Code Pro", "Menlo", "Consolas", "Monaco", "Liberation Mono", "Ubuntu Mono", "Roboto Mono", "Lucida Console", "Monaco", "Courier New", "Courier")
@@ -42,7 +42,7 @@ object SkiaFonts {
 }
 
 // https://stackoverflow.com/a/70852824
-fun Image.toBufferedImage(): BufferedImage {
+internal fun Image.toBufferedImage(): BufferedImage {
     val storage = Bitmap()
     storage.allocPixelsFlags(ImageInfo.makeS32(this.width, this.height, ColorAlphaType.PREMUL), false)
     Canvas(storage).drawImage(this, 0f, 0f)
@@ -68,10 +68,10 @@ fun Image.toBufferedImage(): BufferedImage {
     return BufferedImage(colorModel, raster!!, false, null)
 }
 
-fun Rect.toRRect(radii: Float): RRect {
+internal fun Rect.toRRect(radii: Float): RRect {
     return RRect.makeLTRB(this.left, this.top, this.right, this.bottom, radii)
 }
 
-fun Rect.toRRect(tlRad: Float, trRad: Float, brRad: Float, blRad: Float): RRect {
+internal fun Rect.toRRect(tlRad: Float, trRad: Float, brRad: Float, blRad: Float): RRect {
     return RRect.makeLTRB(this.left, this.top, this.right, this.bottom, tlRad, trRad, brRad, blRad)
 }

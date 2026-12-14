@@ -1,6 +1,5 @@
 package maestro.cli.view
 
-import maestro.cli.DisableAnsiMixin
 import org.jline.jansi.Ansi
 
 class ProgressBar(private val width: Int) {
@@ -9,7 +8,7 @@ class ProgressBar(private val width: Int) {
     private var alreadyPrinted = 0
 
     fun set(progress: Float) {
-        if (DisableAnsiMixin.ansiEnabled) {
+        if (AnsiOutput.ansiEnabled) {
             val progressWidth = (progress * width).toInt()
             if (progressWidth == this.progressWidth) return
             this.progressWidth = progressWidth

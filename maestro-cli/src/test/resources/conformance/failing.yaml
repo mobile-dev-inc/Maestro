@@ -1,0 +1,7 @@
+# Fails at its second command, on any device, without an app.
+appId: com.example.conformance
+name: Failing
+---
+- evalScript: ${output.before = 1}
+- assertTrue: ${1 == 2}
+- evalScript: ${output.after = 1}

@@ -3,15 +3,14 @@ package maestro.cli.api
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.core.type.TypeReference
 import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.github.michaelbull.result.Err
-import com.github.michaelbull.result.Ok
-import com.github.michaelbull.result.Result
 import maestro.cli.CliError
 import maestro.cli.analytics.Analytics
 import maestro.cli.analytics.TrialStartedEvent
 import maestro.cli.analytics.TrialStartFailedEvent
 import maestro.cli.analytics.TrialStartPromptedEvent
+import maestro.cli.command.UploadPriority
 import maestro.cli.insights.AnalysisDebugFiles
 import maestro.cli.model.FlowStatus
 import maestro.cli.util.CiUtils
@@ -21,8 +20,6 @@ import maestro.cli.view.TestSuiteStatusView
 import maestro.cli.view.brightRed
 import maestro.cli.view.cyan
 import maestro.cli.view.green
-import maestro.device.DeviceSpec
-import maestro.device.serialization.DeviceSpecModule
 import maestro.utils.HttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -50,6 +47,7 @@ import kotlin.io.path.absolutePathString
 import kotlin.io.path.exists
 import kotlin.time.Duration.Companion.minutes
 
+/** The Maestro Cloud API: signing in, uploading flows and following their runs, and what the cloud has. */
 class ApiClient(
     private val baseUrl: String,
 ) {
@@ -177,7 +175,8 @@ class ApiClient(
         projectId: String,
         deviceModel: String? = null,
         deviceOs: String? = null,
-        deviceSpec: DeviceSpec? = null,
+        /** The device to run on, described whole, in place of the loose device fields. */
+        deviceSpec: JsonNode? = null,
         androidApiLevel: Int?,
         iOSVersion: String? = null,
         priority: UploadPriority? = null,
@@ -342,7 +341,7 @@ class ApiClient(
                     PrintUtils.info("\n[ERROR] Your trial has not started yet".brightRed())
                     PrintUtils.info("[INFO] Start your 7-day free trial with no credit card required!".green())
                     PrintUtils.info("${"[INPUT]".cyan()} Please enter your company name to start the free trial: ")
-                    
+
                     val scanner = Scanner(System.`in`)
                     val companyName = scanner.nextLine().trim()
 
@@ -630,7 +629,7 @@ class ApiClient(
 
     fun getOrgs(authToken: String): List<OrgResponse> {
         val url = "$baseUrl/v2/maestro-studio/orgs"
-      
+
         val request = Request.Builder()
             .header("Authorization", "Bearer $authToken")
             .url(url)
@@ -765,10 +764,6 @@ class ApiClient(
         private const val UPLOAD_READ_TIMEOUT_MINUTES = 15L
         private val JSON = jacksonObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-            // Without this, DeviceSpec.Android's systemImageOverride (@get:JsonIgnore, see
-            // DeviceSpec.kt) is invisible to Jackson's default bean introspection and the
-            // requestPart["deviceSpec"] send would silently drop the system-image override.
-            .registerModule(DeviceSpecModule())
     }
 }
 
@@ -781,24 +776,6 @@ data class UploadResponse(
     val appBinaryId: String?,
     val warnings: List<String> = emptyList(),
 )
-
-/** Queue priority of an upload within its org. Maestro Cloud defaults to [NORMAL] when none is sent. */
-enum class UploadPriority {
-    LOW,
-    NORMAL,
-    HIGH;
-
-    /** How Maestro Cloud expects the value: "low", "normal", "high". */
-    val apiName: String get() = name.lowercase()
-
-    companion object {
-        /** Case-insensitive match on the name; null when unknown. */
-        fun fromApiName(value: String): UploadPriority? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
-
-        /** Accepted values for help and error text: "low, normal, high". */
-        val apiNames: String get() = entries.joinToString { it.apiName }
-    }
-}
 
 data class AppBinaryInfo(
     val appBinaryId: String,
@@ -939,40 +916,11 @@ data class ProjectResponse(
   val name: String,
 )
 
-data class CliVersion(
-    val major: Int,
-    val minor: Int,
-    val patch: Int,
-) : Comparable<CliVersion> {
-
-    override fun compareTo(other: CliVersion): Int {
-        return COMPARATOR.compare(this, other)
-    }
-
-    override fun toString(): String {
-        return "$major.$minor.$patch"
-    }
-
-    companion object {
-
-        private val COMPARATOR = compareBy<CliVersion>({ it.major }, { it.minor }, { it.patch })
-
-        fun parse(versionString: String): CliVersion? {
-            val parts = versionString.split('.')
-            if (parts.size != 3) return null
-            val major = parts[0].toIntOrNull() ?: return null
-            val minor = parts[1].toIntOrNull() ?: return null
-            val patch = parts[2].toIntOrNull() ?: return null
-            return CliVersion(major, minor, patch)
-        }
-    }
-}
-
 class SystemInformationInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val newRequest = chain.request().newBuilder()
             .header("X-UUID", Analytics.uuid)
-            .header("X-VERSION", EnvUtils.getVersion().toString())
+            .header("X-VERSION", EnvUtils.CLI_VERSION.toString())
             .header("X-OS", EnvUtils.OS_NAME)
             .header("X-OSARCH", EnvUtils.OS_ARCH)
             .build()
