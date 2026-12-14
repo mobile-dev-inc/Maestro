@@ -3,6 +3,7 @@ package maestro.cli.analytics
 import com.google.common.truth.Truth.assertThat
 import maestro.cli.command.maestroCommandLine
 import maestro.cli.engine.Engine
+import maestro.cli.engine.Engines
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,7 +26,7 @@ class RunReportTest {
 
     /** The report of the run that [args] ask for, as the client makes it once it has parsed them. */
     private fun reportOf(vararg args: String): RunReport? {
-        val maestro = maestroCommandLine(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
+        val maestro = maestroCommandLine(Engines(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList())))
         return RunReport.of(maestro.parseArgs(*args).asCommandLineList().last().getCommand())
     }
 

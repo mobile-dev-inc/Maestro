@@ -51,6 +51,8 @@ dependencies {
         exclude(group = "io.ktor")
     }
     implementation(libs.jackson.module.kotlin)
+    // Reads which version of Maestro a workspace's config.yaml declares, which decides the engine.
+    implementation(libs.jackson.dataformat.yaml)
     implementation(libs.jackson.dataformat.xml)
     implementation(libs.jackson.datatype.jsr310)
     implementation(libs.posthog)

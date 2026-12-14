@@ -1,0 +1,9 @@
+Usage: maestro hierarchy3 [-h] [--[no-]ansi]
+Print out what is on the screen of the connected device, as Maestro 3 reads it
+  -h, --help   Display help message
+      --[no-]ansi, --[no-]color
+               Enable / disable colors and ansi output
+---
+command hierarchy3
+option -h, --help  arity=0  type=boolean  help
+option --no-ansi, --no-color  arity=0  type=boolean  negatable

@@ -17,11 +17,13 @@ import org.jline.jansi.Ansi.ansi
  * is up, or more than one, it asks the person at the terminal which to start or to use.
  *
  * The devices are the engine's to find and to start. [options] are the engine's own: where it looks for
- * devices, and how it reaches one it starts.
+ * devices, and how it reaches one it starts. Not every engine starts devices, so [starter] can be another
+ * engine than the one whose devices are listed.
  */
 internal class DevicePicker(
     private val engine: EngineApi,
     private val options: JsonObject = JsonObject(emptyMap()),
+    private val starter: EngineApi = engine,
 ) {
 
     /**
@@ -72,7 +74,7 @@ internal class DevicePicker(
                     ?: throw CliError("Please specify a platform")
                 if (chosen == "Web") return BROWSER
                 launching(chosen)
-                val id = DeviceStarter.start(engine, options = JsonObject(options + buildJsonObject { put("platform", chosen.lowercase()) }))
+                val id = DeviceStarter.start(starter, options = JsonObject(options + buildJsonObject { put("platform", chosen.lowercase()) }))
                 // As the engine lists it, now that it is up.
                 found().firstOrNull { it.id == id } ?: up(id, name = id, platform = chosen.lowercase())
             }
@@ -85,7 +87,7 @@ internal class DevicePicker(
                 if (startable.isEmpty()) throw CliError("No devices available. To proceed, either install Android SDK or Xcode.")
                 val device = choose(startable, "Choose a device to boot and run on.")
                 launching(TestDevices.known(device.platform))
-                up(DeviceStarter.start(engine, device = device.id, options = options), device.name, device.platform, device)
+                up(DeviceStarter.start(starter, device = device.id, options = options), device.name, device.platform, device)
             }
             else -> throw CliError("Please either start a device manually or via running maestro start-device to proceed running your flows")
         }

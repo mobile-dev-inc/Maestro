@@ -7,8 +7,10 @@ import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.Engines
 import maestro.cli.engine.SyntaxReport
 import picocli.CommandLine
+import java.io.File
 import java.nio.file.Paths
 import java.util.concurrent.Callable
 
@@ -16,7 +18,9 @@ import java.util.concurrent.Callable
  * `check-syntax`: has the engine check flow files, and prints its report.
  *
  * What is wrong with a flow, and how that is put, is the engine's to say. The client reads stdin when it is
- * asked to, hands the engine the files as they were named, and exits by how the check went.
+ * asked to, hands the engine the files as they were named, and exits by how the check went. The engine is
+ * the one for the version of Maestro the files are written for. A flow on stdin belongs to no workspace, and
+ * is checked as Maestro 2.
  */
 @CommandLine.Command(
     name = "check-syntax",
@@ -25,7 +29,9 @@ import java.util.concurrent.Callable
         "It does not check the JavaScript inside \${...} or whether a command is supported on a given platform.",
     ],
 )
-internal class CheckSyntaxCommand(private val engine: Engine) : Callable<Int> {
+internal class CheckSyntaxCommand(private val engines: Engines) : Callable<Int>, ChoosesEngine {
+
+    override fun engine(): Engine = engines.forFlows(files.filter { it != "-" }.map(::File))
 
     @CommandLine.Parameters(
         arity = "1..*",
@@ -50,6 +56,7 @@ internal class CheckSyntaxCommand(private val engine: Engine) : Callable<Int> {
         }
         val stdin = if (files == listOf("-")) System.`in`.readBytes().toString(Charsets.UTF_8) else null
 
+        val engine = engine()
         val report = try {
             EngineApi(engine).use { engineApi ->
                 SyntaxReport.ask(

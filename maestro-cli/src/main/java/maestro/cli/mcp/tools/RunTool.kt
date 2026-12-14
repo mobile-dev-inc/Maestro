@@ -4,6 +4,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import kotlinx.serialization.json.*
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApis
 import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.FlowEnv
 import maestro.cli.engine.FlowPlan
@@ -41,15 +42,23 @@ object RunTool {
         Use `cheat_sheet` for Maestro flow syntax.
     """
 
-    internal fun create(engine: EngineApi): RegisteredTool {
+    /** What the tool says besides, where Maestro 3 is installed and `version` is among its arguments. */
+    private const val MAESTRO_3_DESCRIPTION = """
+        Maestro 3: flows in `files` or `dir` are run by Maestro 3 when their workspace's `config.yaml` says
+        `version: 3`, and by Maestro 2 otherwise. Inline `yaml` is run by Maestro 2 unless `version` is 3.
+        Maestro 3 flows are written differently: use `inspect_screen3` and `cheat_sheet3` for them.
+    """
+
+    internal fun create(engines: EngineApis): RegisteredTool {
+        val maestro3 = engines.maestro3 != null
         return RegisteredTool(
             Tool(
                 name = TOOL_NAME,
-                description = TOOL_DESCRIPTION.trimIndent(),
-                inputSchema = buildInputSchema(),
+                description = TOOL_DESCRIPTION.trimIndent() + if (maestro3) "\n\n" + MAESTRO_3_DESCRIPTION.trimIndent() else "",
+                inputSchema = buildInputSchema(maestro3),
             )
         ) { request ->
-            handle(request, engine)
+            handle(request, engines)
         }
     }
 
@@ -57,10 +66,13 @@ object RunTool {
      * Runs what the agent named, one flow at a time, which is how an engine runs flows. Which flows a folder
      * holds, and in what order they run, is the engine's to say. Running them in that order, and saying what
      * came of it, is this tool's.
+     *
+     * Files and folders are run by the engine for the version of Maestro they are written for. Inline YAML
+     * belongs to no workspace: Maestro 2 runs it unless the call asks for Maestro 3.
      */
     internal fun handle(
         request: CallToolRequest,
-        engine: EngineApi,
+        engines: EngineApis,
     ): CallToolResult {
         val args = when (val parsed = RunToolArgs.parse(request.arguments)) {
             is ParseResult.Failure -> return errorResult(parsed.message)
@@ -69,7 +81,10 @@ object RunTool {
 
         return try {
             when (val input = args.input) {
-                is RunInput.InlineYaml -> runInline(engine, args, input.yaml)
+                is RunInput.InlineYaml -> {
+                    val engine = if (args.version == 3) engines.maestro3("`version: 3` asks for Maestro 3") else engines.maestro2
+                    runInline(engine, args, input.yaml)
+                }
                 is RunInput.Files -> {
                     // Paths are relative to this server's working directory, which the engine knows nothing of.
                     val files = input.paths.map { WorkingDirectory.resolve(it) }
@@ -77,13 +92,15 @@ object RunTool {
                     if (missing.isNotEmpty()) {
                         return errorResult("Files not found: ${missing.joinToString(", ") { it.absolutePath }}")
                     }
-                    runFlows(engine, args, listOf(FlowGroup(files.map { it.absoluteFile }, stopOnFailure = false)))
+                    runFlows(engines.forFlows(files), args, listOf(FlowGroup(files.map { it.absoluteFile }, stopOnFailure = false)))
                 }
                 is RunInput.Directory -> {
+                    val dir = WorkingDirectory.resolve(input.path)
+                    val engine = engines.forFlows(listOf(dir))
                     val plan = FlowPlan.ask(
                         engine,
                         FlowPlan.Request(
-                            flows = listOf(WorkingDirectory.resolve(input.path)),
+                            flows = listOf(dir),
                             includeTags = input.includeTags,
                             excludeTags = input.excludeTags,
                         ),
@@ -169,7 +186,7 @@ object RunTool {
         return run to commands
     }
 
-    private fun buildInputSchema(): ToolSchema = ToolSchema(
+    private fun buildInputSchema(maestro3: Boolean): ToolSchema = ToolSchema(
         properties = buildJsonObject {
             putJsonObject("device_id") {
                 put("type", "string")
@@ -203,6 +220,13 @@ object RunTool {
                 put("description", "Environment variables to inject into the flow(s).")
                 putJsonObject("additionalProperties") { put("type", "string") }
             }
+            if (maestro3) {
+                putJsonObject("version") {
+                    put("type", "integer")
+                    putJsonArray("enum") { add(2); add(3) }
+                    put("description", "The version of Maestro inline `yaml` is written for: 2 (the default) or 3, as `version` in a workspace's `config.yaml` says it for files. Valid only with `yaml`: `files` and `dir` are run by the version their workspace declares.")
+                }
+            }
         },
         required = listOf("device_id"),
     )
@@ -222,6 +246,8 @@ internal data class RunToolArgs(
     val deviceId: String,
     val input: RunInput,
     val env: Map<String, String>,
+    /** The version of Maestro inline YAML is written for: 2 or 3. */
+    val version: Int = 2,
 ) {
     companion object {
         fun parse(arguments: JsonObject?): ParseResult {
@@ -278,7 +304,19 @@ internal data class RunToolArgs(
                 ?.mapValues { it.value.jsonPrimitive.content }
                 ?: emptyMap()
 
-            return ParseResult.Success(RunToolArgs(deviceId, input, env))
+            // A number, or the same written as a string.
+            val version = when (val asked = (arguments["version"] as? JsonPrimitive)?.contentOrNull) {
+                null -> 2
+                "2", "3" -> asked.toInt()
+                else -> return ParseResult.Failure("`version` must be 2 or 3")
+            }
+            if ("version" in arguments && input !is RunInput.InlineYaml) {
+                return ParseResult.Failure(
+                    "`version` is only valid with `yaml`: `files` and `dir` are run by the version of Maestro their workspace's `config.yaml` declares"
+                )
+            }
+
+            return ParseResult.Success(RunToolArgs(deviceId, input, env, version))
         }
     }
 }

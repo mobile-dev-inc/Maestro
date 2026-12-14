@@ -13,6 +13,7 @@ Commands:
   cloud               Upload your flows on Cloud by using `maestro cloud sample/app.apk flows_folder/` (https://app.maestro.dev)
   record              Render a beautiful video of your Flow - Great for demos and bug reports
   hierarchy           Print out the view hierarchy of the connected device
+  hierarchy3          Print out what is on the screen of the connected device, as Maestro 3 reads it
   download-samples    Download sample apps and flows for trying out maestro without setting up your own app
   login               Log into Maestro Cloud
   logout              Log out of Maestro Cloud
@@ -41,6 +42,7 @@ subcommand cloud
 subcommand download-samples
 subcommand generate-completion
 subcommand hierarchy
+subcommand hierarchy3
 subcommand list-cloud-devices
 subcommand list-devices
 subcommand login

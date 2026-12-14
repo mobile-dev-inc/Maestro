@@ -7,6 +7,7 @@ import maestro.cli.analytics.CommandArgsSanitizer
 import maestro.cli.analytics.RunReport
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.Engines
 import maestro.cli.engine.EngineSupport
 import maestro.cli.insights.AnalysisNotification
 import maestro.cli.update.Updates
@@ -61,35 +62,49 @@ internal class MaestroCommand {
 }
 
 /**
+ * A command that says which engine it uses. The others that use one use Maestro 2.
+ *
+ * A command that takes flows uses the engine those flows are written for: see [Engines.forFlows]. A command
+ * named for Maestro 3, such as `hierarchy3`, uses Maestro 3.
+ */
+internal interface ChoosesEngine {
+    /** Throws [CliError] when no engine can be chosen, or the one that is needed is not installed. */
+    fun engine(): Engine
+}
+
+/**
  * `maestro` with every command it has, in the order its help lists them.
  *
- * [engine] is for the commands that ask an engine, through its API, for what only an engine knows or does:
+ * [engines] is for the commands that ask an engine, through its API, for what only an engine knows or does:
  * `mcp` and `hierarchy` for what is on a device, `cloud` for what it uploads, `check-syntax` for what is wrong
  * with a flow, `list-devices` for the devices there are, `test` and `record` for each flow they run.
  */
-internal fun maestroCommandLine(engine: Engine): CommandLine {
+internal fun maestroCommandLine(engines: Engines): CommandLine {
     val commandLine = CommandLine(MaestroCommand())
-        .addSubcommand(TestCommand(engine))
-        .addSubcommand(CloudCommand(engine))
-        .addSubcommand(RecordCommand(engine))
-        .addSubcommand(PrintHierarchyCommand(engine))
-        .addSubcommand(QueryCommand(engine))
+        .addSubcommand(TestCommand(engines))
+        .addSubcommand(CloudCommand(engines))
+        .addSubcommand(RecordCommand(engines))
+        .addSubcommand(PrintHierarchyCommand(engines.maestro2))
+        .addSubcommand(Hierarchy3Command(engines))
+        .addSubcommand(QueryCommand(engines.maestro2))
         .addSubcommand(DownloadSamplesCommand())
         .addSubcommand(LoginCommand())
         .addSubcommand(LogoutCommand())
         .addSubcommand(BugReportCommand())
         .addSubcommand(StudioCommand())
-        .addSubcommand(StartDeviceCommand(engine))
-        .addSubcommand(ListDevicesCommand(engine))
+        .addSubcommand(StartDeviceCommand(engines.maestro2))
+        .addSubcommand(ListDevicesCommand(engines.maestro2))
         .addSubcommand(ListCloudDevicesCommand())
         .addSubcommand(GenerateCompletion())
         .addSubcommand(ChatCommand())
-        .addSubcommand(CheckSyntaxCommand(engine))
-        .addSubcommand(McpCommand(engine))
+        .addSubcommand(CheckSyntaxCommand(engines))
+        .addSubcommand(McpCommand(engines))
         // Set once the commands are there, so that it holds for them too.
         .setUsageHelpWidth(160)
         .setCaseInsensitiveEnumValuesAllowed(true)
     commandLine.subcommands.getValue("generate-completion").commandSpec.usageMessage().hidden(true)
+    // A command for Maestro 3 is listed only where Maestro 3 is installed.
+    commandLine.subcommands.getValue("hierarchy3").commandSpec.usageMessage().hidden(engines.maestro3 == null)
     return commandLine
 }
 
@@ -102,8 +117,8 @@ internal fun maestroCommandLine(engine: Engine): CommandLine {
  *
  * Whatever the command, the client reports the run to analytics, and tells the user when a newer Maestro is out.
  */
-internal fun runMaestro(engine: Engine, args: Array<String>): Int {
-    val commandLine = maestroCommandLine(engine)
+internal fun runMaestro(engines: Engines, args: Array<String>): Int {
+    val commandLine = maestroCommandLine(engines)
     var versionAsked = false
     var reported = false
     // A run is reported once, also when a command gets as far as running before it rejects its arguments.
@@ -121,7 +136,9 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
         report(command)
         // Prints the help that was asked for, or the completion script, and is null when neither was.
         val answered = CommandLine.executeHelpRequest(parsed)
-        // What the engine does not have is turned down before the engine is started.
+        // What the engine does not have is turned down before the engine is started. A command that cannot say
+        // which engine it uses, because its flows are wrong or the engine is missing, says so itself when it runs.
+        val engine = runCatching { (asked as? ChoosesEngine)?.engine() }.getOrNull() ?: engines.maestro2
         val unsupported = EngineSupport.unsupported(parsed, engine)
         when {
             answered != null -> answered.also { versionAsked = commandLine.isVersionHelpRequested }
@@ -139,7 +156,7 @@ internal fun runMaestro(engine: Engine, args: Array<String>): Int {
     val reportUsageError = commandLine.parameterExceptionHandler
     commandLine.setParameterExceptionHandler { ex, exArgs ->
         report(ex.commandLine)
-        val unsupported = EngineSupport.unsupportedCommand(ex.commandLine, engine)
+        val unsupported = EngineSupport.unsupportedCommand(ex.commandLine, engines.maestro2)
         if (unsupported != null) usageError(ex.commandLine, unsupported) else reportUsageError.handleParseException(ex, exArgs)
     }
 

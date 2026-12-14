@@ -2,6 +2,7 @@ package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
 import maestro.cli.engine.Engine
+import maestro.cli.engine.Engines
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import picocli.CommandLine
@@ -47,7 +48,7 @@ class CheckSyntaxCommandTest {
         val previous = System.out
         System.setOut(PrintStream(out, true))
         try {
-            val exitCode = CommandLine(CheckSyntaxCommand(engine)).setCaseInsensitiveEnumValuesAllowed(true).execute(*arguments)
+            val exitCode = CommandLine(CheckSyntaxCommand(Engines(engine))).setCaseInsensitiveEnumValuesAllowed(true).execute(*arguments)
             return exitCode to out.toString()
         } finally {
             System.setOut(previous)

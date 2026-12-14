@@ -268,6 +268,14 @@ The client asks the user, runs the command in the terminal, and then sends the r
 
 Progress messages while a device starts are for a person to read, so they go to stderr.
 
+### `syntax`
+
+Describes the flow syntax this engine runs, written for an AI agent that is about to write flows: how a
+flow file is laid out, and each command with its arguments.
+
+Takes no params. Returns `syntax`, the text. The client hands it to the agent as is, so it always matches
+the engine that will run the flows.
+
 ### `query`
 
 Finds the elements on a device's screen that match a search.
@@ -284,6 +292,40 @@ At least one of `text` and `id` is required. If both are given, an element has t
 Returns `elements`, a list. The shape of an element is up to the engine: the client prints each one as
 JSON.
 
+## Which engine the client uses
+
+More than one engine can be installed. Maestro 2 always is: it ships with the client, in
+`lib/maestro-engine-2`. Maestro 3 is used if it is installed in `~/.maestro/engines/maestro-engine-3`
+(under `$XDG_STATE_HOME/maestro` instead, if that variable is set).
+
+**The flows decide which engine runs them.** The client finds the workspace's `config.yaml` and reads its
+`version`:
+
+- `version: 3` means Maestro 3.
+- Anything else, or no `version`, or no config at all, means Maestro 2.
+
+To find the config, the client looks in the flow's own folder and then in each folder above it. It stops at
+the top of the git repository. A config passed with `--config` is used instead.
+
+This is how the engine is chosen for `test`, `record`, `cloud`, `check-syntax`, and for the MCP tools
+`run` (with `files` or `dir`) and `run_on_cloud`. One run uses one engine. The client refuses to run
+flows written for different versions together, or flows for an engine that isn't installed.
+
+Some requests have no flow files to go by. For those, the name says which engine is used:
+
+| What                          | Maestro 2                     | Maestro 3                       |
+|-------------------------------|-------------------------------|---------------------------------|
+| Print what is on the screen   | `maestro hierarchy`           | `maestro hierarchy3`            |
+| MCP: read the screen          | `inspect_screen`              | `inspect_screen3`               |
+| MCP: learn the flow syntax    | `cheat_sheet`                 | `cheat_sheet3` (calls `syntax`) |
+| MCP: `run` with inline `yaml` | the default                   | pass `version: 3`               |
+
+The Maestro 3 column only appears when Maestro 3 is installed.
+
+Everything else that involves devices but not flows uses Maestro 2: `list-devices`, `start-device`,
+`query`, and the MCP tools `list_devices` and `take_screenshot`. Device IDs are the same in both engines,
+so a device found by one can be used with the other.
+
 ## Commands and options only some engines support
 
 The `maestro` command line is the same no matter which engine is behind it, so it includes some things
@@ -295,8 +337,8 @@ that not every engine supports:
 In the client's code, each of these is annotated with `@EngineOnly`, listing the engines that support it.
 Anything without the annotation either works with every engine or is handled by the client itself.
 
-If a user runs a command or passes an option that the current engine doesn't support, the client rejects
-it with an error before starting the engine. `EngineSupportTest` lists everything that is annotated.
+If a user runs a command or passes an option that the engine chosen for the run doesn't support, the
+client rejects it with an error before starting the engine. `EngineSupportTest` lists everything that is annotated.
 
 ## Testing an engine against this document
 

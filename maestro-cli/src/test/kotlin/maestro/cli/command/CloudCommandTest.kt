@@ -2,6 +2,7 @@ package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
 import maestro.cli.engine.Engine
+import maestro.cli.engine.Engines
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import picocli.CommandLine
@@ -42,5 +43,5 @@ class CloudCommandTest {
     private fun commandLine() = CommandLine(cloudCommand()).setCaseInsensitiveEnumValuesAllowed(true)
 
     // No engine is asked anything for as long as the command is only parsed.
-    private fun cloudCommand() = CloudCommand(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
+    private fun cloudCommand() = CloudCommand(Engines(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList())))
 }

@@ -10,6 +10,7 @@ import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.EngineDevice
 import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.Engines
 import maestro.cli.engine.FlowPlan
 import maestro.cli.engine.withEngines
 import maestro.cli.insights.TestAnalysis
@@ -43,15 +44,18 @@ import kotlin.io.path.absolutePathString
  * `maestro test`: runs flows on the devices of this machine.
  *
  * The client runs them: it asks an engine which flows there are, and runs them one at a time through the
- * engine's API. More than one flow, or one that a report is wanted of, is a suite: the flows run one after
- * another, on each device with an engine of its own, and the client says how each went. One flow on its own
- * ([runsOneFlow]) has its commands shown as they run, and with `--continuous` runs again each time it changes.
+ * engine's API. The engine is the one for the version of Maestro the flows are written for: see
+ * [Engines.forFlows]. More than one flow, or one that a report is wanted of, is a suite: the flows run one
+ * after another, on each device with an engine of its own, and the client says how each went. One flow on its
+ * own ([runsOneFlow]) has its commands shown as they run, and with `--continuous` runs again each time it changes.
  */
 @CommandLine.Command(
     name = "test",
     description = ["Test a Flow or set of Flows on a local iOS Simulator or Android Emulator"],
 )
-internal class TestCommand(private val engine: Engine) : Callable<Int> {
+internal class TestCommand(private val engines: Engines) : Callable<Int>, ChoosesEngine {
+
+    override fun engine(): Engine = engines.forFlows(flowFiles, configFile)
 
     @CommandLine.ParentCommand
     private var parent: MaestroCommand? = null
@@ -228,11 +232,12 @@ internal class TestCommand(private val engine: Engine) : Callable<Int> {
             throw CliError("Invalid screen size format. Please use the format {Width}x{Height}, e.g. 1920x1080.")
         }
 
+        val engine = engine()
         val output = TestOutput(debugOutput, flattenDebugOutput)
-        val engines = CopyOnWriteArrayList<EngineApi>()
+        val started = CopyOnWriteArrayList<EngineApi>()
         // Each engine keeps its log with the files of the run, and prints it as well when asked to.
-        fun newEngine(): EngineApi = EngineApi(engine, output.logs, parent?.verbose == true).also { engines += it }
-        return withEngines(close = { engines.forEach { it.close() } }) { leaving -> run(output, ::newEngine, leaving) }
+        fun newEngine(): EngineApi = EngineApi(engine, output.logs, parent?.verbose == true).also { started += it }
+        return withEngines(close = { started.forEach { it.close() } }) { leaving -> run(output, ::newEngine, leaving) }
     }
 
     /** Runs the flows on engines that [newEngine] starts, and returns the exit code. [leaving] says whether this process is ending. */

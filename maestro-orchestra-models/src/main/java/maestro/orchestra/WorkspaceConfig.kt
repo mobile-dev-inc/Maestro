@@ -17,6 +17,11 @@ data class WorkspaceConfig(
         ios = PlatformConfiguration.IOSConfiguration()
     ),
     val testOutputDir: String? = null,
+    /**
+     * Which version of Maestro the workspace's flows are written for. The `maestro` CLI reads it to pick the
+     * engine that runs them. Nothing here acts on it: it is listed so that it counts as a known key.
+     */
+    val version: String? = null,
 ) {
 
     data class MaestroNotificationConfiguration(
