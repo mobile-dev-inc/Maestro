@@ -995,6 +995,18 @@ internal class YamlCommandReaderTest {
     }
 
     @Test
+    fun `the version of a workspace is a key its config may have`() {
+        for (version in listOf("2", "3", "\"3\"", "3.0")) {
+            val config = "flows:\n  - \"*\"\nversion: $version\n"
+
+            assertThat(YamlCommandReader.findUnknownWorkspaceConfigKeys(config)).isEmpty()
+            assertThat(MaestroFlowParser.parseWorkspaceConfig(Paths.get("config.yaml"), config).version)
+                .isEqualTo(version.removeSurrounding("\""))
+        }
+        assertThat(MaestroFlowParser.parseWorkspaceConfig(Paths.get("config.yaml"), "flows:\n  - \"*\"\n").version).isNull()
+    }
+
+    @Test
     fun `findUnknownWorkspaceConfigKeys detects unknown keys`() {
         val config = """
             flows:
