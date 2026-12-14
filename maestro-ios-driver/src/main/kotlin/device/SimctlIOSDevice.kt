@@ -8,15 +8,11 @@ import maestro.utils.TempFileHandler
 import xcuitest.api.DeviceInfo
 import okio.Sink
 import okio.buffer
-import okio.source
 import org.slf4j.LoggerFactory
 import util.IOSLaunchArguments.toIOSLaunchArguments
 import util.LocalSimulatorUtils
 import xcuitest.installer.LocalXCTestInstaller
-import java.io.File
 import java.io.InputStream
-import java.nio.channels.Channels
-import java.nio.file.Files
 import java.time.Instant
 
 class SimctlIOSDevice(
@@ -30,7 +26,7 @@ class SimctlIOSDevice(
 
     private val localSimulatorUtils by lazy { LocalSimulatorUtils(tempFileHandler) }
 
-    private var screenRecording: LocalSimulatorUtils.ScreenRecording? = null
+    private var screenRecording: IOSScreenRecording? = null
 
     override fun open() {
         TODO("Not yet implemented")
@@ -116,32 +112,31 @@ class SimctlIOSDevice(
         TODO("Not yet implemented")
     }
 
+    @Synchronized
     override fun startScreenRecording(out: Sink): IOSScreenRecording {
-        val screenRecording = localSimulatorUtils.startScreenRecording(deviceId)
-        this.screenRecording = screenRecording
+        check(screenRecording == null) { "Screen recording already in progress" }
+        val recording = localSimulatorUtils.startScreenRecording(deviceId)
 
         return object : IOSScreenRecording {
-            override val startedAt: Instant = screenRecording.startedAt
+            override val startedAt: Instant = recording.startedAt
 
             override fun close() {
-                val file = stopScreenRecording() ?: return
-                val byteChannel = Files.newByteChannel(file.toPath())
-                val source = Channels.newInputStream(byteChannel).source().buffer()
-                val buffer = out.buffer()
-
-                buffer.writeAll(source)
-
-                byteChannel.close()
-                buffer.close()
-                file.delete()
+                synchronized(this@SimctlIOSDevice) {
+                    if (screenRecording !== this) return
+                    screenRecording = null
+                    try {
+                        out.buffer().use { localSimulatorUtils.stopScreenRecording(recording, it) }
+                    } finally {
+                        recording.file.delete()
+                    }
+                }
             }
-        }
+        }.also { screenRecording = it }
     }
 
-    private fun stopScreenRecording(): File? {
-        return screenRecording
-            ?.let { localSimulatorUtils.stopScreenRecording(it) }
-            .also { screenRecording = null }
+    @Synchronized
+    internal fun stopScreenRecording() {
+        screenRecording?.close()
     }
 
     override fun addMedia(path: String) {

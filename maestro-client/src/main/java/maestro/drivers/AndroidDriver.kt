@@ -61,6 +61,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.use
 
@@ -512,11 +513,9 @@ class AndroidDriver(
     override fun startScreenRecording(out: Sink): ScreenRecording {
         return metrics.measured("operation", mapOf("command" to "startScreenRecording")) {
 
-            val deviceScreenRecordingPath = "/sdcard/maestro-screenrecording.mp4"
-
             // The start probe below fires on this file appearing; a leftover from an earlier
             // recording would trip it before screenrecord has even launched.
-            connection.shell("rm -f $deviceScreenRecordingPath")
+            connection.shell("rm -f $SCREEN_RECORDING_PATH")
 
             // Cloud worker devices bake an extended screenrecord entry point that lifts the
             // stock 180s time limit and pins encoder-safe dimensions (maestro-device's
@@ -528,14 +527,14 @@ class AndroidDriver(
             }
 
             val recorderCommand = if (extendedRecorder != null) {
-                "$extendedRecorder --bit-rate '100000' $deviceScreenRecordingPath"
+                "$extendedRecorder --bit-rate '100000' $SCREEN_RECORDING_PATH"
             } else {
                 val timeLimit = if (getDeviceApiLevel() >= 34) "--time-limit 0" else ""
-                "screenrecord $timeLimit --bit-rate '100000' $deviceScreenRecordingPath"
+                "screenrecord $timeLimit --bit-rate '100000' $SCREEN_RECORDING_PATH"
             }
             val recorder = launchRecorder(recorderCommand)
 
-            val recordingStartedAt = awaitRecordingStart(deviceScreenRecordingPath, recorder)
+            val recordingStartedAt = awaitRecordingStart(SCREEN_RECORDING_PATH, recorder)
 
             object : ScreenRecording {
                 override val startedAt: Instant = recordingStartedAt
@@ -543,7 +542,7 @@ class AndroidDriver(
                 override fun close() {
                     stopRecorderAndAwait(recorder)
                     Thread.sleep(3000)
-                    connection.pull(out, deviceScreenRecordingPath).orThrowOnFailure()
+                    connection.pull(out, SCREEN_RECORDING_PATH).orThrowOnFailure()
                 }
             }
         }
@@ -1389,11 +1388,7 @@ class AndroidDriver(
         try {
             while (System.currentTimeMillis() < deadline) {
                 if (recorder.isDone) {
-                    try {
-                        recorder.get()
-                    } catch (e: ExecutionException) {
-                        throw e.cause ?: e
-                    }
+                    awaitRecorderExit(recorder)
                     throw AndroidOperationFailedException("Screen recorder exited before it started recording")
                 }
                 val checkSentAtMs = System.currentTimeMillis()
@@ -1411,7 +1406,7 @@ class AndroidDriver(
             // recorder must be gone before this returns: nothing else would stop it, and the next
             // start reuses its file path. Bounded, so a device that ignores the signal cannot hang
             // the failure; the original error is what the caller needs to see.
-            if (!recorder.isDone) runCatching { stopRecorderAndAwait(recorder, RECORDER_EXIT_TIMEOUT_MS) }
+            if (!recorder.isDone) runCatching { stopRecorderAndAwait(recorder) }
             throw e
         }
     }
@@ -1421,7 +1416,9 @@ class AndroidDriver(
      * the task is submitted, so its thread ends with the recorder instead of idling forever.
      */
     private fun launchRecorder(command: String): CompletableFuture<Void> {
-        val executor = Executors.newSingleThreadExecutor()
+        val executor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "maestro-screenrecord").apply { isDaemon = true }
+        }
         try {
             return CompletableFuture.runAsync({ runRecorder(command) }, executor)
         } finally {
@@ -1444,16 +1441,34 @@ class AndroidDriver(
     }
 
     /**
-     * Signals the recorder to stop and waits for it to exit, up to [timeoutMs] (unbounded when null).
+     * Sends SIGINT, then SIGKILL on timeout, waiting up to [RECORDER_EXIT_TIMEOUT_MS] after each signal.
      *
      * The extended entry point execs a patched copy named screenrecord-bin on images whose stock
      * binary caps the time limit; SIGINT both names so the moov atom gets flushed regardless of
      * which recorder ran.
      */
-    private fun stopRecorderAndAwait(recorder: CompletableFuture<*>, timeoutMs: Long? = null) {
-        runCatching { connection.shell("killall -INT screenrecord screenrecord-bin") } // Ignore failures
+    private fun stopRecorderAndAwait(recorder: CompletableFuture<*>) {
+        val path = SCREEN_RECORDING_PATH.replace(".", "[.]")
+        val recorderPids = "\$(pgrep -f '^([^ ]*/)?screenrecord(-bin)? .* $path *$')"
+        if (!recorder.isDone) connection.shell("kill -INT $recorderPids") // Ignore non-zero exit if already stopped
         try {
-            if (timeoutMs == null) recorder.get() else recorder.get(timeoutMs, TimeUnit.MILLISECONDS)
+            awaitRecorderExit(recorder)
+        } catch (_: TimeoutException) {
+            try {
+                if (!recorder.isDone) connection.shell("kill -KILL $recorderPids")
+                awaitRecorderExit(recorder)
+            } catch (e: Exception) {
+                if (e is DeviceConnectionException || e is InterruptedException) throw e
+                val failure = AndroidOperationFailedException("Screen recorder did not stop within ${RECORDER_EXIT_TIMEOUT_MS}ms")
+                failure.addSuppressed(e)
+                throw failure
+            }
+        }
+    }
+
+    private fun awaitRecorderExit(recorder: CompletableFuture<*>) {
+        try {
+            recorder.get(RECORDER_EXIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (e: ExecutionException) {
             // Unwrap so a transport death from the screenrecord task surfaces as the typed
             // DeviceConnectionException, not an ExecutionException that bypasses death classification.
@@ -1579,10 +1594,11 @@ class AndroidDriver(
         // images (screenrecord-bin, which close() must SIGINT for the moov atom
         // to be flushed).
         private const val EXTENDED_SCREENRECORD_PATH = "/data/local/tmp/screenrecord"
+        private const val SCREEN_RECORDING_PATH = "/sdcard/maestro-screenrecording.mp4"
         private const val SCREEN_RECORDING_START_TIMEOUT_MS = 10_000L
         /** Short, since the start is only known to within one interval; a check is a few ms over adb. */
         private const val SCREEN_RECORDING_START_POLL_MS = 20L
-        /** How long a failed start waits for the stopped recorder to exit. */
+        /** How long to wait for the stopped recorder to exit. */
         private const val RECORDER_EXIT_TIMEOUT_MS = 5_000L
     }
 }

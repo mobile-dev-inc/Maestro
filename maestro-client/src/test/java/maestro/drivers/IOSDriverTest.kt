@@ -5,6 +5,8 @@ import device.IOSDevice
 import device.IOSScreenRecording
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.slot
 import io.mockk.verify
 import ios.IOSDeviceErrors
 import maestro.utils.network.XCUITestServerError
@@ -22,6 +24,7 @@ import xcuitest.api.DeviceInfo
 import java.net.SocketTimeoutException
 import java.time.Instant
 import okio.Buffer
+import util.LocalSimulatorUtils
 
 class IOSDriverTest {
 
@@ -37,6 +40,28 @@ class IOSDriverTest {
         val recording = IOSDriver(iosDevice).startScreenRecording(Buffer())
 
         assertThat(recording.startedAt).isEqualTo(startedAt)
+    }
+
+    @Test
+    fun `close cleans up device logs when stopping an open recording fails`() {
+        val failure = IllegalStateException("Screen recording failed")
+        val device = mockk<IOSDevice> {
+            every { deviceId } returns "SIM"
+            every { close() } throws failure
+        }
+        val stream = mockk<Process>(relaxed = true)
+        val logFile = slot<File>()
+        mockkConstructor(LocalSimulatorUtils::class, localToThread = true) {
+            every { anyConstructed<LocalSimulatorUtils>().startDeviceLogStream("SIM", capture(logFile)) } returns stream
+            val driver = IOSDriver(device)
+            driver.startDeviceLogCapture()
+
+            val thrown = assertThrows<IllegalStateException> { driver.close() }
+
+            assertThat(thrown).isSameInstanceAs(failure)
+            verify(exactly = 1) { stream.destroy() }
+            assertThat(logFile.captured.exists()).isFalse()
+        }
     }
 
     @Test
