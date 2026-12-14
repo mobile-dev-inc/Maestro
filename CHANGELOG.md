@@ -5,6 +5,8 @@
 ## 2.14.0
 
 - Core: Maestro's library modules are no longer published to Maven Central (the last published version is 2.12.1). The CLI is unaffected
+- Core: Various dependency bumps to clear security scanner false positives
+- Core: Dead code and unused dependency removal
 - Android: fix `androidWebViewHierarchy: devtools` reading no web content on Android System WebView 148 and later, where every capture failed with `Expected HTTP 101 response but was '500 Internal Server Error'`
 - Android: fix `androidWebViewHierarchy: devtools` stalling or missing the app's WebView when another app with a WebView was frozen in the background. Maestro now only queries the on-screen app's WebView sockets
 - Android: the on-device driver listens on loopback only, so nothing else on the device's network can reach it
