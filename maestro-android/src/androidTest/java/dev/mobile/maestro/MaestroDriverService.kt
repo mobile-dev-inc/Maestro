@@ -91,10 +91,15 @@ class MaestroDriverService {
             .setActionAcknowledgmentTimeout(0L)
             .setWaitForIdleTimeout(0L)
             .setWaitForSelectorTimeout(0L)
+            // By default UiAutomation suppresses every accessibility service while it is connected.
+            // The host enables only MaestroAccessibilityService for the run, which Chrome 158+
+            // needs before it exposes a page's content, so it must not be suppressed.
+            .setUiAutomationFlags(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
 
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val uiDevice = UiDevice.getInstance(instrumentation)
-        val uiAutomation = instrumentation.uiAutomation
+        // Same flags as UiDevice's connection: asking with different flags would reconnect.
+        val uiAutomation = instrumentation.getUiAutomation(Configurator.getInstance().uiAutomationFlags)
 
         val port = InstrumentationRegistry.getArguments().getString("port", "7001").toInt()
 

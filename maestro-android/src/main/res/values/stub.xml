@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Maestro Driver</string>
+    <string name="accessibility_service_description">Lets Maestro read web pages in Chrome during a test run. Maestro enables it when a test run reaches Chrome and restores your previous accessibility settings afterwards.</string>
 </resources>
