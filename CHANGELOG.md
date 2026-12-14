@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 2.14.0
+
+- Core: Maestro's library modules are no longer published to Maven Central (the last published version is 2.12.1). The CLI is unaffected
+- Core: Various dependency bumps to clear security scanner false positives
+- Core: Dead code and unused dependency removal
+- Android: fix `androidWebViewHierarchy: devtools` reading no web content on Android System WebView 148 and later, where every capture failed with `Expected HTTP 101 response but was '500 Internal Server Error'`
+- Android: fix `androidWebViewHierarchy: devtools` stalling or missing the app's WebView when another app with a WebView was frozen in the background. Maestro now only queries the on-screen app's WebView sockets
+- Android: the on-device driver listens on loopback only, so nothing else on the device's network can reach it
+- Web: fix `css` selectors getting much slower as the page grows, which could take minutes per command on larger pages
+- Web: update Selenium to 4.54.0 for current Chrome DevTools Protocol support (supporting Chrome v156-158)
+- CLI: **Breaking:** `maestro login` no longer prints the Cloud API token. Something like `TOKEN=$(maestro login)` stops working; use `MAESTRO_CLOUD_API_KEY` for non-interactive use
+- CLI: `maestro login` listens for the sign-in callback on loopback only
+- CLI: stop sending screen and error reports, which went to endpoints that no longer exist and counted toward the API rate limit
+- CLI: fix device-transport failures writing a full stacktrace into the failure message in JUnit and other reports, instead of a one-line summary
+- CLI: fix `Final field parent … has been mutated reflectively` warnings on JDK 26
+- CLI: `maestro cloud` sends the `action-maestro-cloud` GitHub Action version with uploads, read from `MAESTRO_GH_ACTION_VERSION`, which the Action sets
+- CLI: remove defaults for the `disableAnimations` key under `platform.ios` and `platform.android` in the config.yaml (used only for Maestro Cloud)
+
+Thanks to @hSATAC, @martinusgalih and @saadfikri who contributed changes included in this release ❤️
+
 ## 2.13.0
 
 - iOS: fix elements missing from the view hierarchy on screens nested more than 60 levels deep, such as the items of an open menu
