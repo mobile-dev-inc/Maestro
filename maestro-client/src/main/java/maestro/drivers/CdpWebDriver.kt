@@ -227,6 +227,15 @@ class CdpWebDriver(
         }
     }
 
+    /** Reads an integer from the page, retrying while [executeJS] comes back empty. */
+    private fun readJsInt(js: String): Int {
+        repeat(JS_EXECUTION_MAX_ATTEMPTS) { attempt ->
+            (executeJS(js) as? Number)?.let { return it.toInt() }
+            if (attempt < JS_EXECUTION_MAX_ATTEMPTS - 1) Thread.sleep(JS_EXECUTION_RETRY_DELAY_MS)
+        }
+        throw IllegalStateException("Could not read $js from the browser (tried $JS_EXECUTION_MAX_ATTEMPTS times)")
+    }
+
     private fun isRetryableJsError(e: Exception): Boolean {
         val message = e.message ?: return false
         return message.contains("getContentDescription") ||
@@ -235,12 +244,13 @@ class CdpWebDriver(
 
     private fun scrollToPoint(point: Point): Long {
         ensureOpen()
-        val windowHeight = executeJS("window.innerHeight") as Int
+        val windowHeight = readJsInt("window.innerHeight")
 
         if (point.y >= 0 && point.y.toLong() <= windowHeight) return 0L
 
-        val scrolledPixels =
-            executeJS("(() => {const delta = ${point.y} - Math.floor(window.innerHeight / 2); window.scrollBy({ top: delta, left: 0, behavior: 'smooth' }); return delta})()") as Int
+        // Not retried via readJsInt: scrollBy has a side effect and must run only once.
+        val scrolledPixels = (executeJS("(() => {const delta = ${point.y} - Math.floor(window.innerHeight / 2); window.scrollBy({ top: delta, left: 0, behavior: 'smooth' }); return delta})()") as? Number)?.toInt()
+            ?: error("Could not read the scroll distance from the browser")
         sleep(3000L)
         return scrolledPixels.toLong()
     }
@@ -273,8 +283,8 @@ class CdpWebDriver(
     }
 
     override fun deviceInfo(): DeviceInfo {
-        val width = executeJS("window.innerWidth") as Int
-        val height = executeJS("window.innerHeight") as Int
+        val width = readJsInt("window.innerWidth")
+        val height = readJsInt("window.innerHeight")
 
         return DeviceInfo(
             platform = Platform.WEB,

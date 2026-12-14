@@ -4,6 +4,7 @@ import CdpTarget
 import com.google.common.truth.Truth.assertThat
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import maestro.MaestroException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -19,6 +20,28 @@ class CdpWebDriverTest {
 
     private fun target(id: String, type: String, url: String) =
         CdpTarget(id = id, title = id, url = url, type = type, webSocketDebuggerUrl = "ws://$id")
+
+    @Test
+    fun `deviceInfo retries when a window size read comes back empty`() {
+        val driver = spyk(makeDriver(), recordPrivateCalls = true)
+        every { driver["executeJS"]("window.innerWidth") } returnsMany listOf(null, 1280)
+        every { driver["executeJS"]("window.innerHeight") } returns 720
+
+        val info = driver.deviceInfo()
+
+        assertThat(info.widthPixels).isEqualTo(1280)
+        assertThat(info.heightPixels).isEqualTo(720)
+    }
+
+    @Test
+    fun `deviceInfo fails with a clear error when the window size never comes back`() {
+        val driver = spyk(makeDriver(), recordPrivateCalls = true)
+        every { driver["executeJS"](any<String>()) } returns null
+
+        val error = assertThrows<IllegalStateException> { driver.deviceInfo() }
+
+        assertThat(error.message).contains("window.innerWidth")
+    }
 
     @Test
     fun `selectTarget prefers the window Selenium holds`() {
