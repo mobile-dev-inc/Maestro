@@ -168,7 +168,8 @@ struct ViewHierarchyHandler: HTTPHandler {
         do {
             let snapshot = try AXClientProxy.sharedClient().snapshot(of: axElement, maxDepth: snapshotMaxDepth)
             let pieces = SnapshotPieces(maxDepth: snapshotMaxDepth, deadline: Date().addingTimeInterval(piecesTimeBudget))
-            let hierarchy = elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil, pieces: pieces)
+            let hierarchy = elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil,
+                parentFrame: nil, parentIsRemote: nil, visibleHostAnchor: nil, pieces: pieces)
             if let timeout = pieces.timeout {
                 NSLog("Snapshot in pieces timed out, returning a timeout so the host retries: \(timeout)")
                 throw AppError(type: .timeout, message: timeout)
@@ -285,7 +286,8 @@ struct ViewHierarchyHandler: HTTPHandler {
 
     private func elementHierarchy(xcuiElement: XCUIElement) throws -> AXElement {
         let snapshot = try xcuiElement.snapshot()
-        return elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil)
+        return elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil,
+                                parentFrame: nil, parentIsRemote: nil, visibleHostAnchor: nil)
     }
 
     /// Walks the snapshot tree (not `dictionaryRepresentation`, which is O(subtree)
@@ -295,17 +297,33 @@ struct ViewHierarchyHandler: HTTPHandler {
         snapshot: XCUIElementSnapshot,
         inheritedOffset: CGVector,
         parentWindowContextID: Double?,
+        parentFrame: AXFrame?,
+        parentIsRemote: @autoclosure () -> Bool?,
+        visibleHostAnchor: @autoclosure () -> VisibleHostAnchor?,
         pieces: SnapshotPieces? = nil,
         depth: Int = 0
     ) -> AXElement {
         let rawFrame = axFrame(from: snapshot.frame)
         let windowContextID = kvcDouble(snapshot, "windowContextID") ?? 0
 
-        let boundaryOffset = crossProcessWindowOffset(
-            snapshot: snapshot,
+        // Private snapshot getters can be expensive. Resolve them only at a remote
+        // window boundary, and cache them if its host-anchor chain needs them again.
+        lazy var snapshotIsRemote = remoteValue(snapshot)
+        lazy var snapshotVisibleRect = visibleFrameRect(snapshot)
+        lazy var snapshotVisibleFrame = visibleFrame(from: snapshotVisibleRect)
+        lazy var nextAnchor = VisibleHostAnchor.advance(previous: visibleHostAnchor(), rawFrame: rawFrame,
+            visibleFrame: snapshotVisibleFrame, windowContextID: windowContextID, isRemote: snapshotIsRemote)
+
+        let boundaryOffset = Self.crossProcessWindowOffset(
             rawFrame: rawFrame,
+            parentFrame: parentFrame,
             parentWindowContextID: parentWindowContextID,
-            windowContextID: windowContextID
+            windowContextID: windowContextID,
+            remoteSubtree: containsRemoteSubtree(snapshot, snapshotIsRemote: snapshotIsRemote),
+            parentIsRemote: parentIsRemote(),
+            visibleFrame: snapshotVisibleFrame,
+            allowsHostFallback: snapshotVisibleRect?.isNull == true,
+            visibleHostAnchor: visibleHostAnchor()
         )
         let currentOffset = CGVector(
             dx: inheritedOffset.dx + boundaryOffset.dx,
@@ -324,6 +342,9 @@ struct ViewHierarchyHandler: HTTPHandler {
                 snapshot: child,
                 inheritedOffset: currentOffset,
                 parentWindowContextID: windowContextID,
+                parentFrame: rawFrame,
+                parentIsRemote: snapshotIsRemote,
+                visibleHostAnchor: nextAnchor,
                 pieces: pieces,
                 depth: childDepth
             )
@@ -400,29 +421,51 @@ struct ViewHierarchyHandler: HTTPHandler {
     }
 
     /// Offset to apply to descendant frames when crossing into a cross-process
-    /// window (e.g. HealthKit/share sheet). All three signals — windowContextID
-    /// transition, remote subtree, finite visibleFrame — must align; the remote
-    /// check guards against in-process boundaries like UITextEffectsWindow where
-    /// a non-zero visibleFrame delta is ordinary clipping.
-    private func crossProcessWindowOffset(
-        snapshot: XCUIElementSnapshot,
+    /// window (e.g. HealthKit/share sheet). Both the windowContextID transition
+    /// and remote subtree must align; the remote check guards against in-process
+    /// boundaries like UITextEffectsWindow where a non-zero visibleFrame delta
+    /// is ordinary clipping. A null visibleFrame may use a confirmed visible host.
+    nonisolated static func crossProcessWindowOffset(
         rawFrame: AXFrame,
+        parentFrame: AXFrame?,
         parentWindowContextID: Double?,
-        windowContextID: Double
+        windowContextID: Double,
+        remoteSubtree: @autoclosure () -> Bool,
+        parentIsRemote: @autoclosure () -> Bool?,
+        visibleFrame: @autoclosure () -> AXFrame?,
+        allowsHostFallback: @autoclosure () -> Bool,
+        visibleHostAnchor: @autoclosure () -> VisibleHostAnchor?
     ) -> CGVector {
         guard isCrossWindowContextBoundary(parentWindowContextID: parentWindowContextID, windowContextID: windowContextID),
-              containsRemoteSubtree(snapshot),
-              let visibleFrame = visibleFrame(snapshot) else {
+              remoteSubtree() else {
             return .zero
         }
 
-        return CGVector(
-            dx: visibleFrame.x - rawFrame.x,
-            dy: visibleFrame.y - rawFrame.y
-        )
+        if let visibleFrame = visibleFrame() {
+            return CGVector(
+                dx: visibleFrame.x - rawFrame.x,
+                dy: visibleFrame.y - rawFrame.y
+            )
+        }
+
+        guard allowsHostFallback(), let parentWindowContextID = parentWindowContextID,
+              parentWindowContextID.isFinite, windowContextID.isFinite,
+              parentIsRemote() == false, let parentFrame = parentFrame,
+              let anchor = visibleHostAnchor(), anchor.windowContextID == parentWindowContextID,
+              anchor.frame == parentFrame,
+              parentFrame.x.isFinite, parentFrame.y.isFinite,
+              parentFrame.width.isFinite, parentFrame.height.isFinite,
+              parentFrame.width > 0, parentFrame.height > 0,
+              rawFrame.x == 0, rawFrame.y == 0,
+              rawFrame.width == parentFrame.width, rawFrame.height == parentFrame.height else {
+            return .zero
+        }
+        // Both frames are in their respective window coordinate spaces. The caller adds
+        // its inherited offset exactly once; applying it here would double nested shifts.
+        return CGVector(dx: parentFrame.x - rawFrame.x, dy: parentFrame.y - rawFrame.y)
     }
 
-    private func isCrossWindowContextBoundary(parentWindowContextID: Double?, windowContextID: Double) -> Bool {
+    private nonisolated static func isCrossWindowContextBoundary(parentWindowContextID: Double?, windowContextID: Double) -> Bool {
         guard let parentWindowContextID = parentWindowContextID else {
             return false
         }
@@ -431,27 +474,34 @@ struct ViewHierarchyHandler: HTTPHandler {
             && parentWindowContextID != windowContextID
     }
 
-    private func containsRemoteSubtree(_ snapshot: XCUIElementSnapshot) -> Bool {
-        if isRemote(snapshot) { return true }
+    private func containsRemoteSubtree(_ snapshot: XCUIElementSnapshot, snapshotIsRemote: Bool?) -> Bool {
+        if snapshotIsRemote == true { return true }
         return snapshot.children.contains(where: isRemote)
     }
 
     private func isRemote(_ snapshot: XCUIElementSnapshot) -> Bool {
-        guard let snapshotObject = snapshot as? NSObject,
-              snapshotObject.responds(to: NSSelectorFromString("isRemote")) else {
-            return false
-        }
-        return (snapshotObject.value(forKey: "isRemote") as? NSNumber)?.boolValue ?? false
+        remoteValue(snapshot) ?? false
     }
 
-    private func visibleFrame(_ snapshot: XCUIElementSnapshot) -> AXFrame? {
+    private func remoteValue(_ snapshot: XCUIElementSnapshot) -> Bool? {
+        guard let snapshotObject = snapshot as? NSObject,
+              snapshotObject.responds(to: NSSelectorFromString("isRemote")) else {
+            return nil
+        }
+        return (snapshotObject.value(forKey: "isRemote") as? NSNumber)?.boolValue
+    }
+
+    private func visibleFrameRect(_ snapshot: XCUIElementSnapshot) -> CGRect? {
         guard let snapshotObject = snapshot as? NSObject,
               snapshotObject.responds(to: NSSelectorFromString("visibleFrame")),
               let value = snapshotObject.value(forKey: "visibleFrame") as? NSValue else {
             return nil
         }
+        return value.cgRectValue
+    }
 
-        let rect = value.cgRectValue
+    private func visibleFrame(from rect: CGRect?) -> AXFrame? {
+        guard let rect = rect else { return nil }
         guard rect.origin.x.isFinite,
               rect.origin.y.isFinite,
               rect.size.width.isFinite,
@@ -502,5 +552,33 @@ struct ViewHierarchyHandler: HTTPHandler {
             "Width": frame.width,
             "Height": frame.height
         ]
+    }
+}
+
+/// Tracks a confirmed visible host through the observed same-origin proxy chain.
+/// A zero-size proxy may bridge the chain, but the parent must restore the full anchor
+/// frame before crossProcessWindowOffset accepts a remote-root translation.
+struct VisibleHostAnchor {
+    let frame: AXFrame
+    let windowContextID: Double
+
+    static func advance(previous: @autoclosure () -> VisibleHostAnchor?, rawFrame: AXFrame,
+                        visibleFrame: @autoclosure () -> AXFrame?, windowContextID: Double,
+                        isRemote: @autoclosure () -> Bool?) -> VisibleHostAnchor? {
+        guard isRemote() == false, windowContextID.isFinite, windowContextID != 0,
+              let visibleFrame = visibleFrame() else { return nil }
+        let finite = [rawFrame.x, rawFrame.y, rawFrame.width, rawFrame.height,
+                      visibleFrame.x, visibleFrame.y, visibleFrame.width, visibleFrame.height].allSatisfy(\.isFinite)
+        guard finite else { return nil }
+        if rawFrame.width > 0, rawFrame.height > 0, rawFrame == visibleFrame {
+            return VisibleHostAnchor(frame: rawFrame, windowContextID: windowContextID)
+        }
+        guard let previous = previous(), previous.windowContextID == windowContextID else { return nil }
+        let sameOrigin = rawFrame.x == previous.frame.x && rawFrame.y == previous.frame.y
+            && visibleFrame.x == previous.frame.x && visibleFrame.y == previous.frame.y
+        let visibleZeroProxy = visibleFrame.width == 0 && visibleFrame.height == 0
+        let rawZeroProxy = rawFrame.width == 0 && rawFrame.height == 0
+        guard sameOrigin, visibleZeroProxy, rawZeroProxy || rawFrame == previous.frame else { return nil }
+        return previous
     }
 }
