@@ -8,6 +8,12 @@ import okhttp3.Request
 import kotlin.time.Duration.Companion.minutes
 
 object CheatSheetTool {
+    private const val INLINE_YAML_NOTE =
+        "\n\n## MCP `run` tool: inline YAML\n\n" +
+            "Inline YAML passed to `run` must be a complete flow with an `appId` config section " +
+            "and a `---` separator:\n\n" +
+            "```yaml\nappId: com.example.app\n---\n- tapOn: 123\n```\n"
+
     fun create(): RegisteredTool {
         return RegisteredTool(
             Tool(
@@ -42,7 +48,7 @@ object CheatSheetTool {
                         )
                     }
                     
-                    val cheatSheetContent = response.body?.string() ?: ""
+                    val cheatSheetContent = (response.body?.string() ?: "") + INLINE_YAML_NOTE
                     
                     CallToolResult(content = listOf(TextContent(cheatSheetContent)))
                 }
