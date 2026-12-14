@@ -247,8 +247,8 @@ Answers `elements`, a list. What an element is made of is the engine's own: the 
 
 The command line is one, whichever engine is behind it, and holds more than every engine has: the commands
 that take a method not every engine has, and options that mean something to one engine only, which the client
-passes on among the `options` of a method without reading them. Each of these is marked with the engines that
-have it (`EngineOnly`). What is not marked is asked of every engine, or is the client's own to do.
+passes on among the `options` of a method. Each of these is marked with the engines that have it
+(`EngineOnly`). What is not marked is asked of every engine, or is the client's own to do.
 
 The client turns down a command or an option that the engine in use does not have, before it starts the
 engine. `EngineSupportTest` lists what is marked.

@@ -51,6 +51,7 @@ class EngineSupportTest {
             "test", listOf("--analyze", "--apple-team-id", "--driver-host-port", "--headless", "--reinstall-driver", "--screen-size"),
             "hierarchy", listOf("--android-webview-hierarchy", "--apple-team-id", "--compact", "--reinstall-driver"),
             "check-syntax", listOf("--format"),
+            "record", listOf("--apple-team-id"),
         )
     }
 
@@ -71,6 +72,8 @@ class EngineSupportTest {
         assertThat(unsupported(another, "hierarchy", "--compact")).isEqualTo("Option '--compact' is not available with the another engine.")
         assertThat(unsupported(another, "check-syntax", "--format", "json", "flow.yaml"))
             .isEqualTo("Option '--format' is not available with the another engine.")
+        assertThat(unsupported(another, "record", "--apple-team-id", "ABCDE12345", "flow.yaml"))
+            .isEqualTo("Option '--apple-team-id' is not available with the another engine.")
         // An option before the command counts as much as one after it.
         assertThat(unsupported(another, "--port", "5038", "test", "flows")).isEqualTo("Option '--port' is not available with the another engine.")
     }
