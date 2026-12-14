@@ -20,11 +20,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * that the rows of an earlier run stay above those of the next. It draws taps, swipes and typed text over the
  * screen, and is told of a device when the engine has connected to it.
  */
-internal class ViewerEvents {
+internal class ViewerEvents(
+    /** Shared by every engine the viewer shows, so that the numbers go up whichever engine ran. */
+    private val nextCommandId: AtomicInteger = AtomicInteger(),
+) {
 
     private class Row(val commandId: String, val yaml: String, val depth: Int, var status: String = "pending", var error: String? = null)
-
-    private val nextCommandId = AtomicInteger()
 
     /** The rows of each run that is going, by the request that runs it and then by the engine's id for the command. */
     private val runs = HashMap<Long?, LinkedHashMap<String, Row>>()

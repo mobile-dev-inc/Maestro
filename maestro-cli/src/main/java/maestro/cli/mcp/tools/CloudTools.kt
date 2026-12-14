@@ -4,16 +4,18 @@ import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import kotlinx.serialization.json.*
 import maestro.cli.cloud.EngineUploads
-import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApis
+import maestro.cli.engine.FlowPlan
 
 /**
  * The Maestro Cloud tools: what they are and what they do. They talk to the cloud from here. `run_on_cloud`
- * asks the engine which flows it is given and what they need.
+ * asks an engine which flows it is given and what they need: the engine for the version of Maestro the flows
+ * are written for.
  */
 internal object CloudTools {
 
-    fun create(engine: EngineApi): List<RegisteredTool> {
-        val uploads = EngineUploads(engine)
+    fun create(engines: EngineApis): List<RegisteredTool> {
+        val uploads = EngineUploads { request -> FlowPlan.ask(engines.forFlows(request.flows, request.config), request) }
         return listOf(
             tool(listCloudDevices) { ListCloudDevicesTool.handle() },
             tool(runOnCloud) { arguments -> RunOnCloudTool.handle(arguments, uploads) },

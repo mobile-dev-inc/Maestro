@@ -29,6 +29,10 @@ import javax.imageio.ImageIO;
  * Stands in for an engine in the client's tests. It answers each method of the API with something fixed, and
  * writes down how it was started and what it was asked. One class of plain Java, with no JSON library, so that
  * a test can pack it into a jar of its own.
+ *
+ * A test with more than one engine gives each but the first a name, with `-Dfake.engine=3`. A named engine
+ * writes to files of its own: the name is added to each file's name, as in `requests.txt.3`. It says its name
+ * in the hierarchy it answers, and has a `syntax`.
  */
 public class FakeEngineApi {
 
@@ -41,6 +45,9 @@ public class FakeEngineApi {
     private static final Pattern FLOW = Pattern.compile("\"flow\":\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final Pattern RECORDING = Pattern.compile("\"recording\":\"((?:[^\"\\\\]|\\\\.)*)\"");
 
+    /** Which engine this is, where a test has more than one. Empty for the one that has no name. */
+    private static final String ENGINE = System.getProperty("fake.engine", "");
+
     private static PrintStream out;
 
     public static void main(String[] args) throws Exception {
@@ -51,7 +58,7 @@ public class FakeEngineApi {
             return;
         }
 
-        String report = System.getenv("FAKE_ENGINE_REPORT");
+        String report = named(System.getenv("FAKE_ENGINE_REPORT"));
         if (report != null) {
             Properties started = new Properties();
             started.setProperty("args", String.valueOf(args.length));
@@ -109,8 +116,17 @@ public class FakeEngineApi {
                     error(id, "Device with id missing is not connected");
                 } else if (request.contains("\"format\":\"csv\"")) {
                     result(id, "{\"hierarchy\":\"element_num,depth,attributes,parent_num\\n0,0,\\\"\\\",\\n\"}");
+                } else if (!ENGINE.isEmpty()) {
+                    result(id, "{\"hierarchy\":\"{\\\"elements\\\":[],\\\"engine\\\":" + ENGINE + "}\"}");
                 } else {
                     result(id, "{\"hierarchy\":\"{\\\"elements\\\":[]}\"}");
+                }
+                break;
+            case "syntax":
+                if (ENGINE.isEmpty()) {
+                    error(id, "Unknown method: " + method);
+                } else {
+                    result(id, "{\"syntax\":\"The syntax of fake engine " + ENGINE + "\"}");
                 }
                 break;
             case "query":
@@ -373,8 +389,13 @@ public class FakeEngineApi {
         return text.replace("\\", "\\\\");
     }
 
+    /** The file a named engine writes to in place of [file]. */
+    private static String named(String file) {
+        return file == null || ENGINE.isEmpty() ? file : file + "." + ENGINE;
+    }
+
     private static void note(String variable, String text) throws Exception {
-        String file = System.getenv(variable);
+        String file = named(System.getenv(variable));
         if (file != null) {
             Files.write(Paths.get(file), text.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         }

@@ -12,7 +12,7 @@ import java.util.Properties
  * knowledge of an engine beyond where it is.
  */
 internal class Engine(
-    /** Which engine this is, of those the client knows. What only some engines have names them: see [EngineOnly]. */
+    /** Which engine this is, of those the client knows: [MAESTRO_2] or [MAESTRO_3]. [EngineOnly] marks use these names. */
     val name: String,
     /** The engine's whole classpath, as the `java` command takes it. */
     val classpath: String,
@@ -20,6 +20,14 @@ internal class Engine(
     /** The JVM options the engine is always started with, ahead of any the user adds. */
     val jvmArgs: List<String>,
 ) {
+
+    /** What to call this engine when talking to the user. */
+    val title: String
+        get() = when (name) {
+            MAESTRO_2 -> "Maestro 2"
+            MAESTRO_3 -> "Maestro 3"
+            else -> "the $name engine"
+        }
 
     class NotInstalled(dir: Path) : Exception(
         "This Maestro installation is incomplete: there is no engine in $dir\n" +
@@ -29,8 +37,11 @@ internal class Engine(
     companion object {
         const val MANIFEST = "engine.properties"
 
-        /** The Maestro 2 engine, which the `maestro-engine-2` module builds. */
+        /** The Maestro 2 engine, which the `maestro-engine-2` module builds and every distribution ships. */
         const val MAESTRO_2 = "maestro-engine-2"
+
+        /** The Maestro 3 engine. It is not part of the distribution: see [Engines]. */
+        const val MAESTRO_3 = "maestro-engine-3"
 
         /** The engine installed in [dir], which the caller knows to be the one called [name]. */
         fun load(dir: Path, name: String = MAESTRO_2): Engine {

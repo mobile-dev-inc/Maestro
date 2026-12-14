@@ -11,6 +11,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApis
 import org.junit.jupiter.api.Test
 
 class RunToolTest {
@@ -159,10 +160,35 @@ class RunToolTest {
     }
 
     @Test
+    fun `parse takes the version for inline yaml, as a number or as text`() {
+        fun inline(more: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildArgs {
+            put("device_id", "device-1")
+            put("yaml", "- tapOn: Search")
+            more()
+        }
+
+        assertThat(expectParseSuccess(inline {}).version).isEqualTo(2)
+        assertThat(expectParseSuccess(inline { put("version", 2) }).version).isEqualTo(2)
+        assertThat(expectParseSuccess(inline { put("version", 3) }).version).isEqualTo(3)
+        assertThat(expectParseSuccess(inline { put("version", "3") }).version).isEqualTo(3)
+        assertThat(expectParseFailure(inline { put("version", 4) })).isEqualTo("`version` must be 2 or 3")
+        assertThat(expectParseFailure(inline { put("version", "three") })).isEqualTo("`version` must be 2 or 3")
+    }
+
+    @Test
+    fun `parse takes no engine for files or a folder, whose workspace says it`() {
+        val files = expectParseFailure(buildArgs { put("device_id", "device-1"); putJsonArray("files") { add("flow.yaml") }; put("version", 3) })
+        val dir = expectParseFailure(buildArgs { put("device_id", "device-1"); put("dir", "flows"); put("version", 2) })
+
+        assertThat(files).startsWith("`version` is only valid with `yaml`")
+        assertThat(dir).startsWith("`version` is only valid with `yaml`")
+    }
+
+    @Test
     fun `handle returns error result when args are invalid`() {
         val result = RunTool.handle(
             CallToolRequest(CallToolRequestParams(name = "run", arguments = buildArgs { put("yaml", "- tapOn: x") })),
-            EngineApi { error("invalid arguments must not reach the engine") },
+            EngineApis(EngineApi { error("invalid arguments must not reach the engine") }),
         )
 
         assertThat(result.isError).isTrue()

@@ -27,7 +27,7 @@ internal object EngineSupport {
             for (option in part.matchedOptions()) {
                 val marked = (option.userObject() as? Field)?.getAnnotation(EngineOnly::class.java) ?: continue
                 if (engine.name !in marked.engines) {
-                    return "Option '${option.longestName()}' is not available with the ${engine.name} engine."
+                    return "Option '${option.longestName()}' is not available with ${engine.title}."
                 }
             }
             part = if (part.hasSubcommand()) part.subcommand() else null
@@ -39,6 +39,6 @@ internal object EngineSupport {
     fun unsupportedCommand(command: CommandLine, engine: Engine): String? {
         val marked = command.getCommand<Any>().javaClass.getAnnotation(EngineOnly::class.java) ?: return null
         if (engine.name in marked.engines) return null
-        return "`${command.commandSpec.qualifiedName()}` is not available with the ${engine.name} engine."
+        return "`${command.commandSpec.qualifiedName()}` is not available with ${engine.title}."
     }
 }

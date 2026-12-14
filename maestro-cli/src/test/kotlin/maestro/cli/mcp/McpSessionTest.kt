@@ -50,6 +50,8 @@ class McpSessionTest {
     private val report get() = dir.resolve("report.properties")
     private val requests get() = dir.resolve("requests.txt")
     private val stopped get() = dir.resolve("stopped.txt")
+    private val requests3 get() = dir.resolve("requests.txt.3")
+    private val maestro3Dir get() = dir.resolve("state").resolve("maestro").resolve("engines").resolve("maestro-engine-3")
     private val stderr get() = dir.resolve("stderr.txt")
 
     private val cloud = PostHogStandIn()
@@ -72,6 +74,17 @@ class McpSessionTest {
             jar.closeEntry()
         }
     }
+
+    /** Installs a second fake engine where the client looks for Maestro 3. It writes what it is asked to [requests3]. */
+    private fun installMaestro3() {
+        Files.createDirectories(maestro3Dir)
+        Files.writeString(maestro3Dir.resolve("engine.properties"), "main-class=${FakeEngineApi::class.java.name}\njvm-args=-Dfake.engine=3\n")
+        Files.copy(engineDir.resolve("fake-engine.jar"), maestro3Dir.resolve("fake-engine.jar"))
+    }
+
+    private fun methods(requests: Path): List<String> =
+        if (!Files.exists(requests)) emptyList()
+        else Files.readAllLines(requests).map { Json.parseToJsonElement(it).jsonObject.getValue("method").jsonPrimitive.content }
 
     @AfterEach
     fun stop() {
@@ -96,6 +109,84 @@ class McpSessionTest {
             "list_devices", "take_screenshot", "run", "inspect_screen", "cheat_sheet", "open_maestro_viewer",
             "list_cloud_devices", "run_on_cloud", "get_cloud_run_status", "describe_cloud_run",
         ).inOrder()
+    }
+
+    @Test
+    fun `where Maestro 3 is installed, the server has its tools, and each flow is run by the engine it is written for`() {
+        installMaestro3()
+        val three = Files.createDirectories(dir.resolve("three").resolve("flows"))
+        Files.writeString(dir.resolve("three").resolve("config.yaml"), "version: 3\n")
+        Files.writeString(three.resolve("login.yaml"), "a flow")
+        Files.writeString(Files.createDirectories(dir.resolve("two")).resolve("login.yaml"), "a flow")
+        writeIosApp(dir.resolve("app.zip"))
+
+        val initialized = startSession("mcp", "--no-viewer")
+
+        assertThat(initialized.getValue("instructions").jsonPrimitive.content).isEqualTo(INSTRUCTIONS_WITH_MAESTRO_3)
+        val tools = request("tools/list").getValue("tools").jsonArray.map { it.jsonObject }
+        assertThat(tools.map { it.getValue("name").jsonPrimitive.content }).containsExactly(
+            "list_devices", "take_screenshot", "run", "inspect_screen", "inspect_screen3", "cheat_sheet", "cheat_sheet3", "open_maestro_viewer",
+            "list_cloud_devices", "run_on_cloud", "get_cloud_run_status", "describe_cloud_run",
+        ).inOrder()
+        val run = tools.single { it.getValue("name").jsonPrimitive.content == "run" }
+        assertThat(run.getValue("inputSchema").jsonObject.getValue("properties").jsonObject.keys).contains("version")
+        // Nothing has asked for Maestro 3 yet, so it has not been started.
+        assertThat(Files.exists(requests3)).isFalse()
+
+        // The syntax of Maestro 3 and the screen as it reads it are the Maestro 3 engine's own.
+        val syntax = call("cheat_sheet3")
+        assertThat(syntax.isError).isFalse()
+        assertThat(syntax.text).isEqualTo("The syntax of fake engine 3")
+        assertThat(call("inspect_screen3") { put("device_id", "fake-1") }.text).isEqualTo("""{"elements":[],"engine":3}""")
+        assertThat(call("inspect_screen") { put("device_id", "fake-1") }.text).isEqualTo("""{"elements":[]}""")
+        assertThat(methods(requests3)).containsExactly("syntax", "hierarchy").inOrder()
+        assertThat(methods(requests)).containsExactly("hierarchy")
+
+        // Inline YAML belongs to no workspace: Maestro 2 runs it unless the call says otherwise.
+        assertThat(call("run") { put("device_id", "fake-1"); put("yaml", "- tapOn: Search") }.isError).isFalse()
+        assertThat(methods(requests)).containsExactly("hierarchy", "run").inOrder()
+        assertThat(call("run") { put("device_id", "fake-1"); put("yaml", "- tap: Search"); put("version", 3) }.isError).isFalse()
+        assertThat(methods(requests3)).containsExactly("syntax", "hierarchy", "run").inOrder()
+        val both = call("run") { put("device_id", "fake-1"); put("dir", "three/flows"); put("version", 3) }
+        assertThat(both.isError).isTrue()
+        assertThat(both.text).startsWith("`version` is only valid with `yaml`")
+
+        // Files and folders are run by the engine their workspace names.
+        assertThat(call("run") { put("device_id", "fake-1"); put("dir", "three/flows") }.isError).isFalse()
+        assertThat(call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("three/flows/login.yaml") } }.isError).isFalse()
+        assertThat(methods(requests3)).containsExactly("syntax", "hierarchy", "run", "plan", "run", "run").inOrder()
+        assertThat(call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("two/login.yaml") } }.isError).isFalse()
+        assertThat(methods(requests)).containsExactly("hierarchy", "run", "run").inOrder()
+        val mixed = call("run") { put("device_id", "fake-1"); putJsonArray("files") { add("two/login.yaml"); add("three/flows/login.yaml") } }
+        assertThat(mixed.isError).isTrue()
+        assertThat(mixed.text).startsWith("Failed to run flow: These flows are written for different versions of Maestro")
+
+        // An upload asks the engine the flows are written for about them.
+        val before = methods(requests3).size
+        val upload = call("run_on_cloud") { put("app_file", "app.zip"); put("flows", "three/flows"); put("project_id", "proj_1") }
+        assertThat(upload.isError).isFalse()
+        assertThat(methods(requests3).drop(before)).containsExactly("plan", "plan")
+        assertThat(methods(requests)).hasSize(3)
+    }
+
+    @Test
+    fun `without Maestro 3, a call that asks for it says that it is not installed`() {
+        Files.writeString(Files.createDirectories(dir.resolve("three")).resolve("config.yaml"), "version: 3\n")
+        Files.writeString(dir.resolve("three").resolve("login.yaml"), "a flow")
+        startSession("mcp", "--no-viewer")
+
+        val tools = request("tools/list").getValue("tools").jsonArray.map { it.jsonObject }
+        val run = tools.single { it.getValue("name").jsonPrimitive.content == "run" }
+        assertThat(run.getValue("inputSchema").jsonObject.getValue("properties").jsonObject.keys).doesNotContain("version")
+
+        val inline = call("run") { put("device_id", "fake-1"); put("yaml", "- tap: Search"); put("version", 3) }
+        assertThat(inline.isError).isTrue()
+        assertThat(inline.text).startsWith("Failed to run flow: `version: 3` asks for Maestro 3, and Maestro 3 is not installed.")
+        val folder = call("run") { put("device_id", "fake-1"); put("dir", "three") }
+        assertThat(folder.isError).isTrue()
+        assertThat(folder.text).startsWith("Failed to run flow: These flows are written for Maestro 3")
+        assertThat(folder.text).contains("Maestro looks for it in $maestro3Dir")
+        assertThat(Files.exists(requests)).isFalse()
     }
 
     @Test

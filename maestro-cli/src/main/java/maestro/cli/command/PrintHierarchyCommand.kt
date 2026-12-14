@@ -87,7 +87,8 @@ internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int>
         EngineApi(engine, logs, parent?.verbose == true).use { api ->
             try {
                 val asked = buildJsonObject {
-                    put("device", device(api))
+                    val picker = DevicePicker(api, JsonObject(deviceOptions() + buildJsonObject { parent?.driverHostPort?.let { put("driver_host_port", it) } }))
+                    put("device", hierarchyDevice(parent, picker, deviceIndex))
                     put("options", options())
                 }
                 print(api.call("hierarchy", asked).getValue("hierarchy").jsonPrimitive.content)
@@ -97,34 +98,6 @@ internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int>
             }
         }
         return 0
-    }
-
-    /**
-     * The device whose screen is asked for: the one the user named, or else the one that is up, of the
-     * platform the user named when there are more. With none up, the user is offered one to start.
-     */
-    private fun device(api: EngineApi): String {
-        parent?.deviceId?.let { return it }
-        val platform = parent?.platform?.let(TestDevices::known)
-        // A browser is not up before it is asked for.
-        if (platform == "Web") return "chromium"
-
-        val picker = DevicePicker(api, JsonObject(deviceOptions() + buildJsonObject { parent?.driverHostPort?.let { put("driver_host_port", it) } }))
-        val up = picker.up(platform)
-        deviceIndex?.let { index ->
-            val device = up.getOrNull(index) ?: throw CliError("There is no device at index $index: ${up.size} connected.")
-            println("Running on ${device.name}")
-            return device.id
-        }
-        return when (up.size) {
-            // The user is offered one to start.
-            0 -> picker.start(platform).id
-            1 -> up.single().id
-            else -> {
-                val hint = if (platform == null) " You can also narrow by platform using --platform <android|ios>." else ""
-                throw CliError("Multiple devices connected. Please specify a device using --device <id>.$hint")
-            }
-        }
     }
 
     /** Where the engine is to look for devices, when not on this machine. */
@@ -144,4 +117,32 @@ internal class PrintHierarchyCommand(private val engine: Engine) : Callable<Int>
             parent?.platform?.let { put("platform", it) }
         }
     )
+}
+
+/**
+ * The device whose screen a hierarchy command prints: the one the user named, or else the one that is up, of
+ * the platform the user named when there are more. With none up, the user is offered one to start. [index]
+ * picks among the devices that are up by their place in the list.
+ */
+internal fun hierarchyDevice(parent: MaestroCommand?, picker: DevicePicker, index: Int? = null): String {
+    parent?.deviceId?.let { return it }
+    val platform = parent?.platform?.let(TestDevices::known)
+    // A browser is not up before it is asked for.
+    if (platform == "Web") return "chromium"
+
+    val up = picker.up(platform)
+    index?.let {
+        val device = up.getOrNull(it) ?: throw CliError("There is no device at index $it: ${up.size} connected.")
+        println("Running on ${device.name}")
+        return device.id
+    }
+    return when (up.size) {
+        // The user is offered one to start.
+        0 -> picker.start(platform).id
+        1 -> up.single().id
+        else -> {
+            val hint = if (platform == null) " You can also narrow by platform using --platform <android|ios>." else ""
+            throw CliError("Multiple devices connected. Please specify a device using --device <id>.$hint")
+        }
+    }
 }

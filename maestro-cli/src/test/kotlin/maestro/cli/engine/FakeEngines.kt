@@ -13,9 +13,11 @@ internal class FakeEngines(
     private val dir: Path,
     /** The devices that are up, where a test wants others than the fake engine's one phone. */
     private val up: String? = null,
+    /** What the engines are told they are called, where a test has engines of more than one kind. */
+    private val name: String? = null,
 ) : AutoCloseable {
 
-    private val requestsFile = dir.resolve("requests.txt")
+    private val requestsFile = dir.resolve(if (name == null) "requests.txt" else "requests.txt.$name")
     val processes = CopyOnWriteArrayList<Process>()
     private val apis = CopyOnWriteArrayList<EngineApi>()
 
@@ -30,10 +32,11 @@ internal class FakeEngines(
 
     private fun start(): Process {
         val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
-        val builder = ProcessBuilder(java, "-classpath", System.getProperty("java.class.path"), FakeEngineApi::class.java.name)
+        val command = listOfNotNull(java, name?.let { "-Dfake.engine=$it" }, "-classpath", System.getProperty("java.class.path"), FakeEngineApi::class.java.name)
+        val builder = ProcessBuilder(command)
             .redirectError(ProcessBuilder.Redirect.INHERIT)
         builder.environment().apply {
-            put("FAKE_ENGINE_REQUESTS", requestsFile.toString())
+            put("FAKE_ENGINE_REQUESTS", dir.resolve("requests.txt").toString())
             up?.let { put("FAKE_ENGINE_UP", it) }
         }
         return builder.start().also { processes += it }

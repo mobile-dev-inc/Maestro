@@ -2,13 +2,14 @@ package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
 import maestro.cli.engine.Engine
+import maestro.cli.engine.Engines
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import picocli.CommandLine
 
 class CommandRunNameTest {
 
-    private fun maestro() = maestroCommandLine(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList()))
+    private fun maestro() = maestroCommandLine(Engines(Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList())))
 
     private fun commandRunName(vararg args: String): String =
         commandRunName(maestro().parseArgs(*args).asCommandLineList().last())

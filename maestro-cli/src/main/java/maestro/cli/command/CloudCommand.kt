@@ -7,6 +7,7 @@ import maestro.cli.cloud.EngineUploads
 import maestro.cli.cloud.UploadPreparer
 import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.Engines
 import maestro.cli.engine.EngineProcess
 import maestro.cli.util.PrintUtils
 import maestro.utils.TempFileHandler
@@ -26,9 +27,19 @@ import java.util.concurrent.TimeUnit
     ]
 )
 internal class CloudCommand(
-    /** Asked about the flows, which are the engine's to know. See [EngineUploads]. */
-    private val engine: Engine,
-) : Callable<Int> {
+    /** One of them is asked about the flows, which are an engine's to know. See [EngineUploads]. */
+    private val engines: Engines,
+) : Callable<Int>, ChoosesEngine {
+
+    /** The engine for the version of Maestro the flows are written for. With no flows given, there is none to choose. */
+    override fun engine(): Engine {
+        val flows = when {
+            this::files.isInitialized && files.isNotEmpty() -> files.last()
+            this::flowsFile.isInitialized -> flowsFile
+            else -> return engines.maestro2
+        }
+        return engines.forFlows(listOf(flows), configFile)
+    }
 
     @CommandLine.Spec
     var spec: CommandLine.Model.CommandSpec? = null
@@ -177,6 +188,7 @@ internal class CloudCommand(
         }
 
         checkFiles()
+        val engine = engine()
 
         TempFileHandler().use { temp ->
             // The engine is asked about the flows, and is not kept for as long as the cloud takes to run them.

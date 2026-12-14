@@ -11,11 +11,13 @@ class EngineSupportTest {
 
     private val maestro2 = Engine(Engine.MAESTRO_2, classpath = "", mainClass = "", jvmArgs = emptyList())
 
-    /** An engine that has what every engine has, and nothing of its own. */
-    private val another = Engine("another", classpath = "", mainClass = "", jvmArgs = emptyList())
+    /** An engine that has what every engine has, and none of what is marked as Maestro 2's. */
+    private val another = Engine(Engine.MAESTRO_3, classpath = "", mainClass = "", jvmArgs = emptyList())
+
+    private fun maestro() = maestroCommandLine(Engines(maestro2, another))
 
     private fun unsupported(engine: Engine, vararg arguments: String): String? =
-        EngineSupport.unsupported(maestroCommandLine(engine).parseArgs(*arguments), engine)
+        EngineSupport.unsupported(maestro().parseArgs(*arguments), engine)
 
     /** The options of [command] that are marked, by their longest names. */
     private fun marked(command: CommandLine): List<String> =
@@ -27,7 +29,7 @@ class EngineSupportTest {
     /** A command that takes of an engine what only some engines have. A new one belongs here, and gets the mark. */
     @Test
     fun `the commands that only some engines have are the ones listed here`() {
-        val marked = maestroCommandLine(maestro2).subcommands.values
+        val marked = maestro().subcommands.values
             .filter { it.getCommand<Any>().javaClass.isAnnotationPresent(EngineOnly::class.java) }
 
         assertThat(marked.map { it.commandName }).containsExactly("query", "start-device")
@@ -43,7 +45,7 @@ class EngineSupportTest {
      */
     @Test
     fun `the options that only some engines have are the ones listed here`() {
-        val maestro = maestroCommandLine(maestro2)
+        val maestro = maestro()
         val commands = mapOf("maestro" to maestro) + maestro.subcommands
 
         assertThat(commands.mapValues { marked(it.value) }.filterValues { it.isNotEmpty() }).containsExactly(
@@ -65,17 +67,17 @@ class EngineSupportTest {
 
     @Test
     fun `an engine is turned down the commands and the options it has not`() {
-        assertThat(unsupported(another, "query", "text=General")).isEqualTo("`maestro query` is not available with the another engine.")
+        assertThat(unsupported(another, "query", "text=General")).isEqualTo("`maestro query` is not available with Maestro 3.")
         assertThat(unsupported(another, "start-device", "--platform", "android"))
-            .isEqualTo("`maestro start-device` is not available with the another engine.")
-        assertThat(unsupported(another, "test", "--analyze", "flows")).isEqualTo("Option '--analyze' is not available with the another engine.")
-        assertThat(unsupported(another, "hierarchy", "--compact")).isEqualTo("Option '--compact' is not available with the another engine.")
+            .isEqualTo("`maestro start-device` is not available with Maestro 3.")
+        assertThat(unsupported(another, "test", "--analyze", "flows")).isEqualTo("Option '--analyze' is not available with Maestro 3.")
+        assertThat(unsupported(another, "hierarchy", "--compact")).isEqualTo("Option '--compact' is not available with Maestro 3.")
         assertThat(unsupported(another, "check-syntax", "--format", "json", "flow.yaml"))
-            .isEqualTo("Option '--format' is not available with the another engine.")
+            .isEqualTo("Option '--format' is not available with Maestro 3.")
         assertThat(unsupported(another, "record", "--apple-team-id", "ABCDE12345", "flow.yaml"))
-            .isEqualTo("Option '--apple-team-id' is not available with the another engine.")
+            .isEqualTo("Option '--apple-team-id' is not available with Maestro 3.")
         // An option before the command counts as much as one after it.
-        assertThat(unsupported(another, "--port", "5038", "test", "flows")).isEqualTo("Option '--port' is not available with the another engine.")
+        assertThat(unsupported(another, "--port", "5038", "test", "flows")).isEqualTo("Option '--port' is not available with Maestro 3.")
     }
 
     @Test
@@ -91,11 +93,20 @@ class EngineSupportTest {
     }
 
     @Test
-    fun `a command an engine has not is turned down whatever its arguments`() {
-        val query = maestroCommandLine(another).subcommands.getValue("query")
-        val test = maestroCommandLine(another).subcommands.getValue("test")
+    fun `an engine the client does not know by name is called by the name it has`() {
+        val unknown = Engine("another", classpath = "", mainClass = "", jvmArgs = emptyList())
 
-        assertThat(EngineSupport.unsupportedCommand(query, another)).isEqualTo("`maestro query` is not available with the another engine.")
+        assertThat(maestro2.title).isEqualTo("Maestro 2")
+        assertThat(another.title).isEqualTo("Maestro 3")
+        assertThat(unsupported(unknown, "hierarchy", "--compact")).isEqualTo("Option '--compact' is not available with the another engine.")
+    }
+
+    @Test
+    fun `a command an engine has not is turned down whatever its arguments`() {
+        val query = maestro().subcommands.getValue("query")
+        val test = maestro().subcommands.getValue("test")
+
+        assertThat(EngineSupport.unsupportedCommand(query, another)).isEqualTo("`maestro query` is not available with Maestro 3.")
         assertThat(EngineSupport.unsupportedCommand(query, maestro2)).isNull()
         assertThat(EngineSupport.unsupportedCommand(test, another)).isNull()
     }

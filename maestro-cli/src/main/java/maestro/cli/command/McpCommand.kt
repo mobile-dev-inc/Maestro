@@ -1,7 +1,8 @@
 package maestro.cli.command
 
-import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
+import maestro.cli.engine.EngineApis
+import maestro.cli.engine.Engines
 import maestro.cli.engine.EngineProcess
 import maestro.cli.mcp.claimMcpStdout
 import maestro.cli.mcp.runMaestroMcpServer
@@ -20,7 +21,7 @@ import java.util.concurrent.Callable
 )
 internal class McpCommand(
     /** Asked for the work on devices. See [EngineApi]. */
-    private val engine: Engine,
+    private val engines: Engines,
 ) : Callable<Int> {
     @CommandLine.Option(
         names = ["--working-dir"],
@@ -51,19 +52,19 @@ internal class McpCommand(
             WorkingDirectory.baseDir = workingDir!!.absoluteFile
         }
 
-        EngineApi { EngineProcess(engine).startApi() }.use { engineApi ->
-            // The engine takes a moment to start. Starting it now, rather than when the first tool is
-            // called, keeps that moment out of the agent's way.
-            engineApi.startInBackground()
+        EngineApis(engines) { engine -> EngineApi { EngineProcess(engine).startApi() } }.use { apis ->
+            // An engine takes a moment to start. Starting Maestro 2 now, rather than when the first tool is
+            // called, keeps that moment out of the agent's way. Maestro 3 starts when something asks for it.
+            apis.maestro2.startInBackground()
 
             val viewer = if (noViewer) {
                 null
             } else {
-                McpViewerServer.start(viewerPort, engineApi)
+                McpViewerServer.start(viewerPort, apis.maestro2, alsoShown = listOfNotNull(apis.maestro3))
             }
 
             try {
-                runMaestroMcpServer(engineApi, viewerUrl = viewer?.let { "http://127.0.0.1:${it.port}/" })
+                runMaestroMcpServer(apis, viewerUrl = viewer?.let { "http://127.0.0.1:${it.port}/" })
             } finally {
                 viewer?.close()
             }

@@ -9,6 +9,7 @@ import maestro.cli.engine.Engine
 import maestro.cli.engine.EngineApi
 import maestro.cli.engine.EngineApiException
 import maestro.cli.engine.EngineOnly
+import maestro.cli.engine.Engines
 import maestro.cli.engine.FlowPlan
 import maestro.cli.engine.withEngines
 import maestro.cli.graphics.LocalVideoRenderer
@@ -39,7 +40,9 @@ import java.util.concurrent.Callable
         "Render a beautiful video of your Flow - Great for demos and bug reports"
     ]
 )
-internal class RecordCommand(private val engine: Engine) : Callable<Int> {
+internal class RecordCommand(private val engines: Engines) : Callable<Int>, ChoosesEngine {
+
+    override fun engine(): Engine = engines.forFlows(listOf(flowFile), configFile)
 
     @CommandLine.ParentCommand
     private var parent: MaestroCommand? = null
@@ -106,12 +109,15 @@ internal class RecordCommand(private val engine: Engine) : Callable<Int> {
         }
 
         // The files of the run, the engine's log among them, and the video when it is given no other place.
+        val engine = engine()
         val folder = TestOutput(debugOutput, flatten = false).logs
         val api = EngineApi(engine, folder, parent?.verbose == true)
-        return withEngines(close = api::close) { record(api, folder) }
+        // A device that has to be started is started by Maestro 2, whichever engine runs the flow.
+        val starter = if (engine === engines.maestro2) api else EngineApi(engines.maestro2, folder, parent?.verbose == true)
+        return withEngines(close = { api.close(); starter.close() }) { record(api, starter, folder) }
     }
 
-    private fun record(api: EngineApi, folder: Path): Int {
+    private fun record(api: EngineApi, starter: EngineApi, folder: Path): Int {
         val plan = try {
             FlowPlan.ask(api, FlowPlan.Request(flows = listOf(flowFile), config = configFile))
         } catch (e: EngineApiException) {
@@ -121,7 +127,7 @@ internal class RecordCommand(private val engine: Engine) : Callable<Int> {
             throw CliError("'record' command does not support web flows yet.")
         }
         val flow = plan.flows.firstOrNull() ?: throw CliError("There is no flow to record in $flowFile")
-        val device = DevicePicker(api, deviceOptions()).pick(parent?.deviceId, parent?.platform)
+        val device = DevicePicker(api, deviceOptions(), starter).pick(parent?.deviceId, parent?.platform)
 
         TempFileHandler().use { temp ->
             val screen = temp.createTempFile("maestro-screen-recording", ".mp4")

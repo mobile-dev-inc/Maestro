@@ -45,6 +45,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal data class DeviceStreamState(
     val status: String,
@@ -110,7 +111,11 @@ internal class McpViewerServer private constructor(
 
         private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
-        fun start(port: Int? = null, engine: EngineApi): McpViewerServer {
+        /**
+         * [engine] is asked which devices there are. What it and each of [alsoShown] tell of their runs is
+         * shown on the page.
+         */
+        fun start(port: Int? = null, engine: EngineApi, alsoShown: List<EngineApi> = emptyList()): McpViewerServer {
             val resolvedPort = port ?: getFreePort(host = "127.0.0.1")
             val mapper = jacksonObjectMapper()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -149,24 +154,29 @@ internal class McpViewerServer private constructor(
             // What a run is doing, as the engine tells it: the flow's commands and their state, and the taps,
             // swipes and text sent to the device. The page is told in its own terms. A device being connected
             // to is what this server acts on itself: it starts showing that device's screen.
-            val viewerEvents = ViewerEvents()
-            val eventRegistration = engine.onEvent { event ->
-                viewerEvents.forPage(event)?.let { json ->
-                    scope.launch(eventDispatcher) {
-                        events.publishJson(json)
+            // Each engine numbers its requests itself, so each has its own rows. The page's numbering is shared.
+            val commandIds = AtomicInteger()
+            val registrations = (listOf(engine) + alsoShown).map { shown ->
+                val viewerEvents = ViewerEvents(commandIds)
+                shown.onEvent { event ->
+                    viewerEvents.forPage(event)?.let { json ->
+                        scope.launch(eventDispatcher) {
+                            events.publishJson(json)
+                        }
                     }
-                }
-                if (event.name == "connected") {
-                    val platform = event.data.string("platform")
-                    val deviceType = StreamDeviceType.forDevice(platform, event.data.string("type"))
-                    val deviceId = event.data.string("device_id")
-                    if (platform != null && deviceType != null && deviceId != null) {
-                        scope.launch {
-                            deviceStream.start(platform, deviceType, deviceId)
+                    if (event.name == "connected") {
+                        val platform = event.data.string("platform")
+                        val deviceType = StreamDeviceType.forDevice(platform, event.data.string("type"))
+                        val deviceId = event.data.string("device_id")
+                        if (platform != null && deviceType != null && deviceId != null) {
+                            scope.launch {
+                                deviceStream.start(platform, deviceType, deviceId)
+                            }
                         }
                     }
                 }
             }
+            val eventRegistration = AutoCloseable { registrations.forEach { it.close() } }
 
             val server = embeddedServer(
                 port = resolvedPort,
