@@ -97,6 +97,39 @@ internal class MaestroCommandSerializationTest {
     }
 
     @Test
+    fun `serialize TapOnElementCommand with relativePoint JS variable`() {
+        // given
+        val command = MaestroCommand(
+            command = TapOnElementCommand(
+                selector = ElementSelector(textRegex = "Submit"),
+                relativePoint = "\${TAP_POINT}",
+            )
+        )
+
+        // when
+        val serializedCommandJson = command.toJson()
+        val deserializedCommand = objectMapper.readValue(serializedCommandJson, MaestroCommand::class.java)
+
+        // then — variable string must survive a JSON round-trip unchanged
+        @Language("json")
+        val expectedJson = """
+            {
+              "tapOnElement" : {
+                "selector" : {
+                  "textRegex" : "Submit",
+                  "optional" : false
+                },
+                "relativePoint" : "${'$'}{TAP_POINT}",
+                "optional" : false
+              }
+            }
+          """.trimIndent()
+
+        assertThat(serializedCommandJson).isEqualTo(expectedJson)
+        assertThat(deserializedCommand).isEqualTo(command)
+    }
+
+    @Test
     fun `serialize TapOnPointCommand`() {
         // given
         val command = MaestroCommand(
