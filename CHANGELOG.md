@@ -18,6 +18,7 @@
 - CLI: fix device-transport failures writing a full stacktrace into the failure message in JUnit and other reports, instead of a one-line summary
 - CLI: fix `Final field parent … has been mutated reflectively` warnings on JDK 26
 - CLI: `maestro cloud` sends the `action-maestro-cloud` GitHub Action version with uploads, read from `MAESTRO_GH_ACTION_VERSION`, which the Action sets
+- CLI: remove defaults for the `disableAnimations` key under `platform.ios` and `platform.android` in the config.yaml (used only for Maestro Cloud)
 
 Thanks to @hSATAC, @martinusgalih and @saadfikri who contributed changes included in this release ❤️
 
