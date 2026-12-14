@@ -142,8 +142,6 @@ internal object RunMethod {
                                 analyze = analyze,
                                 artifactsDir = artifacts?.also { Files.createDirectories(it) },
                                 listener = events,
-                                // The log may be sent on with the run's files, and is no place for what a flow was given.
-                                logMetadata = false,
                             )
                         }
                     }
