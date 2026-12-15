@@ -79,14 +79,8 @@ class Auth(
     fun triggerSignInFlow(): String {
         val deferredToken = CompletableDeferred<String>()
 
-        val port = getFreePort()
-        val server = embeddedServer(Netty, configure = { shutdownTimeout = 0; shutdownGracePeriod = 0 }, port = port) {
-            routing {
-                get("/callback") {
-                    handleCallback(call, deferredToken)
-                }
-            }
-        }.start(wait = false)
+        val port = getFreePort(host = CALLBACK_HOST)
+        val server = startCallbackServer(port) { call -> handleCallback(call, deferredToken) }
 
         val authUrl = apiClient.getAuthUrl(port.toString())
         info("Your browser has been opened to visit:\n\n\t$authUrl")
@@ -105,6 +99,26 @@ class Auth(
         ApiKey.setToken(token)
         success("Authentication completed.")
         return token
+    }
+
+    internal companion object {
+        /**
+         * Only the browser on this machine needs to reach the sign-in callback, so it listens on
+         * loopback alone rather than on every interface.
+         */
+        const val CALLBACK_HOST = "127.0.0.1"
+
+        fun startCallbackServer(port: Int, onCallback: suspend (ApplicationCall) -> Unit): ApplicationEngine =
+            embeddedServer(
+                factory = Netty,
+                port = port,
+                host = CALLBACK_HOST,
+                configure = { shutdownTimeout = 0; shutdownGracePeriod = 0 },
+            ) {
+                routing {
+                    get("/callback") { onCallback(call) }
+                }
+            }.start(wait = false)
     }
 
     private suspend fun handleCallback(call: ApplicationCall, deferredToken: CompletableDeferred<String>) {

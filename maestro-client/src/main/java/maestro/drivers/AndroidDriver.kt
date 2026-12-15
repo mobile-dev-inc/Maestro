@@ -50,6 +50,7 @@ import maestro_android.*
 import net.dongliu.apk.parser.ApkFile
 import okio.*
 import org.slf4j.LoggerFactory
+import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.File
@@ -307,7 +308,7 @@ class AndroidDriver(
                 KeyCode.REMOTE_FAST_FORWARD -> 90
                 KeyCode.POWER -> 26
                 KeyCode.ESCAPE -> 111
-                KeyCode.TAB -> 62
+                KeyCode.TAB -> 61
                 KeyCode.REMOTE_SYSTEM_NAVIGATION_UP -> 280
                 KeyCode.REMOTE_SYSTEM_NAVIGATION_DOWN -> 281
                 KeyCode.REMOTE_BUTTON_A -> 96
@@ -334,7 +335,11 @@ class AndroidDriver(
 
             val baseTree = mapHierarchy(document)
 
-            val treeNode = androidWebViewHierarchyClient.augmentHierarchy(baseTree, chromeDevToolsEnabled)
+            val treeNode = androidWebViewHierarchyClient.augmentHierarchy(
+                baseTree,
+                chromeDevToolsEnabled,
+                webViewPackages = { webViewPackages(document) },
+            )
 
             if (excludeKeyboardElements) {
                 treeNode.excludeKeyboardElements() ?: treeNode
@@ -1143,6 +1148,18 @@ class AndroidDriver(
             "unset" -> "revoke"
             else -> "revoke"
         }
+    }
+
+    // Packages owning the on-screen WebViews. Read from the raw XML because mapHierarchy does not
+    // carry `package` into the TreeNode (it would change the hierarchy users see).
+    private fun webViewPackages(document: Document): Set<String> {
+        val nodes = document.getElementsByTagName("*")
+        return (0 until nodes.length).mapNotNull { i ->
+            (nodes.item(i) as? Element)
+                ?.takeIf { it.getAttribute("class") == AndroidWebViewHierarchyClient.WEBVIEW_CLASS_NAME }
+                ?.getAttribute("package")
+                ?.takeIf { it.isNotBlank() }
+        }.toSet()
     }
 
     private fun mapHierarchy(node: Node): TreeNode {

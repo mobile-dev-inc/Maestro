@@ -1,9 +1,7 @@
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 
 plugins {
-    id("maven-publish")
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.mavenPublish)
     alias(libs.plugins.protobuf)
     alias(libs.plugins.detekt)
 }
@@ -60,6 +58,7 @@ dependencies {
     api(libs.grpc.kotlin.stub)
     api(libs.grpc.stub)
     api(libs.grpc.netty)
+    api(platform(libs.netty.bom))
     api(libs.grpc.protobuf)
     api(libs.grpc.okhttp)
     api(libs.google.protobuf.kotlin)
@@ -69,7 +68,6 @@ dependencies {
     api(libs.square.okio.jvm)
     api(libs.image.comparison)
     api(libs.square.okhttp)
-    api(libs.jarchivelib)
     api(libs.jackson.core.databind)
     api(libs.jackson.module.kotlin)
     api(libs.jackson.dataformat.yaml)
@@ -115,11 +113,9 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
     }
 }
 
-mavenPublishing {
-    publishToMavenCentral(true)
-    signAllPublications()
-}
-
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // Simulator tests (see AGENTS.md) depend on a device, not only on the sources: when one is
+    // named, always run them instead of reusing the last result.
+    outputs.upToDateWhen { System.getenv("MAESTRO_TEST_SIMULATOR_UDID").isNullOrEmpty() }
 }

@@ -24,6 +24,7 @@ import maestro.cli.CliError
 import maestro.cli.DisableAnsiMixin
 import maestro.cli.ShowHelpMixin
 import maestro.cli.api.ApiClient
+import maestro.cli.api.UploadPriority
 import maestro.cli.cloud.CloudInteractor
 import maestro.cli.report.ReportFormat
 import maestro.orchestra.validation.AppMetadataAnalyzer
@@ -172,6 +173,12 @@ class CloudCommand : Callable<Int> {
     ])
     private var deviceOs: String? = null
 
+    @Option(order = 22, names = ["--priority"], description = [
+      "Queue priority of this upload within your organization: low, normal or high (default: normal).",
+      "  Higher priority flows start before lower priority flows that are waiting in the queue.",
+    ])
+    private var priority: UploadPriority? = null
+
     @Option(hidden = true, names = ["--fail-on-cancellation"], description = ["Fail the command if the upload is marked as cancelled"])
     private var failOnCancellation: Boolean = false
 
@@ -184,8 +191,9 @@ class CloudCommand : Callable<Int> {
     @Option(hidden = true, names = ["--timeout"], description = ["Minutes to wait until all flows complete"])
     private var resultWaitTimeout = 60
 
+    // A `val` would compile to a final field; picocli writes this field reflectively.
     @CommandLine.ParentCommand
-    private val parent: App? = null
+    private var parent: App? = null
 
     override fun call(): Int {
         TestDebugReporter.install(
@@ -250,7 +258,8 @@ class CloudCommand : Callable<Int> {
             deviceModel = deviceModel,
             deviceOs = deviceOs,
             androidApiLevel = androidApiLevel,
-            iOSVersion = iOSVersion
+            iOSVersion = iOSVersion,
+            priority = priority,
         )
     }
 

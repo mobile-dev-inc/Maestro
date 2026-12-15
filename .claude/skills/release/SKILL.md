@@ -10,10 +10,9 @@ This is the release doc for the Maestro repo. There is no other one: `RELEASING.
 ## Policy
 
 - **The commit you release must already have been deployed to Maestro Cloud and run there for about a day.** How that happens is not this repo's business; maintainers know. The skill asks you to confirm it and takes your word.
-- **Two human checkpoints.** The version is a judgment call and it gets baked into the changelog, both `gradle.properties`, the branch, the commit, the PR title, and the tag — so you confirm it *before* any of that is written (**Checkpoint 1**). Then everything is drafted into a PR, and you say go once (**Checkpoint 2**); after that the skill merges, tags, publishes the CLI, and verifies without asking again. Nothing lands on `main` before Checkpoint 2.
+- **Two human checkpoints.** The version is a judgment call and it gets baked into the changelog, `maestro-cli/gradle.properties`, the branch, the commit, the PR title, and the tag — so you confirm it *before* any of that is written (**Checkpoint 1**). Then everything is drafted into a PR, and you say go once (**Checkpoint 2**); after that the skill merges, tags, publishes the CLI, and verifies without asking again. Nothing lands on `main` before Checkpoint 2.
 - **Checkpoint 2 comes after the PR is approved and required checks are green.** `main` requires one approving review and passing required checks (the e2e suite is one). The checklist asks you to get both before you say go; the skill checks them once and merges — it doesn't wait or poll.
 - **Propose the version, don't ask for it.** Read the commits since the last release and recommend a bump with the Semver rubric. The human confirms or overrides at Checkpoint 1; they own the call, the skill just does the arithmetic and makes the case.
-- **Don't wait for Maven Central.** Pushing the tag triggers `publish-release.yaml`; it runs on its own and the CLI publish doesn't depend on it.
 - **Don't announce.** `publish-cli.yaml` makes jreleaser publish a GitHub release; `notify-release-comms.yml` fires on that and `mobile-dev-inc/release-comms` DMs the releaser to start the announcement flow.
 - **Downstream is not described here.** Maestro Cloud and Studio pick up the tag through their own processes.
 
@@ -58,7 +57,7 @@ Releasing the next Maestro version from <sha>. Here's what I'll do — you have 
 ──▶ CHECKPOINT 2 — you get the PR approved and its required checks green, confirm the sha
     has soaked on Maestro Cloud for ~a day, then say go.
 
-4. Merge, tag v<version>, and push the tag (Maven Central publish starts on its own; we don't wait).
+4. Merge, tag v<version>, and push the tag.
 5. Trigger Publish CLI and watch it — you'll get a push notification when it finishes.
 6. Install the CLI fresh and check `maestro --version`.
 7. Print what happens next outside this repo.
@@ -72,7 +71,7 @@ Then run the clean-main checks:
 git rev-parse --show-toplevel                      # must equal the first path in `git worktree list` (primary, not linked)
 git worktree list | head -1
 git branch --show-current                          # main
-git status --porcelain -- CHANGELOG.md gradle.properties maestro-cli/gradle.properties   # must be empty
+git status --porcelain -- CHANGELOG.md maestro-cli/gradle.properties   # must be empty
 git status --porcelain                             # everything else, for the check below
 git fetch origin --tags
 git rev-list --left-right --count origin/main...HEAD   # 0	0
@@ -147,13 +146,13 @@ Substitute the confirmed version into everything below. Create the branch off th
 git checkout -b release/v<version> <full sha>
 ```
 
-**Write the files.** Insert the changelog section drafted in Step 1 between `## Unreleased` and the first existing version header. Set `VERSION_NAME=<version>` in `gradle.properties` and `CLI_VERSION=<version>` in `maestro-cli/gradle.properties`.
+**Write the files.** Insert the changelog section drafted in Step 1 between `## Unreleased` and the first existing version header. Set `CLI_VERSION=<version>` in `maestro-cli/gradle.properties`.
 
 **Test.**
 
 ```bash
 ./gradlew :maestro-cli:test --tests "maestro.cli.util.ChangeLogUtilsTest"
-git status --porcelain | grep -v -E '^ M (CHANGELOG.md|gradle.properties|maestro-cli/gradle.properties)$'   # anything here is a build side effect
+git status --porcelain | grep -v -E '^ M (CHANGELOG.md|maestro-cli/gradle.properties)$'   # anything here is a build side effect
 ```
 
 It reads `CLI_VERSION` and asserts the CHANGELOG has a non-empty entry for it. Fix before continuing.
@@ -163,12 +162,12 @@ The tree was clean at Step 0, so any tracked file that's modified now and isn't 
 **Commit and PR.**
 
 ```bash
-git commit -m "Prepare for release v<version>" CHANGELOG.md gradle.properties maestro-cli/gradle.properties
+git commit -m "Prepare for release v<version>" CHANGELOG.md maestro-cli/gradle.properties
 git push -u origin "release/v<version>"
 gh pr create --base main --title "Prepare for release v<version>" --body "Release prep for v<version>. Changelog and version bump only."
 ```
 
-Name the three files instead of using `-am`, so a build side effect can't get swept into the release commit.
+Name the two files instead of using `-am`, so a build side effect can't get swept into the release commit.
 
 A PR is reviewable and reversible, so this is still before Checkpoint 2. In dry-run, skip these three commands. Once the PR is up, tell the human what they own next: get it approved by another maintainer and required checks green, then come back for Checkpoint 2.
 
@@ -220,14 +219,12 @@ Once both pass:
 git fetch origin && [ "$(git rev-parse origin/main)" = "<full sha>" ] || { echo "main moved during review — new commits haven't soaked. Stopping."; exit 1; }
 gh pr merge "release/v<version>" --squash --delete-branch
 git checkout main && git pull --ff-only origin main
-grep -q "VERSION_NAME=<version>" gradle.properties || { echo "main doesn't carry <version> — stop"; exit 1; }
+grep -q "^CLI_VERSION=<version>$" maestro-cli/gradle.properties || { echo "main doesn't carry <version> — stop"; exit 1; }
 git tag -a "v<version>" -m "Version <version>"
 git push origin "v<version>"
 ```
 
 The main-moved guard runs twice on purpose: once when Step 3 starts and once right before the merge, because review time is exactly when someone else lands a commit on main.
-
-The tag push starts `publish-release.yaml` (Maven Central). Note that it's running. Don't wait for it.
 
 ## Step 4: publish the CLI (unattended)
 
@@ -270,7 +267,6 @@ Print:
 
 ```
 Maestro v<version> is released.
-- Maven Central publish: <link to the publish-release run> (still running or done; not blocking)
 - GitHub release: https://github.com/mobile-dev-inc/maestro/releases/tag/cli-<version>
 - Downstream (Maestro Cloud, Studio) pick up the tag through their own processes.
 - release-comms will DM you to start the announcement flow. Nothing to do here.
@@ -279,7 +275,7 @@ Maestro v<version> is released.
 ## Dry-run cleanup
 
 ```bash
-git checkout -- CHANGELOG.md gradle.properties maestro-cli/gradle.properties 2>/dev/null || true
+git checkout -- CHANGELOG.md maestro-cli/gradle.properties 2>/dev/null || true
 git status --porcelain | grep -E '^ M ' | cut -c4- | xargs -r git checkout --   # build side effects from the test
 git checkout main
 git branch -D "release/v<version>" 2>/dev/null || true
@@ -290,12 +286,12 @@ git status --porcelain   # must be as it was before Step 2
 
 | Problem | What to do |
 |---|---|
-| `ChangeLogUtilsTest` fails | `CLI_VERSION` and the CHANGELOG header disagree, or the section is empty. Fix the three files and re-run with `--rerun-tasks` — CHANGELOG.md isn't a declared Gradle input, so a changelog-only edit can report UP-TO-DATE without it. |
+| `ChangeLogUtilsTest` fails | `CLI_VERSION` and the CHANGELOG header disagree, or the section is empty. Fix the two files and re-run with `--rerun-tasks` — CHANGELOG.md isn't a declared Gradle input, so a changelog-only edit can report UP-TO-DATE without it. |
 | Step 0 says the tree is dirty, but the files aren't ones anyone edited (a lockfile, generated code) | Probably a build side effect from an earlier test run. Show them to the user; with their OK, `git checkout --` those files and re-run Step 0. |
 | Wrong version chosen, still at Checkpoint 1 | Nothing's written yet — re-map, propose the corrected number, re-present Checkpoint 1. |
-| Wrong version discovered after Step 2 (PR already open) | The number is in the branch name, both `gradle.properties`, the changelog header, the commit, and the PR title. Simplest is to `gh pr close "release/v<wrong>" --delete-branch`, run Dry-run cleanup, and start again from Step 2 with the right version. |
+| Wrong version discovered after Step 2 (PR already open) | The number is in the branch name, `maestro-cli/gradle.properties`, the changelog header, the commit, and the PR title. Simplest is to `gh pr close "release/v<wrong>" --delete-branch`, run Dry-run cleanup, and start again from Step 2 with the right version. |
 | Required checks red after Checkpoint 2 | Nothing irreversible has happened. Fix on the branch, push, get it re-approved and green, re-run Step 3. |
-| Wrong tag pushed | `git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z` immediately. If `publish-release` already uploaded to Maven Central, artifacts can't be unpublished: cut a patch release instead. |
+| Wrong tag pushed | `git tag -d vX.Y.Z && git push origin :refs/tags/vX.Y.Z` immediately. |
 | `publish-cli` failed part way | jreleaser has `overwrite=true`; re-run the workflow (`gh workflow run publish-cli.yaml --ref main`) and watch again. |
 | The install prints "already managed by a homebrew" | `which maestro` resolved under `/usr/local`, `/opt/homebrew` or `/home/linuxbrew`. Re-run the install line with those directories stripped from `PATH`, as Step 5 shows. |
 | `maestro --version` shows the old version, or the download 404s | CDN lag behind the publish. Retry after a few minutes. If it persists, check the jreleaser log printed at the end of the run. |
@@ -308,6 +304,5 @@ git status --porcelain   # must be as it was before Step 2
 - Merging without checking `origin/main` still matches the sha from Checkpoint 2 — main may have moved since, and whether those new commits have soaked isn't this skill's call.
 - Skipping the required-checks check on go because "branch protection will catch it" — check explicitly so you stop cleanly instead of on a failed merge.
 - Picking up a `cli-*` tag as the previous version and generating an empty changelog.
-- Waiting for Maven Central before publishing the CLI. Nothing needs it.
 - Adding a confirmation before the tag push. Checkpoint 2 already covered it.
 - Describing how the sha gets onto Maestro Cloud. State the precondition, don't explain it.

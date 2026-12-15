@@ -2,6 +2,74 @@
 
 ## Unreleased
 
+## 2.14.0
+
+- Core: Maestro's library modules are no longer published to Maven Central (the last published version is 2.12.1). The CLI is unaffected
+- Core: Various dependency bumps to clear security scanner false positives
+- Core: Dead code and unused dependency removal
+- Android: fix `androidWebViewHierarchy: devtools` reading no web content on Android System WebView 148 and later, where every capture failed with `Expected HTTP 101 response but was '500 Internal Server Error'`
+- Android: fix `androidWebViewHierarchy: devtools` stalling or missing the app's WebView when another app with a WebView was frozen in the background. Maestro now only queries the on-screen app's WebView sockets
+- Android: the on-device driver listens on loopback only, so nothing else on the device's network can reach it
+- Web: fix `css` selectors getting much slower as the page grows, which could take minutes per command on larger pages
+- Web: update Selenium to 4.54.0 for current Chrome DevTools Protocol support (supporting Chrome v156-158)
+- CLI: **Breaking:** `maestro login` no longer prints the Cloud API token. Something like `TOKEN=$(maestro login)` stops working; use `MAESTRO_CLOUD_API_KEY` for non-interactive use
+- CLI: `maestro login` listens for the sign-in callback on loopback only
+- CLI: stop sending screen and error reports, which went to endpoints that no longer exist and counted toward the API rate limit
+- CLI: fix device-transport failures writing a full stacktrace into the failure message in JUnit and other reports, instead of a one-line summary
+- CLI: fix `Final field parent … has been mutated reflectively` warnings on JDK 26
+- CLI: `maestro cloud` sends the `action-maestro-cloud` GitHub Action version with uploads, read from `MAESTRO_GH_ACTION_VERSION`, which the Action sets
+- CLI: remove defaults for the `disableAnimations` key under `platform.ios` and `platform.android` in the config.yaml (used only for Maestro Cloud)
+
+Thanks to @hSATAC, @martinusgalih and @saadfikri who contributed changes included in this release ❤️
+
+## 2.13.0
+
+- iOS: fix elements missing from the view hierarchy on screens nested more than 60 levels deep, such as the items of an open menu
+- iOS: fix photos missing from the view hierarchy in the system photo pickers on iOS 26 and later, so they can be tapped
+- iOS: fix the auto-tap on the notifications permission alert (when a flow sets the `notifications` permission to allow or deny) landing while the alert was still appearing, which could tap it twice or tap the app underneath
+- iOS: fix sign-in with an HTTPS callback (`ASWebAuthenticationSession`) failing after `clearState` on iOS 27 and later with "not associated with domain". For apps that use such a callback, `clearState` now re-verifies the app's associated domains by briefly opening a URL on each one, which adds about 5 seconds
+- iOS: fix building the XCTest runner and `maestro driver-setup` for physical devices on Xcode 27.1, which rejected the iOS 14.0 deployment target. The runner now targets iOS 15.0
+- CLI: the new version notice works again. The CLI now reads the latest release from GitHub, as the install script does. The notice says how to turn it off with `MAESTRO_DISABLE_UPDATE_CHECK`
+- CLI: `check-syntax` takes any number of files and reports every problem in each with its file, line and column, followed by a summary line. Text output shows the first 20 problems per file. `--format json` prints all of them as one JSON document. It exits 0 when clean, 1 when it found problems and 2 on a usage or file error
+- CLI: **Breaking:** `check-syntax` output and exit codes changed. A clean run prints a summary line instead of `OK`. Problems are printed on stdout instead of stderr. A missing or unreadable file exits 2 instead of 1. A file with only a list of commands and no config section is now an error (stdin still accepts one). Files that a flow references (`runFlow`, `retry`, `runScript`, `addMedia`) must exist, so a flow that used to pass can now fail
+- CLI: fix `maestro record` failing to produce a video without `--local`. The remote renderer it used by default is offline, so videos are now always rendered locally. `--local` is still accepted and has no effect
+- CLI: `maestro record` renders videos several times faster and writes smaller files
+- CLI: `maestro record` creates the output video's folder if it doesn't exist, before the flow runs
+- CLI: fix `maestro record` videos on Android ending before the last commands show as completed in the terminal overlay
+- CLI: fix `maestro record` printing ANSI escape codes with `--no-ansi` or when output isn't a terminal
+- CLI: `maestro cloud` prints warnings returned by Maestro Cloud for an upload, such as a deprecated device (the `run_on_cloud` MCP tool returns them as `warnings`)
+- CLI: update log4j to 2.25.5, as 2.25.3 was flagged by vulnerability scanners
+
+Thanks to @voidstackloop and @cpruijsen who contributed changes included in this release ❤️
+
+## 2.12.1
+
+- Core: fix `tapOn` and `openLink` sending the literal `appId` to the driver when it is interpolated using `${...}`, which slowed element taps on Android
+- CLI: update OkHttp to 4.12.1, which rejects eight compromised eMudhra intermediate CA certificates
+
+## 2.12.0
+
+- Core: **Breaking:** reject out-of-range scroll `speed` (must be 0–100) - fail on out-of-range values instead of silently falling back to the default
+- Core: report invalid `index`/`point`/scroll `speed` values as test errors (improving reporting, removing unnecessary retries in Maestro Cloud)
+- Core: write the `assertScreenshot` diff into the run's artifacts instead of beside the reference image
+- Core: fix collecting crash reports when the `appId` is interpolated using `${...}`
+- Android: fix `pressKey: Tab` inputting the wrong character
+- Android: fix type and tap waiting for window animations, so slow splash-screen handoffs no longer cause "Device server died"
+- Android: bound the emulator boot-wait so `start-device` can't hang forever
+- Android: stop `sdkmanager` calls hanging `start-device`
+- iOS: start simulators on Xcode 27, which ships without Simulator.app
+- iOS: detect app crashes from how the app's process ended, and report a crash even when the system writes no crash report
+- Web: `launchApp` waits for the page it opens, so the next command no longer fails or hangs
+- Web: update Selenium to 4.51.0 for current Chrome DevTools Protocol support (supporting Chrome v153-155)
+- CLI: add `--priority low|normal|high` to `maestro cloud` (and `priority` to the `run_on_cloud` MCP tool) to set an upload's queue priority within the organization
+- CLI: shorten per-flow artifact directory names over 255 bytes instead of failing with "File name too long"
+- CLI: fix session database reads and writes while the file is locked, and close leaked streams when unpacking archives
+- CLI: replace the unmaintained jarchivelib with compress4j for zipping apps and unpacking archives
+- CLI: update the MCP's simulator-server to prevent a frozen mirror of the Android device on Windows
+
+
+Thanks to @cestercian, @Arthur031221, @austek and @YevheniiKotyrlo who contributed changes included in this release ❤️
+
 ## 2.11.0
 
 - Android: support Android 17 (API 37) in `start-device`, resolving the new minor-versioned 16 KB page-size system images and naming the exact `--device-os` to use when the derived image isn't installed

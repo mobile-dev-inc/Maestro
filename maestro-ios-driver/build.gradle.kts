@@ -2,14 +2,7 @@ import org.gradle.internal.os.OperatingSystem
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
 
 plugins {
-    id("maven-publish")
     alias(libs.plugins.kotlin.jvm)
-    alias(libs.plugins.mavenPublish)
-}
-
-mavenPublishing {
-    publishToMavenCentral(true)
-    signAllPublications()
 }
 
 dependencies {
@@ -21,7 +14,7 @@ dependencies {
     api(libs.square.okio.jvm)
     api(libs.square.okhttp.logs)
     api(libs.jackson.module.kotlin)
-    api(libs.jarchivelib)
+    implementation(libs.compress4j)
     api(libs.kotlin.result)
 
     api(libs.logging.sl4j)
@@ -58,10 +51,19 @@ tasks.named<Test>("test") {
     useJUnitPlatform()
 }
 
+// `which xcodebuild` also finds the Command Line Tools stub, which can't build the
+// runner. Ask xcodebuild itself: it only exits 0 when a full Xcode is selected.
+fun fullXcodeSelected(): Boolean = runCatching {
+    ProcessBuilder("xcodebuild", "-version")
+        .redirectErrorStream(true)
+        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+        .start()
+        .waitFor() == 0
+}.getOrDefault(false)
+
 tasks.register<Exec>("buildIosDriver") {
-    onlyIf {
-        OperatingSystem.current().isMacOsX &&
-            ProcessBuilder("which", "xcodebuild").start().waitFor() == 0
+    onlyIf("a full Xcode is selected") {
+        OperatingSystem.current().isMacOsX && fullXcodeSelected()
     }
 
     inputs.dir(rootProject.file("maestro-ios-xctest-runner"))
@@ -77,9 +79,5 @@ tasks.register<Exec>("buildIosDriver") {
 }
 
 tasks.named("processResources") {
-    dependsOn("buildIosDriver")
-}
-
-tasks.matching { it.name == "sourcesJar" }.configureEach {
     dependsOn("buildIosDriver")
 }

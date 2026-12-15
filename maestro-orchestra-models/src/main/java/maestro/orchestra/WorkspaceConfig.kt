@@ -13,8 +13,8 @@ data class WorkspaceConfig(
     val notifications: MaestroNotificationConfiguration? = null,
     @Deprecated("not supported now by default on cloud") val disableRetries: Boolean = false,
     val platform: PlatformConfiguration? = PlatformConfiguration(
-        android = PlatformConfiguration.AndroidConfiguration(disableAnimations = false),
-        ios = PlatformConfiguration.IOSConfiguration(disableAnimations = false)
+        android = PlatformConfiguration.AndroidConfiguration(),
+        ios = PlatformConfiguration.IOSConfiguration()
     ),
     val testOutputDir: String? = null,
 ) {
@@ -41,12 +41,13 @@ data class WorkspaceConfig(
         val android: AndroidConfiguration? = null,
         val ios: IOSConfiguration? = null
     ) {
+        // disableAnimations is null when the workspace doesn't set it, so the runner can pick its own default.
         data class AndroidConfiguration(
-            val disableAnimations: Boolean = false,
+            val disableAnimations: Boolean? = null,
         )
 
         data class IOSConfiguration(
-            val disableAnimations: Boolean = false,
+            val disableAnimations: Boolean? = null,
             val snapshotKeyHonorModalViews: Boolean? = null,
         )
     }

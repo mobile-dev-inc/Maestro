@@ -20,6 +20,8 @@
 package maestro.orchestra
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.yield
@@ -33,6 +35,7 @@ import maestro.FindElementResult
 import maestro.Maestro
 import maestro.DeviceConnectionException
 import maestro.MaestroException
+import maestro.device.AppCrashReport
 import maestro.Point
 import maestro.ScreenRecording
 import maestro.UiElement
@@ -57,6 +60,7 @@ import maestro.orchestra.filter.TraitFilters
 import maestro.orchestra.geo.Traveller
 import maestro.orchestra.util.calculateElementRelativePoint
 import maestro.orchestra.util.Env.evaluateScripts
+import maestro.orchestra.util.NumericFields
 import maestro.orchestra.yaml.YamlCommandReader
 import maestro.toSwipeDirection
 import maestro.utils.FileAccessScope
@@ -196,7 +200,33 @@ class Orchestra(
         val artifactManifest: ArtifactManifest,
     )
 
+    /** The flow's declared app, with `${...}` evaluated. Null when it has none or it doesn't evaluate. */
+    private fun evaluatedAppId(
+        config: MaestroConfig?,
+        onFailure: (Exception) -> Unit = { logger.debug("Could not evaluate the flow's appId", it) },
+    ): String? = try {
+        config?.appId?.evaluateScripts(jsEngine)
+    } catch (e: Exception) {
+        onFailure(e)
+        null
+    }
+
+    /**
+     * Asks the device whether the app under test crashed during this flow. Not cancellable, like the
+     * rest of flow-end collection, and best-effort: failing to ask is not a crash.
+     */
+    private suspend fun findAppCrash(flowStartMs: Long): AppCrashReport? {
+        val app = artifactsGenerator.appUnderTest ?: return null
+        return try {
+            withContext(NonCancellable) { maestro.findAppCrash(app, flowStartMs) }
+        } catch (e: Exception) {
+            logger.warn("Could not check whether $app crashed", e)
+            null
+        }
+    }
+
     suspend fun runFlow(commands: List<MaestroCommand>): FlowResult {
+        val flowStartMs = System.currentTimeMillis()
         timeMsOfLastInteraction = System.currentTimeMillis()
 
         val config = YamlCommandReader.getConfig(commands)
@@ -211,6 +241,10 @@ class Orchestra(
         var exception: Throwable? = null
         try {
             executeDefineVariablesCommands(commands, config)
+            // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
+            artifactsGenerator.appUnderTest = evaluatedAppId(config) {
+                logger.warn("Could not evaluate the flow's appId; crash/ANR reports won't be collected", it)
+            }
             // filter out DefineVariablesCommand to not execute it twice
             val filteredCommands = commands.filter { it.asCommand() !is DefineVariablesCommand }
 
@@ -263,7 +297,17 @@ class Orchestra(
 
             jsEngine.close()
 
+            val crash = findAppCrash(flowStartMs)
+            artifactsGenerator.appCrashReport = crash // saved into the bundle with the other artifacts
+
             dispatch("onFlowEnd") { it.onFlowEnd() }
+
+            // A failed flow whose app crashed failed because of the crash. This is the one place the
+            // crash is raised; the failing command's own error rides along.
+            val flowFailed = exception != null || !(onCompleteSuccess && flowSuccess)
+            if (crash != null && flowFailed) {
+                throw MaestroException.AppCrash(crash.message).also { appCrash -> exception?.let(appCrash::addSuppressed) }
+            }
 
             exception?.let { throw it }
 
@@ -309,13 +353,6 @@ class Orchestra(
                     logger.info("JsConsole: $msg")
                 }
 
-                val evaluatedCommand = command.evaluateScripts(jsEngine)
-                val metadata = getMetadata(command)
-                    .copy(
-                        evaluatedCommand = evaluatedCommand,
-                    )
-                updateMetadata(command, metadata)
-
                 val callback: (Insight) -> Unit = { insight ->
                     updateMetadata(
                         command,
@@ -328,13 +365,20 @@ class Orchestra(
 
                 try {
                     try {
+                        // Script evaluation is part of running the command, so keep it inside the
+                        // guarded block: a parse error (e.g. a bad numeric field) then reports a
+                        // failed command instead of leaving the step stuck in RUNNING.
+                        val evaluatedCommand = command.evaluateScripts(jsEngine)
+                        updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
                         executeCommand(evaluatedCommand, config)
                         dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
                         onCommandComplete(index, command)
                     } catch (e: MaestroException) {
                         val isOptional =
                             command.asCommand()?.optional == true || command.elementSelector()?.optional == true
-                        if (isOptional) throw CommandWarned(e.message)
+                        // A bad numeric field is a syntax error, so it fails hard even on optional
+                        // commands; only real command failures are downgraded to a warning.
+                        if (isOptional && e !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(e.message)
                         else throw e
                     }
                 } catch (ignored: CommandWarned) {
@@ -1119,15 +1163,13 @@ class Orchestra(
                     commandStartTimes[sequenceNumber] = startedAt
                     dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
-                    val evaluatedCommand = command.evaluateScripts(jsEngine)
-                    val metadata = getMetadata(command)
-                        .copy(
-                            evaluatedCommand = evaluatedCommand,
-                        )
-                    updateMetadata(command, metadata)
-
                     return@mapIndexed try {
                         try {
+                            // Script evaluation is part of running the command, so keep it inside the
+                            // guarded block: a parse error (e.g. a bad numeric field) then reports a
+                            // failed command instead of leaving the step stuck in RUNNING.
+                            val evaluatedCommand = command.evaluateScripts(jsEngine)
+                            updateMetadata(command, getMetadata(command).copy(evaluatedCommand = evaluatedCommand))
                             executeCommand(evaluatedCommand, config)
                                 .also {
                                     dispatchFinished(command, CommandOutcome.Completed, sequenceNumber)
@@ -1136,7 +1178,9 @@ class Orchestra(
                         } catch (exception: MaestroException) {
                             val isOptional =
                                 command.asCommand()?.optional == true || command.elementSelector()?.optional == true
-                            if (isOptional) throw CommandWarned(exception.message)
+                            // A bad numeric field is a syntax error, so it fails hard even on optional
+                            // commands; only real command failures are downgraded to a warning.
+                            if (isOptional && exception !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(exception.message)
                             else throw exception
                         }
                     } catch (ignored: CommandWarned) {
@@ -1285,7 +1329,7 @@ class Orchestra(
     }
 
     private suspend fun openLinkCommand(command: OpenLinkCommand, config: MaestroConfig?): Boolean {
-        maestro.openLink(command.link, config?.appId, command.autoVerify ?: false, command.browser ?: false)
+        maestro.openLink(command.link, evaluatedAppId(config), command.autoVerify ?: false, command.browser ?: false)
 
         return true
     }
@@ -1374,7 +1418,7 @@ class Orchestra(
                 retryIfNoChange = retryIfNoChange,
                 waitUntilVisible = waitUntilVisible,
                 longPress = command.longPress ?: false,
-                appId = config?.appId,
+                appId = evaluatedAppId(config),
                 tapRepeat = command.repeat,
                 waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
             )
@@ -1404,10 +1448,7 @@ class Orchestra(
         val point = command.point
 
         if (point.contains("%")) {
-            val (percentX, percentY) = point
-                .replace("%", "")
-                .split(",")
-                .map { it.trim().toInt() }
+            val (percentX, percentY) = NumericFields.parsePoint(point)
 
             if (percentX !in 0..100 || percentY !in 0..100) {
                 throw MaestroException.InvalidCommand("Invalid point: $point")
@@ -1422,10 +1463,11 @@ class Orchestra(
                 waitToSettleTimeoutMs = command.waitToSettleTimeoutMs
             )
         } else {
-            val (x, y) = point.split(",")
-                .map {
-                    it.trim().toInt()
-                }
+            val (x, y) = NumericFields.parsePoint(point)
+
+            if (x < 0 || y < 0) {
+                throw MaestroException.InvalidCommand("Invalid point: $point. Coordinates must not be negative.")
+            }
 
             maestro.tap(
                 x = x,
@@ -1582,6 +1624,18 @@ class Orchestra(
     private fun buildFilter(
         selector: ElementSelector,
     ): FilterWithDescription {
+        // Shared with nested selectors: one device query per CSS selector per evaluation.
+        val onDeviceQueries = Filters.OnDeviceQueries(maestro)
+        val built = buildFilter(selector, onDeviceQueries)
+        return built.copy(
+            filterFunc = { nodes -> onDeviceQueries.evaluating { built.filterFunc(nodes) } },
+        )
+    }
+
+    private fun buildFilter(
+        selector: ElementSelector,
+        onDeviceQueries: Filters.OnDeviceQueries,
+    ): FilterWithDescription {
         val basicFilters = mutableListOf<ElementFilter>()
         val relativeFilters = mutableListOf<ElementFilter>()
         val descriptions = mutableListOf<String>()
@@ -1610,38 +1664,38 @@ class Orchestra(
         selector.below
             ?.let {
                 descriptions += "Below: ${it.description()}"
-                relativeFilters += Filters.below(buildFilter(it).filterFunc)
+                relativeFilters += Filters.below(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.above
             ?.let {
                 descriptions += "Above: ${it.description()}"
-                relativeFilters += Filters.above(buildFilter(it).filterFunc)
+                relativeFilters += Filters.above(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.leftOf
             ?.let {
                 descriptions += "Left of: ${it.description()}"
-                relativeFilters += Filters.leftOf(buildFilter(it).filterFunc)
+                relativeFilters += Filters.leftOf(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.rightOf
             ?.let {
                 descriptions += "Right of: ${it.description()}"
-                relativeFilters += Filters.rightOf(buildFilter(it).filterFunc)
+                relativeFilters += Filters.rightOf(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.containsChild
             ?.let {
                 descriptions += "Contains child: ${it.description()}"
-                relativeFilters += Filters.containsChild(buildFilter(it).filterFunc)
+                relativeFilters += Filters.containsChild(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.containsDescendants
             ?.let { descendantSelectors ->
                 val descendantDescriptions = descendantSelectors.joinToString("; ") { it.description() }
                 descriptions += "Contains descendants: $descendantDescriptions"
-                relativeFilters += Filters.containsDescendants(descendantSelectors.map { buildFilter(it).filterFunc })
+                relativeFilters += Filters.containsDescendants(descendantSelectors.map { buildFilter(it, onDeviceQueries).filterFunc })
             }
 
         selector.childOf
@@ -1706,7 +1760,7 @@ class Orchestra(
         selector.css
             ?.let {
                 descriptions += "CSS: $it"
-                basicFilters += Filters.css(maestro, it)
+                basicFilters += Filters.css(onDeviceQueries, it)
             }
 
         // Apply deepestMatchingElement only to basic filters, then intersect with relative filters
@@ -1720,8 +1774,7 @@ class Orchestra(
         var resultFilter = Filters.intersect(allFilters)
 
         resultFilter = selector.index
-            ?.toDouble()
-            ?.toInt()
+            ?.let { NumericFields.parseIndex(it) }
             ?.let {
                 Filters.compose(
                     resultFilter,

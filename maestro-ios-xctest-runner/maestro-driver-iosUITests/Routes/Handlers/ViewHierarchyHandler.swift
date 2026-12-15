@@ -8,6 +8,8 @@ struct ViewHierarchyHandler: HTTPHandler {
 
     private let springboardApplication = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private let snapshotMaxDepth = 60
+    private let piecesTimeBudget: TimeInterval = 20
+    private let pieceRetries = 2
 
     private let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier!,
@@ -65,6 +67,11 @@ struct ViewHierarchyHandler: HTTPHandler {
             getSafariWebViewHierarchy()
         }
 
+        // Fetch UI hosted from extension processes on iOS 26+ (e.g. the photo library picker)
+        let hostedExtensionHierarchies = logger.measure(message: "Fetch hosted extension hierarchy") {
+            getHostedExtensionHierarchies(appHierarchy: appHierarchy)
+        }
+
         let deviceFrame = springboardApplication.frame
         let deviceAxFrame = [
             "X": Double(deviceFrame.minX),
@@ -81,7 +88,7 @@ struct ViewHierarchyHandler: HTTPHandler {
                 let appWidth = appFrame["Width"], appWidth > 0,
                 let appHeight = appFrame["Height"], appHeight > 0
             else {
-                return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 })
+                return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 } + hostedExtensionHierarchies)
             }
 
             // Springboard always reports its frame in portrait dimensions (e.g. 1024×1366),
@@ -95,7 +102,7 @@ struct ViewHierarchyHandler: HTTPHandler {
 
             if isSameAreaDifferentOrientation {
                 NSLog("Skipping offset adjustment: device and app frames are same size but different orientation")
-                return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 })
+                return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 } + hostedExtensionHierarchies)
             }
 
             let offsetX = deviceWidth - appWidth
@@ -106,9 +113,9 @@ struct ViewHierarchyHandler: HTTPHandler {
 
             let adjustedAppHierarchy = expandElementSizes(appHierarchy, offset: offset)
 
-            return AXElement(children: [adjustedAppHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 })
+            return AXElement(children: [adjustedAppHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 } + hostedExtensionHierarchies)
         } else {
-            return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 })
+            return AXElement(children: [appHierarchy, AXElement(children: statusBars), safariWebViewHierarchy].compactMap { $0 } + hostedExtensionHierarchies)
         }
     }
     
@@ -140,111 +147,59 @@ struct ViewHierarchyHandler: HTTPHandler {
         )
     }
 
-    func getHierarchyWithFallback(_ element: XCUIElement) throws -> AXElement {
-        logger.info("Starting getHierarchyWithFallback for element.")
-
+    func getHierarchyWithFallback(_ element: XCUIApplication) throws -> AXElement {
         do {
-            var hierarchy = try elementHierarchy(xcuiElement: element)
-            logger.info("Successfully retrieved element hierarchy.")
-
-            if hierarchy.depth() < snapshotMaxDepth {
-                return hierarchy
-            }
-            let count = try element.snapshot().children.count
-            var children: [AXElement] = []
-            for i in 0..<count {
-              let element = element.descendants(matching: .other).element(boundBy: i).firstMatch
-              children.append(try getHierarchyWithFallback(element))
-            }
-            hierarchy.children = children
-            return hierarchy
+            return try elementHierarchy(xcuiElement: element)
+        } catch let error where isRecoverableSnapshotError(error) {
+            NSLog("Snapshot failure (\(error.localizedDescription)), snapshotting in pieces")
+            return try hierarchyInPieces(element)
         } catch let error {
-            guard isRecoverableSnapshotError(error) else {
-                NSLog("Snapshot failure, cannot return view hierarchy due to \(error)")
-                if (error as NSError).isXCUITestTimeout {
-                    throw AppError(type: .timeout, message: error.localizedDescription)
-                } else {
-                    throw AppError(message: error.localizedDescription)
-                }
-            }
-
-            NSLog("Snapshot failure (\(error.localizedDescription)), getting recovery element for fallback")
-            AXClientSwizzler.overwriteDefaultParameters["maxDepth"] = snapshotMaxDepth
-            // In apps with bigger view hierarchys, calling
-            // `XCUIApplication().snapshot().dictionaryRepresentation` or `XCUIApplication().allElementsBoundByIndex`
-            // throws "Error kAXErrorIllegalArgument getting snapshot for element <AXUIElementRef 0x6000025eb660>"
-            // We recover by selecting the first child of the app element,
-            // which should be the window, and continue from there.
-
-            let recoveryElement = try findRecoveryElement(element.children(matching: .any).firstMatch)
-            let hierarchy = try getHierarchyWithFallback(recoveryElement)
-
-            // When the application element is skipped, try to fetch
-            // the keyboard, alert and other custom element hierarchies separately.
-            if let element = element as? XCUIApplication {
-                let keyboard = logger.measure(message: "Fetch keyboard hierarchy") {
-                    keyboardHierarchy(element)
-                }
-
-                let alerts = logger.measure(message: "Fetch alert hierarchy") {
-                    fullScreenAlertHierarchy(element)
-                }
-
-                let other = try logger.measure(message: "Fetch other custom element from window") {
-                    try customWindowElements(element)
-                }
-                return AXElement(children: [
-                    other,
-                    keyboard,
-                    alerts,
-                    hierarchy
-                ].compactMap { $0 })
-            }
-
-            return hierarchy
+            NSLog("Snapshot failure, cannot return view hierarchy due to \(error)")
+            throw appError(from: error)
         }
     }
 
-    /// Transient XCTest snapshot failures that the recovery path (walk from the
-    /// window child, skipping the racing app-level snapshot) can absorb. Both fire
-    /// when the tree is large or changing under `snapshot()`:
-    ///  - `kAXErrorIllegalArgument` — snapshotting a too-large element.
-    ///  - `kAXErrorInvalidUIElement` ("Error getting element frame") — an element
-    ///    went stale mid-snapshot while the UI was updating. Previously this fell
-    ///    through to a fatal 500 that aborted the whole flow; the smaller recovery
-    ///    subtree is far less likely to race, so route it through recovery instead.
+    /// Snapshots the app `snapshotMaxDepth` levels at a time through the AX client, which
+    /// returns errors. XCTest queries fail on trees this deep and end the server's test.
+    private func hierarchyInPieces(_ app: XCUIApplication) throws -> AXElement {
+        guard let axElement = accessibilityElement(of: app) else {
+            throw AppError(message: "No accessibility element to snapshot")
+        }
+        do {
+            let snapshot = try AXClientProxy.sharedClient().snapshot(of: axElement, maxDepth: snapshotMaxDepth)
+            let pieces = SnapshotPieces(maxDepth: snapshotMaxDepth, deadline: Date().addingTimeInterval(piecesTimeBudget))
+            let hierarchy = elementHierarchy(snapshot: snapshot, inheritedOffset: .zero, parentWindowContextID: nil, pieces: pieces)
+            if let timeout = pieces.timeout {
+                NSLog("Snapshot in pieces timed out, returning a timeout so the host retries: \(timeout)")
+                throw AppError(type: .timeout, message: timeout)
+            }
+            return hierarchy
+        } catch let error as AppError {
+            throw error
+        } catch let error {
+            NSLog("Snapshot failure in pieces, cannot return view hierarchy due to \(error)")
+            throw appError(from: error)
+        }
+    }
+
+    private func appError(from error: Error) -> AppError {
+        if isTimeout(error) {
+            return AppError(type: .timeout, message: error.localizedDescription)
+        }
+        return AppError(message: error.localizedDescription)
+    }
+
+    private func isTimeout(_ error: Error) -> Bool {
+        (error as NSError).isXCUITestTimeout || error.localizedDescription.contains("kAXErrorCannotComplete")
+    }
+
+    /// Too deep to snapshot in one go, or an element went stale mid-snapshot.
     private func isRecoverableSnapshotError(_ error: Error) -> Bool {
         let description = error.localizedDescription
         return description.contains("Error kAXErrorIllegalArgument getting snapshot for element")
             || description.contains("kAXErrorInvalidUIElement")
     }
 
-    private func keyboardHierarchy(_ element: XCUIApplication) -> AXElement? {
-        guard element.keyboards.firstMatch.exists else {
-            return nil
-        }
-        
-        let keyboard = element.keyboards.firstMatch
-        return try? elementHierarchy(xcuiElement: keyboard)
-    }
-    
-    private func customWindowElements(_ element: XCUIApplication) throws -> AXElement? {
-        let windowElement = element.children(matching: .any).firstMatch
-        if try windowElement.snapshot().children.count > 1 {
-            return nil
-        }
-        return try? elementHierarchy(xcuiElement: windowElement)
-    }
-
-    func fullScreenAlertHierarchy(_ element: XCUIApplication) -> AXElement? {
-        guard element.alerts.firstMatch.exists else {
-            return nil
-        }
-        
-        let alert = element.alerts.firstMatch
-        return try? elementHierarchy(xcuiElement: alert)
-    }
-    
     func fullStatusBars(_ element: XCUIApplication) -> [AXElement]? {
         guard element.statusBars.firstMatch.exists else {
             return nil
@@ -273,16 +228,14 @@ struct ViewHierarchyHandler: HTTPHandler {
             return nil
         }
         
-        let webViewCount = safariWebService.webViews.count
-        guard webViewCount > 0 else {
-            return nil
-        }
-        
-        NSLog("[Start] Fetching Safari WebView hierarchy (\(webViewCount) webview(s) detected)")
-        
+        NSLog("[Start] Fetching Safari WebView hierarchy")
+        let previousMaxDepth = AXClientSwizzler.overwriteDefaultParameters["maxDepth"]
+        defer { AXClientSwizzler.overwriteDefaultParameters["maxDepth"] = previousMaxDepth }
         do {
             AXClientSwizzler.overwriteDefaultParameters["maxDepth"] = snapshotMaxDepth
             let safariHierarchy = try elementHierarchy(xcuiElement: safariWebService)
+            // Checked on the snapshot: a `webViews.count` query that fails ends the server's test.
+            guard containsWebView(safariHierarchy) else { return nil }
             NSLog("[Done] Safari WebView hierarchy fetched successfully")
             return safariHierarchy
         } catch {
@@ -291,15 +244,42 @@ struct ViewHierarchyHandler: HTTPHandler {
         }
     }
 
-    private func findRecoveryElement(_ element: XCUIElement) throws -> XCUIElement {
-        if try element.snapshot().children.count > 1 {
-            return element
+    private func containsWebView(_ element: AXElement) -> Bool {
+        element.elementType == Int(XCUIElement.ElementType.webView.rawValue)
+            || (element.children ?? []).contains(where: containsWebView)
+    }
+
+    /// Extension processes whose UI is hosted inside the app on iOS 26+.
+    private static let hostedExtensionBundleIDs = [
+        "com.apple.mobileslideshow.photo-picker", // UIImagePickerController photo library
+        "com.apple.mobileslideshow.photospicker", // PHPickerViewController
+    ]
+
+    /// On iOS 26+ XCTest often leaves the photo pickers out of the app's snapshot
+    /// (for example when one opens while the keyboard is up), so snapshot the
+    /// extension itself unless the app already has it.
+    private func getHostedExtensionHierarchies(appHierarchy: AXElement) -> [AXElement] {
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 else {
+            return []
         }
-        let firstOtherElement = element.children(matching: .other).firstMatch
-        if (firstOtherElement.exists) {
-            return try findRecoveryElement(firstOtherElement)
-        } else {
-            return element
+        return Self.hostedExtensionBundleIDs.compactMap { bundleID in
+            let hostedExtension = XCUIApplication(bundleIdentifier: bundleID)
+            guard hostedExtension.state == .runningForeground else { return nil }
+            // Cap the depth for this snapshot only, so later app snapshots keep theirs.
+            let previousMaxDepth = AXClientSwizzler.overwriteDefaultParameters["maxDepth"]
+            defer { AXClientSwizzler.overwriteDefaultParameters["maxDepth"] = previousMaxDepth }
+            do {
+                AXClientSwizzler.overwriteDefaultParameters["maxDepth"] = snapshotMaxDepth
+                let hierarchy = try elementHierarchy(xcuiElement: hostedExtension)
+                if HostedHierarchy.isIncluded(hierarchy, in: appHierarchy) {
+                    return nil
+                }
+                NSLog("Added \(bundleID) hierarchy, which the app snapshot left out")
+                return hierarchy
+            } catch {
+                NSLog("Failed to fetch \(bundleID) hierarchy: \(error.localizedDescription)")
+                return nil
+            }
         }
     }
 
@@ -314,7 +294,9 @@ struct ViewHierarchyHandler: HTTPHandler {
     private func elementHierarchy(
         snapshot: XCUIElementSnapshot,
         inheritedOffset: CGVector,
-        parentWindowContextID: Double?
+        parentWindowContextID: Double?,
+        pieces: SnapshotPieces? = nil,
+        depth: Int = 0
     ) -> AXElement {
         let rawFrame = axFrame(from: snapshot.frame)
         let windowContextID = kvcDouble(snapshot, "windowContextID") ?? 0
@@ -330,11 +312,20 @@ struct ViewHierarchyHandler: HTTPHandler {
             dy: inheritedOffset.dy + boundaryOffset.dy
         )
 
-        let children = snapshot.children.map { child in
+        var childSnapshots = snapshot.children
+        var childDepth = depth + 1
+        if let pieces, childSnapshots.isEmpty, depth >= pieces.maxDepth - 1,
+           let nextPiece = nextPiece(below: snapshot, pieces) {
+            childSnapshots = nextPiece.children
+            childDepth = 1
+        }
+        let children = childSnapshots.map { child in
             elementHierarchy(
                 snapshot: child,
                 inheritedOffset: currentOffset,
-                parentWindowContextID: windowContextID
+                parentWindowContextID: windowContextID,
+                pieces: pieces,
+                depth: childDepth
             )
         }
 
@@ -355,6 +346,57 @@ struct ViewHierarchyHandler: HTTPHandler {
             windowContextID: windowContextID,
             children: children
         )
+    }
+
+    private final class SnapshotPieces {
+        let maxDepth: Int
+        let deadline: Date
+        /// Set when a piece kept timing out or time ran out. No more pieces are fetched.
+        var timeout: String?
+
+        init(maxDepth: Int, deadline: Date) {
+            self.maxDepth = maxDepth
+            self.deadline = deadline
+        }
+    }
+
+    /// A piece that fails for another reason is left out. A piece that times out is
+    /// retried `pieceRetries` times; after that, or once time is up, the request times out.
+    private func nextPiece(below snapshot: XCUIElementSnapshot, _ pieces: SnapshotPieces) -> XCUIElementSnapshot? {
+        guard pieces.timeout == nil, let axElement = accessibilityElement(of: snapshot) else { return nil }
+        var lastTimeout = ""
+        for attempt in 0...pieceRetries {
+            guard Date() < pieces.deadline else {
+                pieces.timeout = "Ran out of time snapshotting the hierarchy in pieces"
+                return nil
+            }
+            do {
+                return try AXClientProxy.sharedClient().snapshot(of: axElement, maxDepth: pieces.maxDepth)
+            } catch let error where isTimeout(error) {
+                NSLog("Snapshot piece timed out (try \(attempt + 1) of \(pieceRetries + 1)): \(error.localizedDescription)")
+                lastTimeout = error.localizedDescription
+            } catch {
+                NSLog("Could not snapshot below the depth limit (\(error.localizedDescription)), leaving it out")
+                return nil
+            }
+        }
+        pieces.timeout = lastTimeout
+        return nil
+    }
+
+    private func accessibilityElement(of app: XCUIApplication) -> AnyObject? {
+        let pid = XCUIApplication.activeAppsInfo()
+            .first { $0["bundleId"] as? String == app.bundleID }?["pid"] as? NSNumber
+        guard let pid else { return nil }
+        return AXClientProxy.sharedClient().accessibilityElement(processIdentifier: pid.int32Value) as AnyObject?
+    }
+
+    private func accessibilityElement(of snapshot: XCUIElementSnapshot) -> AnyObject? {
+        guard let snapshot = snapshot as? NSObject,
+              snapshot.responds(to: NSSelectorFromString("accessibilityElement")) else {
+            return nil
+        }
+        return snapshot.value(forKey: "accessibilityElement") as AnyObject?
     }
 
     /// Offset to apply to descendant frames when crossing into a cross-process
