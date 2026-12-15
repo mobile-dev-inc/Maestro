@@ -517,7 +517,11 @@ class IOSDriver(
     override fun setPermissions(appId: String, permissions: Map<String, String>) {
         metrics.measured("operation", mapOf("command" to "setPermissions", "appId" to appId)) {
             runDeviceCall("setPermissions") {
-                iosDevice.setPermissions(appId, permissions)
+                try {
+                    iosDevice.setPermissions(appId, permissions)
+                } catch (invalidValue: IllegalArgumentException) {
+                    throw MaestroException.InvalidCommand(invalidValue.message ?: "Invalid permission value", invalidValue)
+                }
             }
         }
     }

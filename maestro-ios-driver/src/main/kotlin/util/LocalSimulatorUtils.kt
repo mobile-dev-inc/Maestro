@@ -562,7 +562,7 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
 
     private fun setLocationPermission(deviceId: String, bundleId: String, value: String) {
         when (value) {
-            "always" -> {
+            "always", "allow" -> {
                 runCommand(
                     listOf(
                         "xcrun",
@@ -590,7 +590,7 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
                 )
             }
 
-            "never" -> {
+            "never", "deny" -> {
                 runCommand(
                     listOf(
                         "xcrun",

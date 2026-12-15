@@ -2,8 +2,8 @@ appId: com.example.example
 tags:
   - passing
 env:
-  ALLOW_VALUE: '${maestro.platform == "android" ? "allow" : "always"}'
-  DENY_VALUE: '${maestro.platform == "android" ? "deny" : "never"}'
+  ALLOW_VALUE: allow
+  DENY_VALUE: deny
   NONSENSE_VALUE: nonsense
   EMPTY_VALUE: ""
 ---

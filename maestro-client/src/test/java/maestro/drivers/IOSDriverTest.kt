@@ -84,6 +84,20 @@ class IOSDriverTest {
     }
 
     @Test
+    fun `an invalid permission value is an invalid command`() {
+        val cause = IllegalArgumentException("wrong argument value 'nonsense' was provided for 'location' permission")
+        val iosDevice = mockk<IOSDevice>(relaxed = true)
+        every { iosDevice.setPermissions(any(), any()) } throws cause
+
+        val error = assertThrows<MaestroException.InvalidCommand> {
+            IOSDriver(iosDevice).setPermissions("com.example.app", mapOf("location" to "nonsense"))
+        }
+
+        assertThat(error.message).isEqualTo(cause.message)
+        assertThat(error.cause).isSameInstanceAs(cause)
+    }
+
+    @Test
     fun `successful calls pass through unchanged`() {
         val iosDevice = mockk<IOSDevice>(relaxed = true)
         every { iosDevice.deviceInfo() } returns DeviceInfo(
