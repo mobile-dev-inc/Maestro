@@ -34,11 +34,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import maestro.cli.Dependencies
-import maestro.cli.util.getFreePort
 import maestro.device.Device
 import maestro.device.DeviceService
 import maestro.device.Platform
 import java.io.BufferedReader
+import java.net.BindException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.CopyOnWriteArrayList
@@ -106,7 +108,6 @@ internal class McpViewerServer private constructor(
                 ?: "<!doctype html><p>Viewer resource missing — build the CLI first.</p>"
 
         fun start(port: Int? = null): McpViewerServer {
-            val resolvedPort = port ?: getFreePort(host = "127.0.0.1")
             val mapper = jacksonObjectMapper()
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             // Single-threaded dispatcher for publishing SSE events so snapshots reach
@@ -149,63 +150,83 @@ internal class McpViewerServer private constructor(
                 }
             }
 
-            val server = embeddedServer(
-                port = resolvedPort,
-                factory = Netty,
-                configure = { shutdownTimeout = 0; shutdownGracePeriod = 0 },
-                host = "127.0.0.1",
-            ) {
-                intercept(ApplicationCallPipeline.Plugins) {
-                    // 127.0.0.1 isn't a security boundary against the browser: a page the user
-                    // visits can `fetch("http://127.0.0.1:port/api/...", { mode: "no-cors" })` and
-                    // silently drive the simulator. Browsers always set Sec-Fetch-Site on
-                    // browser-originated requests, so reject anything that isn't same-origin/none.
-                    // A missing header means a non-browser client (curl, scripts) — those aren't
-                    // in the CSRF threat model.
-                    if (call.request.path().startsWith("/api/") &&
-                        call.request.headers["Sec-Fetch-Site"] !in ALLOWED_FETCH_SITES) {
-                        call.respond(HttpStatusCode.Forbidden)
-                        finish()
+            fun startOn(candidatePort: Int): ApplicationEngine {
+                val engine = embeddedServer(
+                    port = candidatePort,
+                    factory = Netty,
+                    configure = { shutdownTimeout = 0; shutdownGracePeriod = 0 },
+                    host = "127.0.0.1",
+                ) {
+                    intercept(ApplicationCallPipeline.Plugins) {
+                        // 127.0.0.1 isn't a security boundary against the browser: a page the user
+                        // visits can `fetch("http://127.0.0.1:port/api/...", { mode: "no-cors" })` and
+                        // silently drive the simulator. Browsers always set Sec-Fetch-Site on
+                        // browser-originated requests, so reject anything that isn't same-origin/none.
+                        // A missing header means a non-browser client (curl, scripts) — those aren't
+                        // in the CSRF threat model.
+                        if (call.request.path().startsWith("/api/") &&
+                            call.request.headers["Sec-Fetch-Site"] !in ALLOWED_FETCH_SITES) {
+                            call.respond(HttpStatusCode.Forbidden)
+                            finish()
+                        }
+                    }
+                    routing {
+                        get("/") { call.respondText(readViewerHtml(), ContentType.Text.Html) }
+                        get("/api/events/stream") { events.stream(call) }
+                        get("/api/device/state") { deviceStates.stream(call, deviceStream.state) }
+                        get("/api/device/targets") { call.respondJson(mapOf("devices" to deviceStreamTargets())) }
+                        post("/api/device/start") {
+                            data class Request(
+                                val platform: String? = null,
+                                val deviceType: StreamDeviceType? = null,
+                                val deviceId: String? = null,
+                            )
+                            val request = runCatching { mapper.readValue<Request>(call.receiveText()) }.getOrNull()
+                            val platform = request?.platform
+                            val deviceType = request?.deviceType
+                            val deviceId = request?.deviceId
+                            if (platform.isNullOrBlank() || deviceType == null || deviceId.isNullOrBlank()) {
+                                call.respondJson(mapOf("error" to "platform, deviceType, and deviceId are required"), HttpStatusCode.BadRequest)
+                                return@post
+                            }
+                            call.respondJson(deviceStream.start(platform, deviceType, deviceId))
+                        }
+                        post("/api/device/input") {
+                            // Opaque proxy to simulator-server's stdin: the browser owns the protocol
+                            // (`touch Down x,y`, `key Down code`, ...). Reject newlines so a caller
+                            // can't smuggle a second command in one POST.
+                            val line = call.receiveText()
+                            if (line.isEmpty() || line.length > 256 || line.any { it == '\n' || it == '\r' }) {
+                                call.respondJson(mapOf("error" to "invalid input command"), HttpStatusCode.BadRequest)
+                                return@post
+                            }
+                            if (!deviceStream.sendInput(line)) {
+                                call.respondJson(mapOf("error" to "no active device stream"), HttpStatusCode.Conflict)
+                                return@post
+                            }
+                            call.respondJson(mapOf("ok" to true))
+                        }
                     }
                 }
-                routing {
-                    get("/") { call.respondText(readViewerHtml(), ContentType.Text.Html) }
-                    get("/api/events/stream") { events.stream(call) }
-                    get("/api/device/state") { deviceStates.stream(call, deviceStream.state) }
-                    get("/api/device/targets") { call.respondJson(mapOf("devices" to deviceStreamTargets())) }
-                    post("/api/device/start") {
-                        data class Request(
-                            val platform: String? = null,
-                            val deviceType: StreamDeviceType? = null,
-                            val deviceId: String? = null,
-                        )
-                        val request = runCatching { mapper.readValue<Request>(call.receiveText()) }.getOrNull()
-                        val platform = request?.platform
-                        val deviceType = request?.deviceType
-                        val deviceId = request?.deviceId
-                        if (platform.isNullOrBlank() || deviceType == null || deviceId.isNullOrBlank()) {
-                            call.respondJson(mapOf("error" to "platform, deviceType, and deviceId are required"), HttpStatusCode.BadRequest)
-                            return@post
-                        }
-                        call.respondJson(deviceStream.start(platform, deviceType, deviceId))
-                    }
-                    post("/api/device/input") {
-                        // Opaque proxy to simulator-server's stdin: the browser owns the protocol
-                        // (`touch Down x,y`, `key Down code`, ...). Reject newlines so a caller
-                        // can't smuggle a second command in one POST.
-                        val line = call.receiveText()
-                        if (line.isEmpty() || line.length > 256 || line.any { it == '\n' || it == '\r' }) {
-                            call.respondJson(mapOf("error" to "invalid input command"), HttpStatusCode.BadRequest)
-                            return@post
-                        }
-                        if (!deviceStream.sendInput(line)) {
-                            call.respondJson(mapOf("error" to "no active device stream"), HttpStatusCode.Conflict)
-                            return@post
-                        }
-                        call.respondJson(mapOf("ok" to true))
-                    }
+                try {
+                    engine.start(wait = false)
+                } catch (e: Throwable) {
+                    runCatching { engine.stop(0, 0) }
+                    throw e
                 }
-            }.start(wait = false)
+                return engine
+            }
+
+            // Bind for real and move on if the port was taken in the meantime: probing a port and
+            // binding it later lets two MCP processes started together pick the same one.
+            val (server, resolvedPort) = try {
+                bindFirstAvailable(port, VIEWER_PORT_RANGE, ::startOn)
+            } catch (e: Throwable) {
+                eventRegistration.close()
+                scope.cancel()
+                deviceStream.close()
+                throw e
+            }
 
             System.err.println("mcp_viewer_ready http://127.0.0.1:$resolvedPort")
 
@@ -375,3 +396,34 @@ private class SseClient(private val channel: ByteWriteChannel) {
         }
     }
 }
+
+internal val VIEWER_PORT_RANGE = 9999..11000
+
+/**
+ * Starts something on the first port in [candidates] that it can actually bind, and returns it
+ * with that port. A port that is taken (now, or by the time [start] binds it) is skipped. Errors
+ * other than "address in use" are thrown. A [requested] port is used as-is, with no fallback.
+ */
+internal fun <T> bindFirstAvailable(requested: Int?, candidates: IntRange, start: (Int) -> T): Pair<T, Int> {
+    if (requested != null) return start(requested) to requested
+    for (candidate in candidates) {
+        if (!isLocalPortFree(candidate)) continue
+        try {
+            return start(candidate) to candidate
+        } catch (e: Throwable) {
+            if (!e.isAddressInUse()) throw e
+        }
+    }
+    throw BindException("No free port for the Maestro Viewer in ${candidates.first}..${candidates.last}")
+}
+
+// Cheap pre-check so busy ports are skipped without starting a server on them. It can be stale by
+// the time the real bind happens, which is why bindFirstAvailable still handles a failed bind.
+private fun isLocalPortFree(port: Int): Boolean = try {
+    ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", port)); true }
+} catch (_: Exception) {
+    false
+}
+
+internal fun Throwable.isAddressInUse(): Boolean =
+    generateSequence(this) { it.cause }.any { it is BindException || it.suppressed.any { s -> s.isAddressInUse() } }
