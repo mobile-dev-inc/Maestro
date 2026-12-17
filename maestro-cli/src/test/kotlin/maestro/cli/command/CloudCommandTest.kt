@@ -1,6 +1,7 @@
 package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
+import maestro.cli.api.UploadPriority
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -45,4 +46,27 @@ class CloudCommandTest {
 
         assertThat(error.message).contains("'--app-file' or '--app-binary-id'")
     }
+
+    @Test
+    fun `--priority accepts every level in any case`() {
+        mapOf(
+            "low" to UploadPriority.LOW,
+            "NORMAL" to UploadPriority.NORMAL,
+            "High" to UploadPriority.HIGH,
+        ).forEach { (input, expected) ->
+            val parsed = commandLine().parseArgs("--flows", "flows", "--priority", input)
+            assertThat(parsed.matchedOptionValue("--priority", null as UploadPriority?)).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `--priority is optional and rejects unknown values`() {
+        assertThat(commandLine().parseArgs("--flows", "flows").hasMatchedOption("--priority")).isFalse()
+        assertThrows<CommandLine.ParameterException> {
+            commandLine().parseArgs("--flows", "flows", "--priority", "urgent")
+        }
+    }
+
+    // App.kt enables case-insensitive enums on the root command; a bare CloudCommand needs it set here.
+    private fun commandLine() = CommandLine(CloudCommand()).setCaseInsensitiveEnumValuesAllowed(true)
 }

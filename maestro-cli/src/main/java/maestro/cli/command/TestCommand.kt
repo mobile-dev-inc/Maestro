@@ -90,8 +90,9 @@ class TestCommand : Callable<Int> {
     @CommandLine.Mixin
     var showHelpMixin: ShowHelpMixin? = null
 
+    // A `val` would compile to a final field; picocli writes this field reflectively.
     @CommandLine.ParentCommand
-    private val parent: App? = null
+    private var parent: App? = null
 
     @CommandLine.Parameters(description = ["One or more flow files or folders containing flow files"], arity = "1..*")
     private var flowFiles: Set<File> = emptySet()

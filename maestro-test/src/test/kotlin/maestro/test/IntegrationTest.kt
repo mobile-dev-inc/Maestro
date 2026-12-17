@@ -3124,6 +3124,42 @@ class IntegrationTest {
         assertThat(result.artifactManifest.entries.map { it.kind }).contains(ArtifactKind.CRASH_REPORT)
     }
 
+    @Test
+    fun `Case 160 - Tapping an element and opening a link pass the flow's evaluated appId to the driver`() {
+        // Given: the flow declares `appId: ${APP_ID}` and APP_ID comes from the environment.
+        val commands = readCommands("160_templated_app_id_tap_and_open_link") { mapOf("APP_ID" to "com.example.app") }
+
+        val settleAppIds = mutableListOf<String?>()
+        var openLinkAppId: String? = "<openLink was not called>"
+        val driver = object : FakeDriver() {
+            override fun waitForAppToSettle(initialHierarchy: maestro.ViewHierarchy?, appId: String?, timeoutMs: Int?): maestro.ViewHierarchy? {
+                settleAppIds += appId
+                return super.waitForAppToSettle(initialHierarchy, appId, timeoutMs)
+            }
+
+            override fun openLink(link: String, appId: String?, autoVerify: Boolean, browser: Boolean) {
+                openLinkAppId = appId
+                super.openLink(link, appId, autoVerify, browser)
+            }
+        }
+        driver.setLayout(FakeLayoutElement().apply { element { text = "Log in"; bounds = Bounds(0, 0, 100, 100) } })
+        driver.open()
+
+        // When
+        val result = Maestro(driver).use {
+            runBlocking {
+                Orchestra(it, lookupTimeoutMs = 0L, optionalLookupTimeoutMs = 0L).runFlow(commands)
+            }
+        }
+
+        // Then: the driver sees the resolved package, not the literal `${APP_ID}`.
+        assertThat(result.success).isTrue()
+        driver.assertHasEvent(Event.Tap(Point(50, 50)))
+        assertThat(settleAppIds).contains("com.example.app")
+        assertThat(settleAppIds).doesNotContain("\${APP_ID}")
+        assertThat(openLinkAppId).isEqualTo("com.example.app")
+    }
+
     /** A device on which the app under test left a crash report during the flow. */
     private fun crashReportingDriver(): FakeDriver = object : FakeDriver() {
         override fun findAppCrash(appId: String, sinceEpochMs: Long) =
@@ -4122,6 +4158,64 @@ class IntegrationTest {
 
         // Then — the button (not its child) was tapped at its center
         driver.assertEventCount(Event.Tap(Point(50, 50)), expectedCount = 1)
+    }
+
+    @Test
+    fun `Case 161 - CSS lookup asks the browser no more often on a deeply nested page`() {
+        // Each CSS query is a browser round trip, so their number must not grow with the page.
+        // It used to be one per node per nesting level.
+        val commands = readCommands("161_css_lookup_in_nested_page")
+
+        fun FakeLayoutElement.menuAndCell() {
+            element {
+                text = "Open menu"
+                bounds = Bounds(0, 0, 100, 100)
+                matchesCssFilter = ".menu"
+            }
+            element {
+                text = "Row"
+                bounds = Bounds(0, 100, 100, 200)
+
+                element {
+                    text = "Cell"
+                    bounds = Bounds(0, 100, 50, 200)
+                    matchesCssFilter = ".cell"
+                }
+            }
+        }
+
+        fun FakeLayoutElement.nest(depth: Int, index: Int) {
+            element {
+                text = "Level $depth of branch $index"
+                bounds = Bounds(0, 200 + index, 100, 201 + index)
+                if (depth > 1) nest(depth - 1, index)
+            }
+        }
+
+        val smallPage = driver { menuAndCell() }
+        val nestedPage = driver {
+            menuAndCell()
+            repeat(20) { index -> nest(depth = 10, index = index) }
+        }
+
+        // When
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.addInstalledApp("http://example.com")
+            Maestro(driver).use {
+                runBlocking {
+                    orchestra(it).runFlow(commands)
+                }
+            }
+        }
+
+        // Then
+        listOf(smallPage, nestedPage).forEach { driver ->
+            driver.assertEventCount(Event.Tap(Point(50, 50)), expectedCount = 1)
+            driver.assertEventCount(Event.Tap(Point(50, 150)), expectedCount = 1)
+        }
+        // One query per CSS selector per lookup: two commands, one CSS selector each.
+        assertThat(smallPage.onDeviceQueryCount).isEqualTo(2)
+        assertThat(nestedPage.onDeviceQueryCount).isEqualTo(2)
     }
 
     @Test

@@ -201,10 +201,13 @@ class Orchestra(
     )
 
     /** The flow's declared app, with `${...}` evaluated. Null when it has none or it doesn't evaluate. */
-    private fun evaluatedAppId(config: MaestroConfig?): String? = try {
+    private fun evaluatedAppId(
+        config: MaestroConfig?,
+        onFailure: (Exception) -> Unit = { logger.debug("Could not evaluate the flow's appId", it) },
+    ): String? = try {
         config?.appId?.evaluateScripts(jsEngine)
     } catch (e: Exception) {
-        logger.warn("Could not evaluate the flow's appId; crash/ANR reports won't be collected", e)
+        onFailure(e)
         null
     }
 
@@ -239,7 +242,9 @@ class Orchestra(
         try {
             executeDefineVariablesCommands(commands, config)
             // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
-            artifactsGenerator.appUnderTest = evaluatedAppId(config)
+            artifactsGenerator.appUnderTest = evaluatedAppId(config) {
+                logger.warn("Could not evaluate the flow's appId; crash/ANR reports won't be collected", it)
+            }
             // filter out DefineVariablesCommand to not execute it twice
             val filteredCommands = commands.filter { it.asCommand() !is DefineVariablesCommand }
 
@@ -1324,7 +1329,7 @@ class Orchestra(
     }
 
     private suspend fun openLinkCommand(command: OpenLinkCommand, config: MaestroConfig?): Boolean {
-        maestro.openLink(command.link, config?.appId, command.autoVerify ?: false, command.browser ?: false)
+        maestro.openLink(command.link, evaluatedAppId(config), command.autoVerify ?: false, command.browser ?: false)
 
         return true
     }
@@ -1413,7 +1418,7 @@ class Orchestra(
                 retryIfNoChange = retryIfNoChange,
                 waitUntilVisible = waitUntilVisible,
                 longPress = command.longPress ?: false,
-                appId = config?.appId,
+                appId = evaluatedAppId(config),
                 tapRepeat = command.repeat,
                 waitToSettleTimeoutMs = command.waitToSettleTimeoutMs,
             )
@@ -1619,6 +1624,18 @@ class Orchestra(
     private fun buildFilter(
         selector: ElementSelector,
     ): FilterWithDescription {
+        // Shared with nested selectors: one device query per CSS selector per evaluation.
+        val onDeviceQueries = Filters.OnDeviceQueries(maestro)
+        val built = buildFilter(selector, onDeviceQueries)
+        return built.copy(
+            filterFunc = { nodes -> onDeviceQueries.evaluating { built.filterFunc(nodes) } },
+        )
+    }
+
+    private fun buildFilter(
+        selector: ElementSelector,
+        onDeviceQueries: Filters.OnDeviceQueries,
+    ): FilterWithDescription {
         val basicFilters = mutableListOf<ElementFilter>()
         val relativeFilters = mutableListOf<ElementFilter>()
         val descriptions = mutableListOf<String>()
@@ -1647,38 +1664,38 @@ class Orchestra(
         selector.below
             ?.let {
                 descriptions += "Below: ${it.description()}"
-                relativeFilters += Filters.below(buildFilter(it).filterFunc)
+                relativeFilters += Filters.below(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.above
             ?.let {
                 descriptions += "Above: ${it.description()}"
-                relativeFilters += Filters.above(buildFilter(it).filterFunc)
+                relativeFilters += Filters.above(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.leftOf
             ?.let {
                 descriptions += "Left of: ${it.description()}"
-                relativeFilters += Filters.leftOf(buildFilter(it).filterFunc)
+                relativeFilters += Filters.leftOf(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.rightOf
             ?.let {
                 descriptions += "Right of: ${it.description()}"
-                relativeFilters += Filters.rightOf(buildFilter(it).filterFunc)
+                relativeFilters += Filters.rightOf(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.containsChild
             ?.let {
                 descriptions += "Contains child: ${it.description()}"
-                relativeFilters += Filters.containsChild(buildFilter(it).filterFunc)
+                relativeFilters += Filters.containsChild(buildFilter(it, onDeviceQueries).filterFunc)
             }
 
         selector.containsDescendants
             ?.let { descendantSelectors ->
                 val descendantDescriptions = descendantSelectors.joinToString("; ") { it.description() }
                 descriptions += "Contains descendants: $descendantDescriptions"
-                relativeFilters += Filters.containsDescendants(descendantSelectors.map { buildFilter(it).filterFunc })
+                relativeFilters += Filters.containsDescendants(descendantSelectors.map { buildFilter(it, onDeviceQueries).filterFunc })
             }
 
         selector.childOf
@@ -1743,7 +1760,7 @@ class Orchestra(
         selector.css
             ?.let {
                 descriptions += "CSS: $it"
-                basicFilters += Filters.css(maestro, it)
+                basicFilters += Filters.css(onDeviceQueries, it)
             }
 
         // Apply deepestMatchingElement only to basic filters, then intersect with relative filters

@@ -14,7 +14,6 @@ import maestro.cli.analytics.TrialStartFailedEvent
 import maestro.cli.analytics.TrialStartPromptedEvent
 import maestro.cli.insights.AnalysisDebugFiles
 import maestro.cli.model.FlowStatus
-import maestro.cli.runner.resultview.AnsiResultView
 import maestro.cli.util.CiUtils
 import maestro.cli.util.EnvUtils
 import maestro.cli.util.PrintUtils
@@ -84,49 +83,6 @@ class ApiClient(
             return domain ?: "mobile.dev"
         }
 
-    fun sendErrorReport(exception: Exception, commandLine: String) {
-        post<Unit>(
-            path = "/maestro/error",
-            body = mapOf(
-                "exception" to exception,
-                "commandLine" to commandLine
-            )
-        )
-    }
-
-    fun sendScreenReport(maxDepth: Int) {
-        post<Unit>(
-            path = "/maestro/screen",
-            body = mapOf(
-                "maxDepth" to maxDepth
-            )
-        )
-    }
-
-    fun getLatestCliVersion(): CliVersion {
-        val request = Request.Builder()
-            .header("X-FRESH-INSTALL", if (!Analytics.hasRunBefore) "true" else "false")
-            .url("$baseUrl/v2/maestro/version")
-            .get()
-            .build()
-
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            throw ApiException(statusCode = null)
-        }
-
-        response.use {
-            if (!response.isSuccessful) {
-                throw ApiException(
-                    statusCode = response.code
-                )
-            }
-
-            return JSON.readValue(response.body?.bytes(), CliVersion::class.java)
-        }
-    }
-
     fun getAuthUrl(port: String): String {
         return "$baseUrl/v2/maestroLogin/authUrl?port=$port"
     }
@@ -142,7 +98,6 @@ class ApiClient(
         try {
             client.newCall(request).execute().use { response ->
                 val responseBody = response.body?.string()
-                println(responseBody ?: "No response body received")
                 if (!response.isSuccessful) {
                     throw IOException("HTTP ${response.code}: ${response.message}\nBody: $responseBody")
                 }
@@ -199,50 +154,6 @@ class ApiClient(
         }
     }
 
-    fun render(
-        screenRecording: File,
-        frames: List<AnsiResultView.Frame>,
-        progressListener: (totalBytes: Long, bytesWritten: Long) -> Unit = { _, _ -> },
-    ): String {
-        val baseUrl = "https://maestro-record.ngrok.io"
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart(
-                "screenRecording",
-                screenRecording.name,
-                screenRecording.asRequestBody("application/mp4".toMediaType()).observable(progressListener)
-            )
-            .addFormDataPart("frames", JSON.writeValueAsString(frames))
-            .build()
-        val request = Request.Builder()
-            .url("$baseUrl/render")
-            .post(body)
-            .build()
-        val response = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw CliError("Render request failed (${response.code}): ${response.body?.string()}")
-            }
-            JSON.readValue(response.body?.bytes(), RenderResponse::class.java)
-        }
-        return response.id
-    }
-
-    fun getRenderState(id: String): RenderState {
-        val baseUrl = "https://maestro-record.ngrok.io"
-        val request = Request.Builder()
-            .url("$baseUrl/v2/render/$id")
-            .get()
-            .build()
-        val response = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw CliError("Get render state request failed (${response.code}): ${response.body?.string()}")
-            }
-            JSON.readValue(response.body?.bytes(), RenderState::class.java)
-        }
-        val downloadUrl = if (response.downloadUrl == null) null else "$baseUrl${response.downloadUrl}"
-        return response.copy(downloadUrl = downloadUrl)
-    }
-
     fun upload(
         authToken: String,
         appFile: Path?,
@@ -269,6 +180,8 @@ class ApiClient(
         deviceSpec: DeviceSpec? = null,
         androidApiLevel: Int?,
         iOSVersion: String? = null,
+        priority: UploadPriority? = null,
+        ghActionVersion: String? = EnvUtils.ghActionVersion,
     ): UploadResponse {
         if (appBinaryId == null && appFile == null) throw CliError("Missing required parameter for option '--app-file' or '--app-binary-id'")
         if (appFile != null && !appFile.exists()) throw CliError("App file does not exist: ${appFile.absolutePathString()}")
@@ -293,6 +206,7 @@ class ApiClient(
         deviceSpec?.let { requestPart["deviceSpec"] = it }
         androidApiLevel?.let { requestPart["androidApiLevel"] = it }
         iOSVersion?.let { requestPart["iOSVersion"] = it }
+        priority?.let { requestPart["priority"] = it.apiName }
         if (includeTags.isNotEmpty()) requestPart["includeTags"] = includeTags
         if (excludeTags.isNotEmpty()) requestPart["excludeTags"] = excludeTags
         if (disableNotifications) requestPart["disableNotifications"] = true
@@ -384,6 +298,8 @@ class ApiClient(
                 deviceSpec = deviceSpec,
                 androidApiLevel = androidApiLevel,
                 iOSVersion = iOSVersion,
+                priority = priority,
+                ghActionVersion = ghActionVersion,
             )
         }
 
@@ -399,6 +315,7 @@ class ApiClient(
         val response = try {
             val request = Request.Builder()
                 .header("Authorization", "Bearer $authToken")
+                .apply { ghActionVersion?.let { header("X-GH-ACTION-VERSION", it) } }
                 .url(url)
                 .post(body)
                 .build()
@@ -461,6 +378,7 @@ class ApiClient(
                                 deviceSpec = deviceSpec,
                                 androidApiLevel = androidApiLevel,
                                 iOSVersion = iOSVersion,
+                                priority = priority,
                             )
                         } else {
                             println("\u001B[31;1m[ERROR]\u001B[0m Failed to start trial. Please check your details and try again.")
@@ -550,24 +468,11 @@ class ApiClient(
             uploadId = uploadId,
             deviceConfiguration = deviceConfiguration,
             appId = appId,
-            appBinaryId = appBinaryId
+            appBinaryId = appBinaryId,
+            warnings = (responseBody["warnings"] as? List<*>).orEmpty().filterIsInstance<String>(),
         )
     }
 
-
-    private inline fun <reified T> post(path: String, body: Any): Result<T, Response> {
-        val bodyBytes = JSON.writeValueAsBytes(body)
-        val request = Request.Builder()
-            .post(bodyBytes.toRequestBody("application/json".toMediaType()))
-            .url("$baseUrl$path")
-            .build()
-        val response = client.newCall(request).execute()
-
-        if (!response.isSuccessful) return Err(response)
-        if (Unit is T) return Ok(Unit)
-        val parsed = JSON.readValue(response.body?.bytes(), T::class.java)
-        return Ok(parsed)
-    }
 
     /**
      * Proves nothing was delivered. Needed on top of the body-sent flag: OkHttp retries connection
@@ -874,7 +779,26 @@ data class UploadResponse(
     val appId: String,
     val deviceConfiguration: DeviceConfiguration?,
     val appBinaryId: String?,
+    val warnings: List<String> = emptyList(),
 )
+
+/** Queue priority of an upload within its org. Maestro Cloud defaults to [NORMAL] when none is sent. */
+enum class UploadPriority {
+    LOW,
+    NORMAL,
+    HIGH;
+
+    /** How Maestro Cloud expects the value: "low", "normal", "high". */
+    val apiName: String get() = name.lowercase()
+
+    companion object {
+        /** Case-insensitive match on the name; null when unknown. */
+        fun fromApiName(value: String): UploadPriority? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+
+        /** Accepted values for help and error text: "low, normal, high". */
+        val apiNames: String get() = entries.joinToString { it.apiName }
+    }
+}
 
 data class AppBinaryInfo(
     val appBinaryId: String,
@@ -981,18 +905,6 @@ data class RunArtifact(
     val format: String,
     val url: String,
     val sizeBytes: Long?,
-)
-
-data class RenderResponse(
-    val id: String,
-)
-
-data class RenderState(
-    val status: String,
-    val positionInQueue: Int?,
-    val currentTaskProgress: Float?,
-    val error: String?,
-    val downloadUrl: String?,
 )
 
 

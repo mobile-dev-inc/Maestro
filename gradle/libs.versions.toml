@@ -15,7 +15,7 @@ apkParser = "2.6.10"
 appdirs = "1.2.1"
 axml = "2.1.2"
 commons-codec = "1.17.0"
-commons-lang3 = "3.13.0" # 3.14.0 causes weird crashes during dexing
+commons-lang3 = "3.22.0"
 commons-io = "2.16.1"
 dadb = "2.0.0"
 datafaker = "2.5.3"
@@ -23,17 +23,20 @@ ddPlist = "1.23"
 detekt = "1.23.8"
 googleFindbugs = "3.0.2"
 googleGson = "2.11.0"
-googleProtobuf = "3.21.9"
+googleProtobuf = "3.25.9"
 googleProtobufPlugin = "0.9.4"
-googleTruth = "1.4.2"
+googleTruth = "1.4.5"
 graaljs = "24.2.0"
-grpc = "1.50.2"
+# 1.83+ bundles Netty 4.2, which doesn't dex for the Android driver's minSdk 24.
+grpc = "1.82.4"
 grpcKotlinStub = "1.4.1"
+# Overrides the older Guava gRPC brings into the Android driver; its CVE is inert but shows in scans. Remove once gRPC brings this version.
+guava = "33.7.2-android"
 imageComparison = "4.4.0"
 hiddenapibypass = "4.3"
-jackson = "2.17.1"
+jackson = "2.18.12"
 jansi = "3.30.6"
-jarchivelib = "1.2.0"
+compress4j = "5.1.0"
 jcodec = "0.2.5"
 junit = "5.10.2"
 kotlin = "2.2.0"
@@ -42,22 +45,24 @@ kotlinRetry = "2.0.1"
 kotlinResult = "2.0.1"
 kotlinx-serialization-json = "1.5.0"
 ktor = "2.3.13"
-micrometerObservation = "1.13.4"
-micrometerCore = "1.13.4"
+micrometerObservation = "1.15.12"
+micrometerCore = "1.15.12"
 mockk = "1.12.0"
 mordant = "3.0.2"
+# Overrides the older Netty that Ktor and grpc-netty bring; their CVEs are inert but show in scans. Remove once both bring this version.
+netty = "4.1.141.Final"
 picocli = "4.6.3"
-posthog = "1.0.3"
-selenium = "4.43.0"
-selenium-devtools = "4.43.0"
-simulatorServer = "74f2bc5d"
+posthog = "2.22.1"
+selenium = "4.54.0"
+selenium-devtools = "4.54.0"
+simulatorServer = "37010dc7"
 skiko = "0.8.18"
-squareOkhttp = "4.12.0"
+squareOkhttp = "4.12.1"
 squareOkio = "3.16.2"
-squareMockWebServer = "4.11.0"
+squareMockWebServer = "4.12.1"
 system-stubs = "2.1.7"
-wiremock = "2.35.0"
-log4j = "2.25.3"
+wiremock = "3.13.2"
+log4j = "2.25.5"
 
 coroutines = "1.8.0"
 kotlinx-html = "0.8.0"
@@ -96,8 +101,10 @@ grpc-okhttp = { module = "io.grpc:grpc-okhttp", version.ref = "grpc" }
 grpc-protobuf = { module = "io.grpc:grpc-protobuf", version.ref = "grpc" }
 grpc-protobuf-lite = { module = "io.grpc:grpc-protobuf-lite", version.ref = "grpc" }
 grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 hiddenapibypass = { module = "org.lsposed.hiddenapibypass:hiddenapibypass", version.ref = "hiddenapibypass" }
 image-comparison = { module = "com.github.romankh3:image-comparison", version.ref = "imageComparison" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
 jackson-core-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 jackson-dataformat-xml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml", version.ref = "jackson" }
 jackson-dataformat-yaml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml", version.ref = "jackson" }
@@ -105,7 +112,7 @@ jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-
 jackson-datatype-jsr310 = { module = "com.fasterxml.jackson.datatype:jackson-datatype-jsr310", version.ref = "jackson" }
 jansi = { module = "org.jline:jansi", version.ref = "jansi" }
 jansinative = { module = "org.jline:jline-native", version.ref = "jansi" }
-jarchivelib = { module = "org.rauschig:jarchivelib", version.ref = "jarchivelib" }
+compress4j = { module = "com.hominux:compress4j", version.ref = "compress4j" }
 jcodec = { module = "org.jcodec:jcodec", version.ref = "jcodec" }
 jcodec-awt = { module = "org.jcodec:jcodec-javase", version.ref = "jcodec" }
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit" }
@@ -116,10 +123,7 @@ kotlin-retry = { module = "com.michael-bull.kotlin-retry:kotlin-retry", version.
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
-ktor-serial-gson = { module = "io.ktor:ktor-serialization-gson", version.ref = "ktor" }
 ktor-serial-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
-ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
-ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }
 ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation", version.ref = "ktor" }
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-server-cors = { module = "io.ktor:ktor-server-cors", version.ref = "ktor" }
@@ -129,11 +133,12 @@ micrometer-core = { module = "io.micrometer:micrometer-core", version.ref = "mic
 micrometer-observation = { module = "io.micrometer:micrometer-observation", version.ref = "micrometerObservation" }
 mockk = { module = "io.mockk:mockk", version.ref = "mockk" }
 mordant = { module = "com.github.ajalt.mordant:mordant", version.ref = "mordant" }
+netty-bom = { module = "io.netty:netty-bom", version.ref = "netty" }
 picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 picocli-codegen = { module = "info.picocli:picocli-codegen", version.ref = "picocli" }
 posthog = { module = "com.posthog:posthog-server", version.ref = "posthog" }
 selenium = { module = "org.seleniumhq.selenium:selenium-java", version.ref = "selenium" }
-selenium-devtools = { module = "org.seleniumhq.selenium:selenium-devtools-v147", version.ref = "selenium-devtools" }
+selenium-devtools = { module = "org.seleniumhq.selenium:selenium-devtools-v158", version.ref = "selenium-devtools" }
 skiko-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64", version.ref = "skiko" }
 skiko-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
 skiko-linux-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-arm64", version.ref = "skiko" }
@@ -146,7 +151,7 @@ square-okio = { module = "com.squareup.okio:okio", version.ref = "squareOkio" }
 square-okio-jvm = { module = "com.squareup.okio:okio-jvm", version.ref = "squareOkio" }
 square-mock-server = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "squareMockWebServer" }
 system-stubs-jupiter = { module = "uk.org.webcompere:system-stubs-jupiter", version.ref = "system-stubs" }
-wiremock-jre8 = { module = "com.github.tomakehurst:wiremock-jre8", version.ref = "wiremock" }
+wiremock = { module = "org.wiremock:wiremock", version.ref = "wiremock" }
 logging-sl4j = { module = "org.apache.logging.log4j:log4j-slf4j2-impl", version.ref = "log4j" }
 logging-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "log4j" }
 logging-layout-template = { module = "org.apache.logging.log4j:log4j-layout-template-json", version.ref = "log4j" }
@@ -163,6 +168,4 @@ protobuf = { id = "com.google.protobuf", version.ref = "googleProtobufPlugin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
-mavenPublish = { id = "com.vanniktech.maven.publish", version = "0.33.0" }
 jreleaser = { id = "org.jreleaser", version = "1.13.1" }
-shadow = { id = "com.github.johnrengelman.shadow", version = "7.1.2" }
