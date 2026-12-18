@@ -103,6 +103,13 @@ class ApiClientUploadRequestTest {
     }
 
     @Test
+    fun `critical priority is sent as "critical"`() {
+        upload(priority = UploadPriority.CRITICAL)
+
+        assertThat(capturedRequestPart()["priority"]).isEqualTo("critical")
+    }
+
+    @Test
     fun `X-GH-ACTION-VERSION is sent only when a version is given`() {
         upload(ghActionVersion = "4.1.2")
         assertThat(server.takeRequest().getHeader("X-GH-ACTION-VERSION")).isEqualTo("4.1.2")
