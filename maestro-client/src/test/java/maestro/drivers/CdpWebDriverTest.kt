@@ -1,7 +1,9 @@
 package maestro.drivers
 
+import CdpClient
 import CdpTarget
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import maestro.MaestroException
@@ -19,6 +21,50 @@ class CdpWebDriverTest {
 
     private fun target(id: String, type: String, url: String) =
         CdpTarget(id = id, title = id, url = url, type = type, webSocketDebuggerUrl = "ws://$id")
+
+    private fun driverWithCdpClient(client: CdpClient): CdpWebDriver {
+        val driver = makeDriver()
+        CdpWebDriver::class.java.getDeclaredField("cdpClient").apply { isAccessible = true }.set(driver, client)
+        return driver
+    }
+
+    private fun clientAnswering(onWidthRead: () -> String): CdpClient {
+        val client = mockk<CdpClient>()
+        coEvery { client.listTargets() } returns listOf(target("page-1", "page", "http://localhost/"))
+        coEvery { client.evaluate(any(), any()) } answers {
+            // Other calls are the script injection, which has no result.
+            if (firstArg<String>().let { it.startsWith("(() => { const v = window.innerWidth;") }) onWidthRead()
+            else if (firstArg<String>().let { it.startsWith("(() => { const v = window.innerHeight;") }) "720"
+            else ""
+        }
+        return client
+    }
+
+    @Test
+    fun `deviceInfo recovers when the window size read hits a navigation`() {
+        var widthReads = 0
+        val driver = driverWithCdpClient(clientAnswering {
+            if (++widthReads == 1) error("JS error: Error: navigated or closed") else "1280"
+        })
+
+        val info = driver.deviceInfo()
+
+        assertThat(info.widthPixels).isEqualTo(1280)
+        assertThat(info.heightPixels).isEqualTo(720)
+        assertThat(widthReads).isEqualTo(2)
+    }
+
+    @Test
+    fun `deviceInfo fails with a clear error after a single round of retries`() {
+        var widthReads = 0
+        val driver = driverWithCdpClient(clientAnswering { widthReads++; error("JS error: Error: page navigated or closed") })
+
+        val error = assertThrows<IllegalStateException> { driver.deviceInfo() }
+
+        assertThat(error.message).contains("window.innerWidth")
+        // One retry loop only: executeJS tries 5 times, readJsInt does not multiply that.
+        assertThat(widthReads).isEqualTo(5)
+    }
 
     @Test
     fun `selectTarget prefers the window Selenium holds`() {
