@@ -356,6 +356,14 @@ class AndroidDeviceConnection private constructor(
         // adbd as unreachable than to block the failure path. Bounds the connect in probeEndpoint().
         private const val PROBE_MS = 1000
 
+        // The ports dadb scans for emulators when no adb server lists a device.
+        private const val MIN_EMULATOR_ADB_PORT = 5555
+        private const val MAX_EMULATOR_ADB_PORT = 5683
+
+        // How long a port in that range may take to answer like adbd before it is skipped. A local
+        // emulator answers within milliseconds; anything else listening there never answers.
+        private const val EMULATOR_PORT_PROBE_MS = 2000
+
         /** An instrumentation came up cleanly if its first output isn't stderr and reports no FAILED/UNABLE. */
         internal fun instrumentationStartedCleanly(firstOutput: AdbShellPacket): Boolean =
             !(firstOutput is AdbShellPacket.StdError ||
@@ -406,7 +414,7 @@ class AndroidDeviceConnection private constructor(
 
         /** Discover a single device reachable through [host]. */
         fun discover(host: String, driverHostPort: Int = DEFAULT_DRIVER_HOST_PORT): AndroidDeviceConnection? {
-            val dadb = Dadb.discover(host) ?: return null
+            val dadb = listDadbs(host).firstOrNull() ?: return null
             return wrap(dadb, Endpoint(host, DEFAULT_ADB_SERVER_PORT), driverHostPort)
         }
 
@@ -416,7 +424,7 @@ class AndroidDeviceConnection private constructor(
             host: String = "localhost",
             driverHostPort: Int = DEFAULT_DRIVER_HOST_PORT,
         ): AndroidDeviceConnection? {
-            val dadb = Dadb.list(host).find { it.toString() == deviceId } ?: return null
+            val dadb = listDadbs(host).find { it.toString() == deviceId } ?: return null
             return wrap(dadb, Endpoint(host, DEFAULT_ADB_SERVER_PORT), driverHostPort)
         }
 
@@ -439,13 +447,13 @@ class AndroidDeviceConnection private constructor(
             host: String = "localhost",
             driverHostPort: Int = DEFAULT_DRIVER_HOST_PORT,
         ): AndroidDeviceConnection? {
-            val dadb = Dadb.list(host).lastOrNull { it.toString() !in connectedSerials } ?: return null
+            val dadb = listDadbs(host).lastOrNull { it.toString() !in connectedSerials } ?: return null
             return wrap(dadb, Endpoint(host, DEFAULT_ADB_SERVER_PORT), driverHostPort)
         }
 
         /** Enumerate every device reachable through [host]. Each connection must be closed by the caller. */
         fun list(host: String = "localhost", driverHostPort: Int = DEFAULT_DRIVER_HOST_PORT): List<AndroidDeviceConnection> =
-            Dadb.list(host).map { wrap(it, Endpoint(host, DEFAULT_ADB_SERVER_PORT), driverHostPort) }
+            listDadbs(host).map { wrap(it, Endpoint(host, DEFAULT_ADB_SERVER_PORT), driverHostPort) }
 
         /** Enumerate every device reachable through the adb server on [adbServerPort]. */
         fun listFromAdbServer(
@@ -454,6 +462,38 @@ class AndroidDeviceConnection private constructor(
         ): List<AndroidDeviceConnection> =
             AdbServer.listDadbs(adbServerPort = adbServerPort)
                 .map { wrap(it, Endpoint("localhost", adbServerPort), driverHostPort) }
+
+        /**
+         * The devices an adb server on [host] lists, or else the emulators answering on ports 5555 to
+         * 5683, like [Dadb.list]. Unlike [Dadb.list], each port is probed with a timeout: with no
+         * timeout, any other program listening on one of those ports (a local web server, say) accepts
+         * the connection, never sends an adb reply, and blocks the scan forever. The connection
+         * returned for a port that answers has dadb's default timeouts, as before.
+         */
+        private fun listDadbs(host: String): List<Dadb> {
+            val listedByServer = AdbServer.listDadbs(adbServerHost = host)
+            if (listedByServer.isNotEmpty()) return listedByServer
+
+            return (MIN_EMULATOR_ADB_PORT..MAX_EMULATOR_ADB_PORT)
+                .filter { port -> answersLikeAdbd(host, port) }
+                .map { port -> Dadb.create(host, port) }
+        }
+
+        private fun answersLikeAdbd(host: String, port: Int): Boolean {
+            val probe = Dadb.create(
+                host,
+                port,
+                connectTimeout = EMULATOR_PORT_PROBE_MS,
+                socketTimeout = EMULATOR_PORT_PROBE_MS,
+            )
+            return try {
+                probe.shell("echo success").allOutput == "success\n"
+            } catch (e: Exception) {
+                false
+            } finally {
+                probe.close()
+            }
+        }
 
         /** Wrap a freshly-created [dadb] (the sole birthplace is the factories above; never injected). */
         private fun wrap(dadb: Dadb, endpoint: Endpoint, driverHostPort: Int): AndroidDeviceConnection =
