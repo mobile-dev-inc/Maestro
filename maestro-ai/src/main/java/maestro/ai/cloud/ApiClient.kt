@@ -1,6 +1,7 @@
 package maestro.ai.cloud
 
 import io.ktor.client.*
+import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
@@ -42,14 +43,16 @@ data class ExtractTextWithAiResponse(
     val text: String,
 )
 
-class ApiClient {
+class ApiClient(
+    baseUrl: String? = null,
+) {
     private val baseUrl by lazy {
-        System.getenv("MAESTRO_CLOUD_API_URL") ?: "https://api.copilot.mobile.dev"
+        baseUrl ?: System.getenv("MAESTRO_CLOUD_API_URL") ?: "https://api.copilot.mobile.dev"
     }
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    val httpClient = HttpClient {
+    val httpClient = HttpClient(OkHttp) {
         install(ContentNegotiation) {
             Json {
                 ignoreUnknownKeys = true
