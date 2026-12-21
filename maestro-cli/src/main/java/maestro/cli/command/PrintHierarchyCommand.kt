@@ -41,6 +41,8 @@ import maestro.utils.Insight
 import maestro.utils.chunkStringByWordCount
 import picocli.CommandLine
 import picocli.CommandLine.Option
+import java.io.File
+import java.io.IOException
 import java.lang.StringBuilder
 
 @CommandLine.Command(
@@ -90,6 +92,12 @@ class PrintHierarchyCommand : Runnable {
         hidden = false
     )
     private var compact: Boolean = false
+
+    @CommandLine.Option(
+        names = ["--output"],
+        description = ["File to write the view hierarchy into (JSON by default, or CSV with --compact)"],
+    )
+    private var output: File? = null
 
     @CommandLine.Option(
         names = ["--device-index"],
@@ -161,23 +169,7 @@ class PrintHierarchyCommand : Runnable {
 
             insights.unregisterListener(callback)
 
-            val outputContent = if (compact) {
-                val nodeToId = mutableMapOf<TreeNode, Int>()
-                val csv = StringBuilder()
-                var counter = 0
-                tree?.aggregate()?.forEach { node ->
-                    nodeToId[node] = counter++
-                }
-                processTreeToCSV(tree, 0, null, nodeToId, csv)
-                "element_num,depth,attributes,parent_num\n$csv"
-            } else {
-                jacksonObjectMapper()
-                    .setSerializationInclusion(JsonInclude.Include.NON_NULL)
-                    .writerWithDefaultPrettyPrinter()
-                    .writeValueAsString(tree)
-            }
-
-            print(outputContent)
+            emitHierarchy(tree)
         }
 
         val duration = System.currentTimeMillis() - startTime
@@ -187,6 +179,55 @@ class PrintHierarchyCommand : Runnable {
             durationMs = duration
         ))
         Analytics.flush()
+    }
+
+    // Internal so unit tests can exercise --output without a connected device.
+    internal fun emitHierarchy(tree: TreeNode?) {
+        val outputContent = formatHierarchy(tree)
+        val outputFile = output
+        if (outputFile != null) {
+            writeHierarchyFile(outputFile, outputContent)
+        } else {
+            print(outputContent)
+        }
+    }
+
+    private fun formatHierarchy(tree: TreeNode?): String {
+        return if (compact) {
+            val nodeToId = mutableMapOf<TreeNode, Int>()
+            val csv = StringBuilder()
+            var counter = 0
+            tree?.aggregate()?.forEach { node ->
+                nodeToId[node] = counter++
+            }
+            processTreeToCSV(tree, 0, null, nodeToId, csv)
+            "element_num,depth,attributes,parent_num\n$csv"
+        } else {
+            jacksonObjectMapper()
+                .setSerializationInclusion(JsonInclude.Include.NON_NULL)
+                .writerWithDefaultPrettyPrinter()
+                .writeValueAsString(tree)
+        }
+    }
+
+    private fun writeHierarchyFile(file: File, content: String) {
+        val target = file.absoluteFile
+        if (target.exists() && target.isDirectory) {
+            throw CliError("Could not write hierarchy to ${target.path}: ${target.path} is a directory")
+        }
+
+        val parentDir = target.parentFile
+        if (parentDir != null && !parentDir.isDirectory) {
+            if (!parentDir.mkdirs() && !parentDir.isDirectory) {
+                throw CliError("Could not create the folder for the hierarchy: ${parentDir.absolutePath}")
+            }
+        }
+
+        try {
+            target.writeText(content, Charsets.UTF_8)
+        } catch (e: IOException) {
+            throw CliError("Could not write hierarchy to ${target.path}: ${e.message}")
+        }
     }
 
     private fun processTreeToCSV(
