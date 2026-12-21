@@ -15,6 +15,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.String
 
+private val SOURCE_PATTERN = Regex("[a-z0-9_-]{1,64}")
+
+internal fun parseUtmSource(raw: String?): String? =
+    raw?.trim()?.lowercase()?.takeIf { SOURCE_PATTERN.matches(it) }
+
 object Analytics : AutoCloseable {
     private const val POSTHOG_API_KEY: String = "phc_XKhdIS7opUZiS58vpOqbjzgRLFpi0I6HU2g00hR7CVg"
     private const val POSTHOG_HOST: String = "https://us.i.posthog.com"
@@ -28,6 +33,7 @@ object Analytics : AutoCloseable {
     )
 
     private val logger = LoggerFactory.getLogger(Analytics::class.java)
+    internal val utmSource: String? = parseUtmSource(System.getenv("UTM_SOURCE"))
     private val analyticsStatePath: Path = EnvUtils.xdgStateHome().resolve("analytics.json")
     private val analyticsStateManager = AnalyticsStateManager(analyticsStatePath)
 
@@ -186,8 +192,10 @@ object Analytics : AutoCloseable {
 
             // Merge the sanitized CLI invocation as a super-property on every event so we have
             // a queryable signal for deprecated/legacy flag usage without per-flag instrumentation.
-            val properties = commandString?.let { baseProperties + ("commandStringUsed" to it) }
-                ?: baseProperties
+            val properties = baseProperties + listOfNotNull(
+                commandString?.let { "commandStringUsed" to it },
+                utmSource?.let { "cli_utm_source" to it },
+            )
 
             EventData(eventName, properties)
         } catch (e: Exception) {

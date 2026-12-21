@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CLI: add `critical` to `--priority`, above `high`
+- CLI: anonymous analytics record the `UTM_SOURCE` environment variable, if set, and when an MCP session first calls a tool
 
 ## 2.14.0
 
