@@ -1,19 +1,25 @@
 package maestro.test
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import maestro.Maestro
 import maestro.ScreenRecording
+import maestro.orchestra.ArtifactKind
+import maestro.orchestra.Orchestra
 import maestro.test.drivers.FakeDriver
 import okio.Buffer
 import okio.Sink
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Instant
 
 /**
- * Recordings are deliberately not closed here: close() pads to a 3s minimum duration and the
- * FakeDriver has nothing to release.
+ * Tests that only check recording startup leave the recording open because close() pads
+ * to a 3s minimum duration and the FakeDriver has nothing to release.
  */
 class ScreenRecordingStartedAtTest {
 
@@ -48,6 +54,22 @@ class ScreenRecordingStartedAtTest {
     }
 
     @Test
+    fun `interrupting the minimum duration wait stops the recording once and allows another start`() {
+        val driver = FakeDriver().also { it.open() }
+        Maestro(driver).use { maestro ->
+            val recording = runBlocking { maestro.startScreenRecording(Buffer()) }!!
+
+            assertThrows<InterruptedException> {
+                Thread.currentThread().interrupt()
+                recording.close()
+            }
+
+            driver.assertEventCount(FakeDriver.Event.StopRecording, 1)
+            assertThat(runBlocking { maestro.startScreenRecording(Buffer()) }).isNotNull()
+        }
+    }
+
+    @Test
     fun `a driver failure to stop leaves the next recording free to start`() {
         val driver = object : FakeDriver() {
             override fun startScreenRecording(out: Sink): ScreenRecording {
@@ -65,6 +87,45 @@ class ScreenRecordingStartedAtTest {
             val second = runBlocking { maestro.startScreenRecording(Buffer()) }
 
             assertThat(second).isNotNull()
+        }
+    }
+
+    @Test
+    fun `cancellation before the driver returns closes the recording and allows another start`() {
+        val firstStart = Job()
+        val driver = object : FakeDriver() {
+            override fun startScreenRecording(out: Sink): ScreenRecording =
+                super.startScreenRecording(out).also { firstStart.cancel() }
+        }.also { it.open() }
+
+        Maestro(driver).use { maestro ->
+            assertThrows<CancellationException> {
+                runBlocking(firstStart) { maestro.startScreenRecording(Buffer()) }
+            }
+
+            driver.assertEventCount(FakeDriver.Event.StopRecording, 1)
+            assertThat(runBlocking { maestro.startScreenRecording(Buffer()) }).isNotNull()
+        }
+    }
+
+    @Test
+    fun `an unimplemented full-run recording leaves no artifact and allows another start`(@TempDir artifactsDir: Path) {
+        var supported = false
+        val driver = object : FakeDriver() {
+            override fun startScreenRecording(out: Sink): ScreenRecording {
+                if (!supported) throw NotImplementedError()
+                return super.startScreenRecording(out)
+            }
+        }.also { it.open() }
+
+        Maestro(driver).use { maestro ->
+            val orchestra = Orchestra(maestro, artifactsDir = artifactsDir, captureFullArtifacts = true)
+            val result = runBlocking { orchestra.runFlow(emptyList()) }
+
+            assertThat(artifactsDir.resolve("screen-recording.mp4").toFile().exists()).isFalse()
+            assertThat(result.artifactManifest.entries.none { it.kind == ArtifactKind.SCREEN_RECORDING }).isTrue()
+            supported = true
+            assertThat(runBlocking { maestro.startScreenRecording(Buffer()) }).isNotNull()
         }
     }
 

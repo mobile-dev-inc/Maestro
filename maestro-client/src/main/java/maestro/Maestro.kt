@@ -692,9 +692,13 @@ class Maestro(
         screenRecordingInProgress = true
 
         LOGGER.info("Starting screen recording")
+        var startedRecording: ScreenRecording? = null
         val screenRecording = try {
-            runInterruptible(Dispatchers.IO) { driver.startScreenRecording(out) }
-        } catch (e: Exception) {
+            runInterruptible(Dispatchers.IO) {
+                driver.startScreenRecording(out).also { startedRecording = it }
+            }
+        } catch (e: Throwable) {
+            runCatching { startedRecording?.close() }.onFailure { e.addSuppressed(it) }
             screenRecordingInProgress = false
             throw e
         }
@@ -704,14 +708,15 @@ class Maestro(
 
             override fun close() {
                 LOGGER.info("Stopping screen recording")
-                // Ensure minimum screen recording duration of 3 seconds.
-                // This addresses an edge case where the launch command completes too quickly.
-                val durationPadding = 3000 - (System.currentTimeMillis() - startTimestamp)
-                if (durationPadding > 0) {
-                    Thread.sleep(durationPadding)
-                }
                 try {
-                    screenRecording.close()
+                    screenRecording.use {
+                        // Ensure minimum screen recording duration of 3 seconds.
+                        // This addresses an edge case where the launch command completes too quickly.
+                        val durationPadding = 3000 - (System.currentTimeMillis() - startTimestamp)
+                        if (durationPadding > 0) {
+                            Thread.sleep(durationPadding)
+                        }
+                    }
                 } finally {
                     // A stop that fails must not wedge every later recording on this instance.
                     screenRecordingInProgress = false

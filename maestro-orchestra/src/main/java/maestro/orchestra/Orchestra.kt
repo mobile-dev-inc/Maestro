@@ -261,17 +261,14 @@ class Orchestra(
                     commands = filteredCommands,
                     config = config,
                     shouldReinitJsEngine = false,
-                ).also {
-                    // close existing screen recording, if left open.
-                    screenRecording?.close()
-                }
+                )
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
             exception = e
         } finally {
-            val onCompleteSuccess = if (currentCoroutineContext().isActive) {
+            // close existing screen recording, if left open.
+            exception = finishRecording(flowSuccess, exception)
+            val onCompleteSuccess = if (exception !is CancellationException && currentCoroutineContext().isActive) {
                 config?.onFlowComplete?.commands?.let {
                     try {
                         executeCommands(
@@ -281,7 +278,8 @@ class Orchestra(
                         )
                     } catch (e: CancellationException) {
                         // The whole run is being killed (timeout/cancel), not a hook failure — propagate.
-                        throw e
+                        exception = e
+                        false
                     } catch (e: Throwable) {
                         // Must not escape this `finally`: that skips onFlowEnd, where device logs are
                         // collected and manifest.json written, so a failed run would ship no logs.
@@ -295,12 +293,14 @@ class Orchestra(
                 true
             }
 
+            exception = finishRecording(flowSuccess && onCompleteSuccess, exception)
             jsEngine.close()
 
             val crash = findAppCrash(flowStartMs)
             artifactsGenerator.appCrashReport = crash // saved into the bundle with the other artifacts
 
             dispatch("onFlowEnd") { it.onFlowEnd() }
+            exception?.let { if (it is CancellationException) throw it }
 
             // A failed flow whose app crashed failed because of the crash. This is the one place the
             // crash is raised; the failing command's own error rides along.
@@ -1310,8 +1310,20 @@ class Orchestra(
     }
 
     private fun stopRecordingCommand(): Boolean {
-        screenRecording?.close()
+        val recording = screenRecording
+        screenRecording = null
+        recording?.close()
         return false
+    }
+
+    private fun finishRecording(flowSuccess: Boolean, priorFailure: Throwable?): Throwable? {
+        try {
+            stopRecordingCommand()
+        } catch (e: Throwable) {
+            if (priorFailure == null && (flowSuccess || e is DeviceConnectionException)) return e
+            logger.warn("Failed to stop recording after flow failure", e)
+        }
+        return priorFailure
     }
 
     private suspend fun eraseTextCommand(command: EraseTextCommand): Boolean {
