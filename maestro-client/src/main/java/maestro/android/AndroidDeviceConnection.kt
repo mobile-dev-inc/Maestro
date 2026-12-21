@@ -99,6 +99,7 @@ class AndroidDeviceConnection private constructor(
             .keepAliveTime(2, TimeUnit.MINUTES)
             .keepAliveTimeout(20, TimeUnit.SECONDS)
             .keepAliveWithoutCalls(true)
+            .maxInboundMessageSize(MAX_INBOUND_MESSAGE_BYTES)
             .build()
 
     private fun blockingStub() =
@@ -355,6 +356,11 @@ class AndroidDeviceConnection private constructor(
         // 1s: a liveness probe must stay quick — better to occasionally misjudge a momentarily-busy
         // adbd as unreachable than to block the failure path. Bounds the connect in probeEndpoint().
         private const val PROBE_MS = 1000
+        // gRPC's default inbound limit is 4 MB, which long WebView screens exceed: their view
+        // hierarchy alone can pass 5 MB, and then every command on the screen fails with
+        // RESOURCE_EXHAUSTED. 16 MB leaves headroom for those hierarchies (and screenshots)
+        // while still bounding a single message from the on-device server.
+        private const val MAX_INBOUND_MESSAGE_BYTES = 16 * 1024 * 1024
 
         /** An instrumentation came up cleanly if its first output isn't stderr and reports no FAILED/UNABLE. */
         internal fun instrumentationStartedCleanly(firstOutput: AdbShellPacket): Boolean =
