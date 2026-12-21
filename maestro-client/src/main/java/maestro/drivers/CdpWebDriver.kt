@@ -44,9 +44,11 @@ import org.openqa.selenium.interactions.Actions
 import org.openqa.selenium.interactions.PointerInput
 import org.openqa.selenium.interactions.Sequence
 import org.openqa.selenium.remote.RemoteWebDriver
+import org.openqa.selenium.remote.http.ClientConfig
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.net.URI
+import java.net.http.HttpClient
 import java.time.Duration
 import java.time.Instant
 import java.util.*
@@ -139,7 +141,10 @@ class CdpWebDriver(
                         addArguments("--window-size=1024,768")
                     }
                 }
-            }
+            },
+            // chromedriver only speaks HTTP/1.1. Java's client defaults to HTTP/2 and adds an
+            // h2c upgrade to POST /session, which chromedriver on Windows never answers.
+            ClientConfig.defaultConfig().version(HttpClient.Version.HTTP_1_1.name),
         )
 
         val options = driver.capabilities.getCapability("goog:chromeOptions") as Map<String, Any>
