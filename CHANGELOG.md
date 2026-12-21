@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CLI: add `critical` to `--priority`, above `high`
+- CLI: `maestro hierarchy --output <file>` writes the view hierarchy to a file (JSON, or CSV with `--compact`) so scripts can read it without other stdout output mixed in
 
 ## 2.14.0
 
