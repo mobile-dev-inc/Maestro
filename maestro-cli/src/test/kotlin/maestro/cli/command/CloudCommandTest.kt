@@ -24,6 +24,7 @@ class CloudCommandTest {
             "low" to UploadPriority.LOW,
             "NORMAL" to UploadPriority.NORMAL,
             "High" to UploadPriority.HIGH,
+            "Critical" to UploadPriority.CRITICAL,
         ).forEach { (input, expected) ->
             val parsed = commandLine().parseArgs("--flows", "flows", "--priority", input)
             assertThat(parsed.matchedOptionValue("--priority", null as UploadPriority?)).isEqualTo(expected)

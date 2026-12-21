@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CLI: add `critical` to `--priority`, above `high`
+
 ## 2.14.0
 
 - Core: Maestro's library modules are no longer published to Maven Central (the last published version is 2.12.1). The CLI is unaffected
