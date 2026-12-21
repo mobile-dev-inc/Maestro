@@ -1,6 +1,7 @@
 package maestro.ai.cloud
 
 import io.ktor.client.*
+import io.ktor.client.engine.okhttp.*
 import io.ktor.client.plugins.*
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.client.request.*
@@ -10,7 +11,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import maestro.utils.HttpClient as MaestroHttpClient
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.seconds
 
 private val logger = LoggerFactory.getLogger(ApiClient::class.java)
 
@@ -49,7 +52,18 @@ class ApiClient {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    val httpClient = HttpClient {
+    // OkHttp rather than Ktor's CIO engine: CIO's own TLS stops at TLS 1.2, so it can never use the
+    // post-quantum key exchange that MaestroHttpClient sets up (see maestro.utils.TlsBackend).
+    val httpClient = HttpClient(OkHttp) {
+        engine {
+            preconfigured = MaestroHttpClient.build(
+                name = "AiApiClient",
+                connectTimeout = 10.seconds,
+                readTimeout = 60.seconds,
+                writeTimeout = 60.seconds,
+            )
+        }
+
         install(ContentNegotiation) {
             Json {
                 ignoreUnknownKeys = true
