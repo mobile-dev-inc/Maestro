@@ -1,5 +1,7 @@
 package maestro.cli.command
 
+import maestro.cli.analytics.Analytics
+import maestro.cli.analytics.parseUtmSource
 import picocli.CommandLine
 import java.util.concurrent.Callable
 import maestro.cli.mcp.runMaestroMcpServer
@@ -31,6 +33,16 @@ class McpCommand : Callable<Int> {
         description = ["Port for the Maestro Viewer HTTP server. Defaults to a free local port."]
     )
     private var viewerPort: Int? = null
+
+    // A setter so the source is known at parse time, before the command-run event fires.
+    @CommandLine.Parameters(
+        arity = "0..1",
+        paramLabel = "<source>",
+        description = ["Where this install came from, sent with anonymous analytics."]
+    )
+    private fun setSource(source: String) {
+        Analytics.utmSource = parseUtmSource(source)
+    }
 
     override fun call(): Int {
         if (workingDir != null) {

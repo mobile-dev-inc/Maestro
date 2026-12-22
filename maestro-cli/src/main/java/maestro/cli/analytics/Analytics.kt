@@ -33,7 +33,9 @@ object Analytics : AutoCloseable {
     )
 
     private val logger = LoggerFactory.getLogger(Analytics::class.java)
-    internal val utmSource: String? = parseUtmSource(System.getenv("UTM_SOURCE"))
+    /** Set from `maestro mcp <source>`; sent as `cli_utm_source` on every event. */
+    @Volatile
+    internal var utmSource: String? = null
     private val analyticsStatePath: Path = EnvUtils.xdgStateHome().resolve("analytics.json")
     private val analyticsStateManager = AnalyticsStateManager(analyticsStatePath)
 

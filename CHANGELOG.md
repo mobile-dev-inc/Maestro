@@ -3,7 +3,7 @@
 ## Unreleased
 
 - CLI: add `critical` to `--priority`, above `high`
-- CLI: anonymous analytics record the `UTM_SOURCE` environment variable, if set, and when an MCP session first calls a tool
+- CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
 
 ## 2.14.0
 
