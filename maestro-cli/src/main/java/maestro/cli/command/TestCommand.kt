@@ -36,6 +36,7 @@ import maestro.cli.analytics.TestRunStartedEvent
 import maestro.cli.analytics.WorkspaceRunFailedEvent
 import maestro.cli.analytics.WorkspaceRunFinishedEvent
 import maestro.cli.analytics.WorkspaceRunStartedEvent
+import maestro.android.AndroidDeviceConnection
 import maestro.device.Device
 import maestro.device.DeviceService
 import maestro.cli.model.TestExecutionSummary
@@ -434,11 +435,13 @@ class TestCommand : Callable<Int> {
             showCloudFasterResultsPromotionMessageIfNeeded()
         }
 
+        val devicePlatforms = connectedDevices.associate { it.instanceId to it.platform }
         val results = (0 until effectiveShards).map { shardIndex ->
             async(Dispatchers.IO + CoroutineName("shard-$shardIndex")) {
                 runShardSuite(
                     effectiveShards = effectiveShards,
                     deviceIds = deviceIds,
+                    devicePlatforms = devicePlatforms,
                     shardIndex = shardIndex,
                     chunkPlans = chunkPlans,
                     debugOutputPath = debugOutputPath,
@@ -465,12 +468,13 @@ class TestCommand : Callable<Int> {
     private fun runShardSuite(
         effectiveShards: Int,
         deviceIds: List<String>,
+        devicePlatforms: Map<String, Platform>,
         shardIndex: Int,
         chunkPlans: List<ExecutionPlan>,
         debugOutputPath: Path,
     ): Triple<Int?, Int?, TestExecutionSummary?> {
-        val driverHostPort = selectPort(effectiveShards)
         val deviceId = deviceIds[shardIndex]
+        val driverHostPort = selectPort(devicePlatforms[deviceId])
         val executionPlan = chunkPlans[shardIndex]
 
         logger.info("[shard ${shardIndex + 1}] Selected device $deviceId using port $driverHostPort with execution plan $executionPlan")
@@ -532,8 +536,16 @@ class TestCommand : Callable<Int> {
         }
     }
 
-    private fun selectPort(effectiveShards: Int): Int {
+    internal fun selectPort(platform: Platform?): Int {
         val userPort = driverHostPort ?: parent?.driverHostPort
+        // The Android driver listens on the device and is reached through adb, so nothing
+        // binds this port on the host. A port that is free on the host says nothing about
+        // the device, and one picked by the host often falls in the device's ephemeral
+        // range, where another socket may already hold it. Each device has its own ports,
+        // so the fixed default is safe for every shard.
+        if (platform == Platform.ANDROID) {
+            return userPort ?: AndroidDeviceConnection.DEFAULT_DRIVER_HOST_PORT
+        }
         if (userPort != null) {
             if (!isPortAvailable(userPort)) {
                 throw CliError("Requested driver host port $userPort is not available")
