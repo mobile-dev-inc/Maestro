@@ -1,13 +1,16 @@
 package maestro.cli.command
 
 import maestro.cli.analytics.Analytics
-import maestro.cli.analytics.parseUtmSource
 import picocli.CommandLine
 import java.util.concurrent.Callable
 import maestro.cli.mcp.runMaestroMcpServer
 import maestro.cli.mcp.viewer.McpViewerServer
 import java.io.File
 import maestro.cli.util.WorkingDirectory
+
+private val SOURCE_PATTERN = Regex("[a-z0-9_-]{1,64}")
+
+internal fun parseSource(raw: String): String? = raw.lowercase().takeIf(SOURCE_PATTERN::matches)
 
 @CommandLine.Command(
     name = "mcp",
@@ -38,10 +41,10 @@ class McpCommand : Callable<Int> {
     @CommandLine.Parameters(
         arity = "0..1",
         paramLabel = "<source>",
-        description = ["Where this install came from, sent with anonymous analytics."]
+        description = ["Where this install came from, sent with anonymous analytics. Ignored unless 1-64 letters, digits, _ or -."]
     )
     private fun setSource(source: String) {
-        Analytics.utmSource = parseUtmSource(source)
+        Analytics.source = parseSource(source)
     }
 
     override fun call(): Int {

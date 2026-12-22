@@ -213,7 +213,6 @@ dependencies {
     implementation(libs.mordant)
 
     testImplementation(libs.junit.jupiter.api)
-    testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.mockk)
     testImplementation(libs.google.truth)
