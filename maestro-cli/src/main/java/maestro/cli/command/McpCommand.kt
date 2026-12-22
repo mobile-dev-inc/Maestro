@@ -1,11 +1,16 @@
 package maestro.cli.command
 
+import maestro.cli.analytics.Analytics
 import picocli.CommandLine
 import java.util.concurrent.Callable
 import maestro.cli.mcp.runMaestroMcpServer
 import maestro.cli.mcp.viewer.McpViewerServer
 import java.io.File
 import maestro.cli.util.WorkingDirectory
+
+private val SOURCE_PATTERN = Regex("[a-z0-9_-]{1,64}")
+
+internal fun parseSource(raw: String): String? = raw.lowercase().takeIf(SOURCE_PATTERN::matches)
 
 @CommandLine.Command(
     name = "mcp",
@@ -31,6 +36,16 @@ class McpCommand : Callable<Int> {
         description = ["Port for the Maestro Viewer HTTP server. Defaults to a free local port."]
     )
     private var viewerPort: Int? = null
+
+    // A setter so the source is known at parse time, before the command-run event fires.
+    @CommandLine.Parameters(
+        arity = "0..1",
+        paramLabel = "<source>",
+        description = ["Where this install came from, sent with anonymous analytics. Ignored unless 1-64 letters, digits, _ or -."]
+    )
+    private fun setSource(source: String) {
+        Analytics.source = parseSource(source)
+    }
 
     override fun call(): Int {
         if (workingDir != null) {

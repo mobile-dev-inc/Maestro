@@ -28,6 +28,10 @@ object Analytics : AutoCloseable {
     )
 
     private val logger = LoggerFactory.getLogger(Analytics::class.java)
+
+    /** Set from `maestro mcp <source>`; sent as `cli_utm_source` on every event. */
+    @Volatile
+    internal var source: String? = null
     private val analyticsStatePath: Path = EnvUtils.xdgStateHome().resolve("analytics.json")
     private val analyticsStateManager = AnalyticsStateManager(analyticsStatePath)
 
@@ -186,8 +190,10 @@ object Analytics : AutoCloseable {
 
             // Merge the sanitized CLI invocation as a super-property on every event so we have
             // a queryable signal for deprecated/legacy flag usage without per-flag instrumentation.
-            val properties = commandString?.let { baseProperties + ("commandStringUsed" to it) }
-                ?: baseProperties
+            val properties = baseProperties + listOfNotNull(
+                commandString?.let { "commandStringUsed" to it },
+                source?.let { "cli_utm_source" to it },
+            )
 
             EventData(eventName, properties)
         } catch (e: Exception) {

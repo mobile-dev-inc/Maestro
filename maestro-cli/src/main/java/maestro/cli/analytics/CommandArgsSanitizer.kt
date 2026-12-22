@@ -32,6 +32,9 @@ object CommandArgsSanitizer {
         "--env",
     )
 
+    // Flags that take no value, so the token after them is a positional (e.g. `maestro mcp --no-viewer <source>`).
+    private val BOOLEAN_FLAGS: Set<String> = setOf("--no-viewer")
+
     private val PATH_LIKE_EXTENSIONS: Set<String> = setOf(
         "yaml", "yml", "apk", "app", "ipa", "json", "zip", "xml", "txt",
     )
@@ -67,6 +70,7 @@ object CommandArgsSanitizer {
             val isSensitive = token in SENSITIVE_FLAGS
             val shouldConsumeNext = next != null
                 && !next.startsWith("-")
+                && token !in BOOLEAN_FLAGS
                 && (isSensitive || !looksLikePath(next))
 
             if (shouldConsumeNext) {

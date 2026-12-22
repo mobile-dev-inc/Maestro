@@ -191,4 +191,11 @@ class CommandArgsSanitizerTest {
 
         assertThat(result).isEqualTo("maestro test --async --include-tags smoke")
     }
+
+    @Test
+    fun `mcp source after --no-viewer is dropped`() {
+        val result = CommandArgsSanitizer.sanitize(arrayOf("mcp", "--no-viewer", "x@y.com"))
+
+        assertThat(result).isEqualTo("maestro mcp --no-viewer")
+    }
 }
