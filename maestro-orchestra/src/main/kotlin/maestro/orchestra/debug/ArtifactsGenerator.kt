@@ -1,6 +1,7 @@
 package maestro.orchestra.debug
 
 import kotlinx.coroutines.runBlocking
+import maestro.DeviceConnectionException
 import maestro.Maestro
 import maestro.MaestroException
 import maestro.ScreenRecording
@@ -156,6 +157,8 @@ internal class ArtifactsGenerator(
             }
         }
         if (artifactsDir == null || outcome is CommandOutcome.Skipped) return
+        // A dead device can't serve a screenshot or hierarchy; asking would only wait out its timeouts.
+        if (outcome is CommandOutcome.Failed && outcome.error is DeviceConnectionException) return
         // Passing steps keep their pre-command shot from onCommandStart; nothing to do at finish.
         if (outcome !is CommandOutcome.Failed && outcome !is CommandOutcome.Warned) return
         // Non-visible leaves (defineVariables/applyConfiguration) and empty commands have no screen.

@@ -395,6 +395,8 @@ class Orchestra(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: DeviceConnectionException) {
+                    // Mark the step failed in the bundle; onCommandFailed stays skipped, a dead device can't serve a capture.
+                    dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                     throw e
                 } catch (e: Throwable) {
                     logger.error("[Command execution] CommandFailed: ${e.message}")
@@ -1199,6 +1201,7 @@ class Orchestra(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: DeviceConnectionException) {
+                        dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
                         throw e
                     } catch (e: Throwable) {
                         dispatchFinished(command, CommandOutcome.Failed(e), sequenceNumber)
