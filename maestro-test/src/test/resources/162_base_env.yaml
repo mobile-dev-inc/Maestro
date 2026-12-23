@@ -1,0 +1,22 @@
+appId: com.example.app
+onFlowStart:
+  - inputText: "start ${RUN_LABEL}"
+onFlowComplete:
+  - inputText: "complete ${RUN_LABEL}"
+---
+- inputText: "top ${RUN_LABEL}"
+- runFlow:
+    env:
+      OTHER: x
+    commands:
+      - inputText: "sub ${RUN_LABEL}"
+- retry:
+    maxRetries: 1
+    commands:
+      - inputText: "retry ${RUN_LABEL}"
+- repeat:
+    times: 1
+    commands:
+      - inputText: "repeat ${RUN_LABEL}"
+- runScript: 162_base_env.js
+- inputText: "script ${output.label}"
