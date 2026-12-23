@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CLI: add `critical` to `--priority`, above `high`
+- iOS: read the status bar from one SpringBoard snapshot, which makes each screen read about 10 seconds faster on iOS 27.2 simulators
 
 ## 2.14.0
 

@@ -200,18 +200,43 @@ struct ViewHierarchyHandler: HTTPHandler {
             || description.contains("kAXErrorInvalidUIElement")
     }
 
+    /// Finds the status bars in one snapshot of the app. A `statusBars` query fetches SpringBoard's
+    /// elements one at a time, which takes about 10 seconds on iOS 27.2 simulators.
     func fullStatusBars(_ element: XCUIApplication) -> [AXElement]? {
+        let root: XCUIElementSnapshot
+        do {
+            root = try element.snapshot()
+        } catch {
+            NSLog("Status bar snapshot failed, falling back to a query: \(error.localizedDescription)")
+            return queryStatusBars(element)
+        }
+
+        let statusBars = statusBarSnapshots(in: root)
+        guard !statusBars.isEmpty else {
+            return nil
+        }
+        return statusBars.map {
+            elementHierarchy(snapshot: $0, inheritedOffset: .zero, parentWindowContextID: nil)
+        }
+    }
+
+    private func statusBarSnapshots(in snapshot: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        if snapshot.elementType == .statusBar {
+            return [snapshot]
+        }
+        return snapshot.children.flatMap { statusBarSnapshots(in: $0) }
+    }
+
+    private func queryStatusBars(_ element: XCUIApplication) -> [AXElement]? {
         guard element.statusBars.firstMatch.exists else {
             return nil
         }
-        
-        let snapshots = try? element.statusBars.allElementsBoundByIndex.compactMap{ (statusBar) in
+
+        return try? element.statusBars.allElementsBoundByIndex.compactMap { statusBar in
             try elementHierarchy(xcuiElement: statusBar)
         }
-        
-        return snapshots
     }
-    
+
     /// Fetches the Safari WebView hierarchy for iOS 26+ where SFSafariViewController
     /// runs in a separate process (com.apple.SafariViewService).
     /// Returns nil if not on iOS 26+, Safari service is not running, or no webviews exist.
