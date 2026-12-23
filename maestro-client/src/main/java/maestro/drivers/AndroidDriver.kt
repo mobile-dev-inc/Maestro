@@ -29,11 +29,13 @@ import maestro.android.AndroidAppFiles
 import maestro.android.AndroidDeviceConnection
 import maestro.android.AndroidLaunchArguments.toAndroidLaunchArguments
 import maestro.android.AndroidOperationFailedException
+import maestro.android.boundedAdbCall
 import maestro.android.chromedevtools.AndroidWebViewHierarchyClient
 import maestro.android.crashes.LogcatCrashReport
 import maestro.android.crashes.LogcatReader
 import maestro.android.getActivityManagerLogs
 import maestro.android.getCrashLogs
+import maestro.android.newAdbIoExecutor
 import maestro.android.orThrow
 import maestro.android.orThrowOnFailure
 import maestro.device.CapturedDeviceArtifact
@@ -90,7 +92,9 @@ class AndroidDriver(
     private val metricsProvider: Metrics = MetricsProvider.getInstance(),
     private val localeRetry: LocaleRetryPolicy = LocaleRetryPolicy(),
     private val screenRecordingStartTimeoutMs: Long = SCREEN_RECORDING_START_TIMEOUT_MS,
+    private val logcatReadTimeoutMs: Long = 5_000L,
 ) : Driver {
+    private val logcatIo = newAdbIoExecutor()
     private var open = false
     private val hostPort: Int get() = connection.driverHostPort
 
@@ -197,6 +201,7 @@ class AndroidDriver(
             // Always shut the transport down — even if an earlier teardown step hit a transport death —
             // so the dadb socket / gRPC channel can't leak. The death (if any) still propagates after.
             LOGGER.info("[Start] Shutdown device connection")
+            logcatIo.shutdownNow()
             connection.close()
             LOGGER.info("[Done] Shutdown device connection")
         }
@@ -869,9 +874,14 @@ class AndroidDriver(
         }
     }
 
+    // A gRPC deadline can leave adb shell blocked too. Only the read runs on the worker:
+    // a late reply must never write into an already finalized artifact bundle.
+    private fun <T> readLogcat(buffer: String, read: () -> T): T =
+        boundedAdbCall(logcatIo, logcatReadTimeoutMs, "Reading $buffer logcat", read)
+
     override fun stopAndCollectDeviceLogs(outputDir: File): List<CapturedDeviceArtifact> {
         return try {
-            val logcatOutput = connection.shell("logcat -v time -d").output
+            val logcatOutput = readLogcat("device") { connection.shell("logcat -v time -d").output }
             val logFile = File(outputDir, DeviceArtifactFiles.LOGCAT)
             logFile.writeText(logcatOutput)
             listOf(
@@ -897,7 +907,7 @@ class AndroidDriver(
         val artifacts = mutableListOf<CapturedDeviceArtifact>()
 
         try {
-            val crash = connection.getCrashLogs()
+            val crash = readLogcat("crash") { connection.getCrashLogs() }
                 ?.let {
                     LogcatReader.findCrashes(it).getLastCrash(
                         appId,
@@ -918,7 +928,7 @@ class AndroidDriver(
         }
 
         try {
-            val anr = connection.getActivityManagerLogs()
+            val anr = readLogcat("ActivityManager") { connection.getActivityManagerLogs() }
                 ?.let {
                     LogcatReader.findANRs(it).anrs
                         .filter { a -> a.packageId == appId && a.date.time >= sinceEpochMs }
