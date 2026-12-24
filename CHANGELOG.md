@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- iOS: fix `maestro driver-setup` for physical devices always failing to build ("Build input file cannot be found: …/MaestroDriverLib/Info.plist"), and stop a build that runs past `MAESTRO_XCODEBUILD_WAIT_TIME` with a message saying so, instead of an `IllegalThreadStateException`
 - CLI: add `critical` to `--priority`, above `high`
 
 ## 2.14.0
