@@ -89,7 +89,10 @@ object WorkspaceExecutionPlanner {
         }
 
         fun buildMatchers(patterns: List<String>) = patterns.flatMap { glob ->
-            directories.map { it.fileSystem.getPathMatcher(escapeSlashesForWindows("glob:${it.pathString}${it.fileSystem.separator}$glob")) }
+            directories.map {
+                val directoryPrefix = escapeGlobMetaCharacters("${it.pathString}${it.fileSystem.separator}")
+                it.fileSystem.getPathMatcher("glob:$directoryPrefix${escapeSlashesForWindows(glob)}")
+            }
         }
 
         val positiveMatchers = buildMatchers(positiveGlobs)
@@ -203,6 +206,15 @@ object WorkspaceExecutionPlanner {
     private fun escapeSlashesForWindows(pathString: String): String {
         return pathString.replace("\\","\\\\")
     }
+
+    // The workspace directory is a literal path, not a pattern: a directory named
+    // e.g. "flows [ios]" or "flows {v2}" must not be read as a glob class or group.
+    // Backslashes are escaped too, which keeps Windows separators literal as before.
+    private fun escapeGlobMetaCharacters(path: String): String {
+        return path.replace(GLOB_META_CHARACTERS) { "\\${it.value}" }
+    }
+
+    private val GLOB_META_CHARACTERS = Regex("""[\\*?\[\]{}]""")
 
     data class FlowSequence(
         val flows: List<Path>,
