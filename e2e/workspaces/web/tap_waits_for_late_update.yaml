@@ -1,0 +1,11 @@
+appId: http://127.0.0.1:7357/late_update.html
+tags:
+  - web
+  - passing
+---
+- launchApp
+- tapOn: "Submit"
+# copyTextFrom reads the page once, so it only sees the new text if tapOn waited for it.
+- copyTextFrom:
+    id: "status"
+- assertTrue: ${maestro.copiedText == "Done"}

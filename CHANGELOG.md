@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CLI: add `critical` to `--priority`, above `high`
+- Web: speed up commands by removing fixed delays. `tapOn` takes about 0.7 seconds less, and checks such as `assertVisible` about 0.2 seconds less
 
 ## 2.14.0
 

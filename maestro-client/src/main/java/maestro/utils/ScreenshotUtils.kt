@@ -38,14 +38,20 @@ class ScreenshotUtils {
         fun waitForAppToSettle(
             initialHierarchy: ViewHierarchy?,
             driver: Driver,
-            timeoutMs: Int? = null
+            timeoutMs: Int? = null,
+            delayBeforeReadMs: Long = 0,
         ): ViewHierarchy {
+            fun readHierarchy(): ViewHierarchy {
+                if (delayBeforeReadMs > 0) MaestroTimer.sleep(MaestroTimer.Reason.WAIT_TO_SETTLE, delayBeforeReadMs)
+                return viewHierarchy(driver)
+            }
+
             var latestHierarchy: ViewHierarchy
             if (timeoutMs != null) {
                 val endTime = System.currentTimeMillis() + timeoutMs
-                latestHierarchy = initialHierarchy ?: viewHierarchy(driver)
+                latestHierarchy = initialHierarchy ?: readHierarchy()
                 do {
-                    val hierarchyAfter = viewHierarchy(driver)
+                    val hierarchyAfter = readHierarchy()
                     if (latestHierarchy == hierarchyAfter) {
                         val isLoading = latestHierarchy.root.attributes.getOrDefault("is-loading", "false").toBoolean()
                         if (!isLoading) {
@@ -55,9 +61,9 @@ class ScreenshotUtils {
                     latestHierarchy = hierarchyAfter
                 } while (System.currentTimeMillis() < endTime)
             } else {
-                latestHierarchy = initialHierarchy ?: viewHierarchy(driver)
+                latestHierarchy = initialHierarchy ?: readHierarchy()
                 repeat(10) {
-                    val hierarchyAfter = viewHierarchy(driver)
+                    val hierarchyAfter = readHierarchy()
                     if (latestHierarchy == hierarchyAfter) {
                         val isLoading = latestHierarchy.root.attributes.getOrDefault("is-loading", "false").toBoolean()
                         if (!isLoading) {
