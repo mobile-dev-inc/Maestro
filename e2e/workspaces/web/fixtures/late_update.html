@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Late Update Test</title>
+</head>
+<body>
+  <button id="submit" onclick="submitForm()">Submit</button>
+  <p id="status">Pending</p>
+  <script>
+    // Changes the page a while after the tap, as a form waiting for its server would.
+    function submitForm() {
+      setTimeout(function () {
+        document.getElementById('status').textContent = 'Done';
+      }, 400);
+    }
+  </script>
+</body>
+</html>

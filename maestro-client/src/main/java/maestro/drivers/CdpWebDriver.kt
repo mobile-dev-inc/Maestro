@@ -18,6 +18,7 @@ import maestro.SwipeDirection
 import maestro.TreeNode
 import maestro.ViewHierarchy
 import maestro.device.Platform
+import maestro.utils.MaestroTimer
 import maestro.utils.ScreenshotUtils
 import maestro.web.input.inputHtmlDate
 import maestro.web.input.isHtmlDateInput
@@ -62,7 +63,7 @@ class CdpWebDriver(
     private val screenSize: String?
 ) : Driver {
 
-    private lateinit var cdpClient: CdpClient
+    internal lateinit var cdpClient: CdpClient
 
     internal var seleniumDriver: org.openqa.selenium.WebDriver? = null
     private var maestroWebScript: String? = null
@@ -199,8 +200,6 @@ class CdpWebDriver(
                     injectedArguments.forEach { (key, value) ->
                         cdpClient.evaluate("$key = '$value'", target)
                     }
-
-                    Thread.sleep(100)
 
                     val resultStr = cdpClient.evaluate(js, target)
 
@@ -352,6 +351,7 @@ class CdpWebDriver(
         var contentDesc: Any? = null
         var retry = 0
         while (contentDesc == null) {
+            MaestroTimer.sleep(MaestroTimer.Reason.BUFFER, PAGE_READ_DELAY_MS)
             contentDesc = executeJS("window.maestro.getContentDescription()")
             if (contentDesc == null) {
                 retry++
@@ -474,7 +474,7 @@ class CdpWebDriver(
         val actions = Sequence(mouse, 1)
             .addAction(
                 mouse.createPointerMove(
-                    Duration.ofMillis(400),
+                    Duration.ZERO,
                     PointerInput.Origin.viewport(),
                     point.x,
                     point.y - pixelsScrolled.toInt()
@@ -701,7 +701,7 @@ class CdpWebDriver(
     }
 
     override fun waitForAppToSettle(initialHierarchy: ViewHierarchy?, appId: String?, timeoutMs: Int?): ViewHierarchy {
-        return ScreenshotUtils.waitForAppToSettle(initialHierarchy, this)
+        return ScreenshotUtils.waitForAppToSettle(initialHierarchy, this, delayBeforeReadMs = SETTLE_READ_DELAY_MS)
     }
 
     override fun waitUntilScreenIsStatic(timeoutMs: Long): Boolean {
@@ -759,6 +759,7 @@ class CdpWebDriver(
 
         // Encode the selector as a JS string literal so selectors containing quotes
         val cssArg = jacksonObjectMapper().writeValueAsString(query.css)
+        MaestroTimer.sleep(MaestroTimer.Reason.BUFFER, PAGE_READ_DELAY_MS)
         val jsResult: Any? = executeJS("window.maestro.queryCss($cssArg)")
 
         if (jsResult == null) {
@@ -883,6 +884,8 @@ class CdpWebDriver(
                 catch (e: Exception) { LOGGER.warn("Failed to switch back to default content", e) }
             }
         } else {
+            // Nothing settles between launchApp and typing, and a page may focus its field just after loading.
+            MaestroTimer.sleep(MaestroTimer.Reason.BUFFER, PAGE_READ_DELAY_MS)
             val xPath = executeJS("window.maestro.createXPathFromElement(document.activeElement)") as String
             val element = driver.findElement(By.ByXPath(xPath))
             action(element)
@@ -894,6 +897,14 @@ class CdpWebDriver(
         private const val RETRY_FETCHING_CONTENT_DESCRIPTION = 10
         private const val JS_EXECUTION_MAX_ATTEMPTS = 5
         private const val JS_EXECUTION_RETRY_DELAY_MS = 200L
+
+        // Callers look for an element by reading the page over and over with no delay of their own.
+        // This keeps them from flooding the browser while they wait for one to appear.
+        private const val PAGE_READ_DELAY_MS = 100L
+
+        // Added to PAGE_READ_DELAY_MS while settling. Two equal reads count as settled, so they have
+        // to be far enough apart for a page to react to a tap in between.
+        private const val SETTLE_READ_DELAY_MS = 200L
 
         private val LAUNCH_PAGE_LOAD_TIMEOUT: Duration = Duration.ofSeconds(30)
 
