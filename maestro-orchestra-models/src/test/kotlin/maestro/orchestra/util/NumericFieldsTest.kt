@@ -143,7 +143,7 @@ class NumericFieldsTest {
 
     @Test
     fun `parseCharactersToErase rejects values that are not a usable count`() {
-        listOf("undefined", "", "NaN", "Infinity", "-1", "2147483648").forEach { raw ->
+        listOf("undefined", "", "NaN", "Infinity", "-1", "3.9", "2147483648").forEach { raw ->
             val error = assertThrows<MaestroException.InvalidNumericFieldValue> {
                 NumericFields.parseCharactersToErase(raw)
             }

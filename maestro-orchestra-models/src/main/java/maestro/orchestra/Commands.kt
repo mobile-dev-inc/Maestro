@@ -671,8 +671,7 @@ data class EraseTextCommand(
 
     override fun evaluateScripts(jsEngine: JsEngine): EraseTextCommand {
         return copy(
-            charactersToErase = charactersToErase?.evaluateScripts(jsEngine),
-            label = label?.evaluateScripts(jsEngine)
+            charactersToErase = charactersToErase?.evaluateScripts(jsEngine)
         )
     }
 

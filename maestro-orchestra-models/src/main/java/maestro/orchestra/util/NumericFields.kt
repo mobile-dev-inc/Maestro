@@ -60,7 +60,7 @@ object NumericFields {
     fun parseCharactersToErase(raw: String): Int {
         val value = raw.toDoubleOrNull()
         // The range check also rejects NaN and Infinity.
-        if (value == null || value !in 0.0..Int.MAX_VALUE.toDouble()) {
+        if (value == null || value !in 0.0..Int.MAX_VALUE.toDouble() || value % 1 != 0.0) {
             throw MaestroException.InvalidNumericFieldValue(
                 "Invalid charactersToErase value \"$raw\": charactersToErase must be a whole number, 0 or greater. " +
                     "If it comes from a variable, make sure the variable resolves to a number."
