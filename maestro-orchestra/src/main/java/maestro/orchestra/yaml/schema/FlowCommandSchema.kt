@@ -285,14 +285,16 @@ object FlowCommandSchema {
 
     /**
      * The value form a command accepts alongside its map form, read from the `@JsonCreator(DELEGATING)`
-     * factory the parser already uses for it.
+     * factory the parser already uses for it. A command with one factory per scalar type takes any of them.
      */
     private fun shorthandOf(type: KClass<*>): ShorthandSchema? {
-        val creator = type.companionObject
+        val creators = type.companionObject
             ?.members
             ?.filterIsInstance<KFunction<*>>()
-            ?.firstOrNull { it.findAnnotation<JsonCreator>()?.mode == JsonCreator.Mode.DELEGATING }
-            ?: return null
+            ?.filter { it.findAnnotation<JsonCreator>()?.mode == JsonCreator.Mode.DELEGATING }
+            .orEmpty()
+        if (creators.size > 1) return ShorthandSchema(ArgumentKind.ANY)
+        val creator = creators.singleOrNull() ?: return null
         val parameter = creator.parameters.singleOrNull { it.kind == KParameter.Kind.VALUE } ?: return null
         val valueType = parameter.type.classifier as? KClass<*> ?: return null
         val values = valuesOf(parameter, valueType)

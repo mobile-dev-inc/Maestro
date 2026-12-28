@@ -14,7 +14,8 @@ enum class NumericFieldKind { INDEX, POINT, SCROLL_SPEED }
 annotation class NumericField(val kind: NumericFieldKind)
 
 /**
- * Parses the numeric string fields flows can set from JS variables (`index`, `point`, scroll `speed`).
+ * Parses the numeric string fields flows can set from JS variables (`index`, `point`, scroll `speed`,
+ * `charactersToErase`).
  * Raises a clear [MaestroException.InvalidNumericFieldValue] instead of a raw [NumberFormatException],
  * and backs the static [maestro.orchestra.workspace.WorkspaceValidator] check with the same rules.
  * These are syntax errors, so they fail the command hard and are never downgraded by `optional`.
@@ -54,6 +55,18 @@ object NumericFields {
             )
         }
         return value
+    }
+
+    fun parseCharactersToErase(raw: String): Int {
+        val value = raw.toDoubleOrNull()
+        // The range check also rejects NaN and Infinity.
+        if (value == null || value !in 0.0..Int.MAX_VALUE.toDouble()) {
+            throw MaestroException.InvalidNumericFieldValue(
+                "Invalid charactersToErase value \"$raw\": charactersToErase must be a whole number, 0 or greater. " +
+                    "If it comes from a variable, make sure the variable resolves to a number."
+            )
+        }
+        return value.toInt()
     }
 
     private fun invalidPoint(raw: String) = MaestroException.InvalidNumericFieldValue(

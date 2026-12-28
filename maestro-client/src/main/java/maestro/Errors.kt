@@ -62,7 +62,7 @@ sealed class MaestroException(override val message: String, cause: Throwable? = 
     ) : MaestroException(message, cause)
 
     /**
-     * A numeric field (`index`, `point`, scroll `speed`) held a value that could not be parsed.
+     * A numeric field (`index`, `point`, scroll `speed`, `charactersToErase`) held a value that could not be parsed.
      * This is a flow-authoring/syntax error, so it always fails the command hard: unlike a plain
      * [InvalidCommand], it is never downgraded to a warning by `optional`.
      */

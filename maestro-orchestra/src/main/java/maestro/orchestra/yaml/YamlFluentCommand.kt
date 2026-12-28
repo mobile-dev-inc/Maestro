@@ -81,6 +81,7 @@ import maestro.orchestra.yaml.schema.YamlValues
 import maestro.orchestra.error.MediaFileNotFound
 import maestro.orchestra.error.SyntaxError
 import maestro.orchestra.util.Env.withEnv
+import maestro.orchestra.util.NumericFields
 import maestro.utils.FileAccessScope
 import java.nio.file.Path
 import kotlin.io.path.absolutePathString
@@ -658,6 +659,9 @@ data class YamlFluentCommand(
     )
 
     private fun eraseCommand(eraseText: YamlEraseText): MaestroCommand {
+        // A literal is checked here so a typo fails before the flow runs; `${...}` is only known at runtime.
+        eraseText.charactersToErase?.takeUnless { it.contains("\${") }?.let { NumericFields.parseCharactersToErase(it) }
+
         return if (eraseText.charactersToErase != null) {
             MaestroCommand(
                 EraseTextCommand(

@@ -1315,7 +1315,7 @@ class Orchestra(
     }
 
     private suspend fun eraseTextCommand(command: EraseTextCommand): Boolean {
-        val charactersToErase = command.charactersToErase
+        val charactersToErase = command.charactersToErase?.let { NumericFields.parseCharactersToErase(it) }
         maestro.eraseText(charactersToErase ?: MAX_ERASE_CHARACTERS)
         maestro.waitForAppToSettle()
 

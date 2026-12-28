@@ -230,6 +230,17 @@ class CheckSyntaxReportingAllProblemsTest {
         assertThat(orientation.map { "${it.line}:${it.column}" }).containsExactly("4:3")
     }
 
+    @Test fun `a literal eraseText count that is not a number is reported, a variable is not`() {
+        val found = check(
+            "appId: a\n---\n- eraseText\n- eraseText: 3\n- eraseText: \${COUNT}\n- eraseText: abc\n" +
+                "- eraseText:\n    charactersToErase: -1\n- eraseText:\n    charactersToErase: 5\n" +
+                "- eraseText:\n    count: 5\n",
+        )
+        assertThat(found.map { "${it.line}:${it.column} ${it.title}" })
+            .containsExactly("6:3 Parsing Failed", "7:3 Parsing Failed", "12:13 Unknown Property: count").inOrder()
+        assertThat(found.first().message).contains("Invalid charactersToErase value \"abc\"")
+    }
+
     @Test fun `an unknown key in repeat or retry goes at the key`() {
         for (command in listOf("repeat:\n    times: 2", "retry:\n    maxRetries: 1")) {
             val found = check("appId: a\n---\n- launchApp\n- $command\n    bogus: 1\n    commands:\n      - back\n- back\n")

@@ -3,7 +3,7 @@ package maestro.orchestra.yaml
 import com.fasterxml.jackson.annotation.JsonCreator
 
 data class YamlEraseText(
-    val charactersToErase: Int? = null,
+    val charactersToErase: String? = null,
     val label: String? = null,
     val optional: Boolean = false,
 ) {
@@ -12,10 +12,15 @@ data class YamlEraseText(
 
         @JvmStatic
         @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-        fun parse(charactersToRemove: Int): YamlEraseText {
+        fun parse(charactersToRemove: String): YamlEraseText {
             return YamlEraseText(
                 charactersToErase = charactersToRemove
             )
         }
+
+        // Jackson does not hand an unquoted number (`eraseText: 5`) to the String creator.
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun parse(charactersToRemove: Int): YamlEraseText = parse(charactersToRemove.toString())
     }
 }
