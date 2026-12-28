@@ -87,7 +87,7 @@ fun runMaestroMcpServer(viewerUrl: String? = null) {
         instructions = INSTRUCTIONS
     )
 
-    server.addTools(listOf(
+    server.addTools((listOf(
         ListDevicesTool.create(),
         TakeScreenshotTool.create(sessionManager),
         RunTool.create(sessionManager),
@@ -99,7 +99,7 @@ fun runMaestroMcpServer(viewerUrl: String? = null) {
         RunOnCloudTool.create(),
         GetCloudRunStatusTool.create(),
         DescribeCloudRunTool.create(),
-    ))
+    )).withFirstCallTracking())
 
     val transport = StdioServerTransport(
         System.`in`.asSource().buffered(),
