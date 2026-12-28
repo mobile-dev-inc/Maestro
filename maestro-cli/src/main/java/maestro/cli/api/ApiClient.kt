@@ -181,6 +181,7 @@ class ApiClient(
         androidApiLevel: Int?,
         iOSVersion: String? = null,
         priority: UploadPriority? = null,
+        ghActionVersion: String? = EnvUtils.ghActionVersion,
     ): UploadResponse {
         if (appBinaryId == null && appFile == null) throw CliError("Missing required parameter for option '--app-file' or '--app-binary-id'")
         if (appFile != null && !appFile.exists()) throw CliError("App file does not exist: ${appFile.absolutePathString()}")
@@ -298,6 +299,7 @@ class ApiClient(
                 androidApiLevel = androidApiLevel,
                 iOSVersion = iOSVersion,
                 priority = priority,
+                ghActionVersion = ghActionVersion,
             )
         }
 
@@ -313,6 +315,7 @@ class ApiClient(
         val response = try {
             val request = Request.Builder()
                 .header("Authorization", "Bearer $authToken")
+                .apply { ghActionVersion?.let { header("X-GH-ACTION-VERSION", it) } }
                 .url(url)
                 .post(body)
                 .build()
@@ -783,16 +786,17 @@ data class UploadResponse(
 enum class UploadPriority {
     LOW,
     NORMAL,
-    HIGH;
+    HIGH,
+    CRITICAL;
 
-    /** How Maestro Cloud expects the value: "low", "normal", "high". */
+    /** How Maestro Cloud expects the value: "low", "normal", "high", "critical". */
     val apiName: String get() = name.lowercase()
 
     companion object {
         /** Case-insensitive match on the name; null when unknown. */
         fun fromApiName(value: String): UploadPriority? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
 
-        /** Accepted values for help and error text: "low, normal, high". */
+        /** Accepted values for help and error text: "low, normal, high, critical". */
         val apiNames: String get() = entries.joinToString { it.apiName }
     }
 }

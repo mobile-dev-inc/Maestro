@@ -36,7 +36,7 @@ class RunOnCloudToolTest {
 
     @Test
     fun `an unknown priority is rejected with the accepted values`() {
-        assertThat(handle(JsonPrimitive("urgent"))).isEqualTo("Unknown priority 'urgent'. Use one of: low, normal, high.")
+        assertThat(handle(JsonPrimitive("urgent"))).isEqualTo("Unknown priority 'urgent'. Use one of: low, normal, high, critical.")
     }
 
     @Test

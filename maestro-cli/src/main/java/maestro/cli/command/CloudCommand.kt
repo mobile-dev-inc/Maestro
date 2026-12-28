@@ -174,7 +174,7 @@ class CloudCommand : Callable<Int> {
     private var deviceOs: String? = null
 
     @Option(order = 22, names = ["--priority"], description = [
-      "Queue priority of this upload within your organization: low, normal or high (default: normal).",
+      "Queue priority of this upload within your organization: low, normal, high or critical (default: normal).",
       "  Higher priority flows start before lower priority flows that are waiting in the queue.",
     ])
     private var priority: UploadPriority? = null
