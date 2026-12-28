@@ -661,7 +661,7 @@ data class YamlFluentCommand(
         return if (eraseText.charactersToErase != null) {
             MaestroCommand(
                 EraseTextCommand(
-                    charactersToErase = eraseText.charactersToErase.toString(),
+                    charactersToErase = eraseText.charactersToErase,
                     label = eraseText.label,
                     optional = eraseText.optional
                 )

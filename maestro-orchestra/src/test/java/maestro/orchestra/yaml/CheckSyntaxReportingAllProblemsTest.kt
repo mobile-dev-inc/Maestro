@@ -232,13 +232,14 @@ class CheckSyntaxReportingAllProblemsTest {
         assertThat(orientation.map { "${it.line}:${it.column}" }).containsExactly("4:3")
     }
 
-    @Test fun `an eraseText count in octal or hex keeps its YAML value in both forms`() {
+    @Test fun `a literal eraseText count keeps the integer Jackson reads from it`() {
         val commands = load(
             "appId: a\n---\n- eraseText: 010\n- eraseText:\n    charactersToErase: 010\n" +
-                "- eraseText: 0x10\n- eraseText:\n    charactersToErase: 0x10\n",
+                "- eraseText: 0x10\n- eraseText:\n    charactersToErase: 0x10\n" +
+                "- eraseText:\n    charactersToErase: 5.7\n",
         )
         assertThat(commands.mapNotNull { it.eraseTextCommand?.charactersToErase })
-            .containsExactly("8", "8", "16", "16").inOrder()
+            .containsExactly("8", "8", "16", "16", "5").inOrder()
     }
 
     @Test fun `a literal eraseText count that is not a number is reported, a variable is not`() {
@@ -253,10 +254,15 @@ class CheckSyntaxReportingAllProblemsTest {
     }
 
     @Test fun `the single-error syntax check rejects a literal eraseText count that is not a number`() {
-        for (command in listOf("eraseText: abc", "eraseText:\n    charactersToErase: abc")) {
-            val error = assertThrows<SyntaxError> { YamlCommandReader.checkSyntax("appId: a\n---\n- $command\n", flowPath()) }
-            assertThat(error.cause).hasMessageThat().contains("Invalid charactersToErase value \"abc\"")
+        for (count in listOf("abc", "-1", "['\${3}']", "{ a: '\${3}' }")) {
+            assertThrows<SyntaxError>(count) {
+                YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText:\n    charactersToErase: $count\n", flowPath())
+            }
         }
+        val error = assertThrows<SyntaxError> {
+            YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText: abc\n", flowPath())
+        }
+        assertThat(error.cause).hasMessageThat().contains("Invalid charactersToErase value \"abc\"")
         YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText: \${COUNT}\n", flowPath())
     }
 
