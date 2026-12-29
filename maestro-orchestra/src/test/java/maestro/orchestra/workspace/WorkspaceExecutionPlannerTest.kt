@@ -128,6 +128,46 @@ internal class WorkspaceExecutionPlannerTest {
     }
 
     @Test
+    internal fun `002 - File inside an input folder runs once`() {
+        // When
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = paths(
+                "/workspaces/001_simple",
+                "/workspaces/001_simple/flowA.yaml",
+            ),
+            includeTags = listOf(),
+            excludeTags = listOf(),
+            config = null,
+        )
+
+        // Then
+        assertThat(plan.flowsToRun).containsExactly(
+            path("/workspaces/001_simple/flowA.yaml"),
+            path("/workspaces/001_simple/flowB.yaml"),
+        )
+    }
+
+    @Test
+    internal fun `002 - File inside an input folder written as dot runs once`() {
+        // When
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = setOf(
+                path("/workspaces/001_simple")!!.resolve("."),
+                path("/workspaces/001_simple/flowA.yaml")!!,
+            ),
+            includeTags = listOf(),
+            excludeTags = listOf(),
+            config = null,
+        )
+
+        // Then
+        assertThat(plan.flowsToRun.map { it.normalize() }).containsExactly(
+            path("/workspaces/001_simple/flowA.yaml"),
+            path("/workspaces/001_simple/flowB.yaml"),
+        )
+    }
+
+    @Test
     internal fun `003 - Include tags`() {
         // When
         val plan = WorkspaceExecutionPlanner.plan(

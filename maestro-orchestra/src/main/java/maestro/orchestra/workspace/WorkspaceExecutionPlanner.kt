@@ -95,9 +95,12 @@ object WorkspaceExecutionPlanner {
         val positiveMatchers = buildMatchers(positiveGlobs)
         val negativeMatchers = buildMatchers(negativeGlobs)
 
-        val unsortedFlowFiles = flowFiles + flowFilesInDirs.filter { path ->
+        val matchingFlowFilesInDirs = flowFilesInDirs.filter { path ->
             positiveMatchers.any { it.matches(path) } && negativeMatchers.none { it.matches(path) }
-        }.toList()
+        }
+
+        // Inputs can overlap (e.g. a directory and a file inside it), but each Flow should run only once
+        val unsortedFlowFiles = (flowFiles + matchingFlowFilesInDirs).distinctBy { it.normalize() }
 
         if (unsortedFlowFiles.isEmpty()) {
             if ("*" == globs.singleOrNull()) {
