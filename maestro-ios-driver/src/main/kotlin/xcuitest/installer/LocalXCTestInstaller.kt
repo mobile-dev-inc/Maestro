@@ -1,6 +1,7 @@
 package xcuitest.installer
 
 import device.IOSDevice
+import device.SimctlIOSDevice
 import maestro.utils.HttpClient
 import maestro.utils.MaestroTimer
 import maestro.utils.Metrics
@@ -18,8 +19,6 @@ import xcuitest.XCTestClient
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 import kotlin.time.Duration.Companion.seconds
 
 class LocalXCTestInstaller(
@@ -240,19 +239,20 @@ class LocalXCTestInstaller(
         }
     }
 
-    @OptIn(ExperimentalPathApi::class)
     override fun close() {
-        if (useXcodeTestRunner) {
-            return
+        AutoCloseable { cleanupRunner() }.use {
+            (deviceController as? SimctlIOSDevice)?.stopScreenRecording()
         }
+    }
 
+    private fun cleanupRunner() {
         logger.info("[Start] Cleaning up the ui test runner files")
         tempFileHandler.close()
-        if(reinstallDriver) {
+        if (!useXcodeTestRunner && reinstallDriver) {
             uninstall()
             deviceController.close()
-            logger.info("[Done] Cleaning up the ui test runner files")
         }
+        logger.info("[Done] Cleaning up the ui test runner files")
     }
 
     data class IOSDriverConfig(

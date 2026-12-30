@@ -6,11 +6,13 @@ import maestro.utils.MaestroTimer
 import maestro.utils.TempFileHandler
 import com.hominux.compress4j.ExtractionLimits
 import com.hominux.compress4j.archivers.zip.ZipArchiveExtractor
+import okio.BufferedSink
+import okio.source
 import org.slf4j.LoggerFactory
 import util.CommandLineUtils.runCommand
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
-import java.lang.ProcessBuilder.Redirect.PIPE
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -24,7 +26,25 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
     data class SimctlError(override val message: String, override val cause: Throwable? = null) : Throwable(message, cause)
 
     companion object {
+        private const val DISPLAY_QUERY_TIMEOUT_SECONDS = 10L
+        private const val RECORDER_STOP_TIMEOUT_SECONDS = 10L
         private const val LOG_DIR_DATE_FORMAT = "yyyy-MM-dd_HHmmss"
+
+        internal fun recordingDisplayId(json: String): Int? {
+            val displays = jacksonObjectMapper().readTree(json).path("result").path("displays")
+            if (!displays.isArray) throw IOException("Missing devicectl display list")
+            val integrated = displays.filter { it.path("type").has("integrated") }
+            if (integrated.isEmpty()) throw IOException("Missing built-in simulator displays")
+            if (integrated.size == 1) return null
+
+            val active = integrated.singleOrNull { it.path("active").booleanValue() }
+                ?: error("Cannot record screen: expected one active built-in display")
+            val id = active.path("displayId")
+            check(id.isIntegralNumber && id.canConvertToInt() && id.intValue() >= 0) {
+                "Cannot record screen: invalid active display ID"
+            }
+            return id.intValue()
+        }
     }
 
     private val homedir = System.getProperty("user.home")
@@ -687,46 +707,95 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
         val startedAt: Instant,
     )
 
+    private val hasMultipleDisplays = mutableMapOf<String, Boolean>()
+
+    private fun queryDisplays(output: File, vararg args: String): String {
+        val process = ProcessBuilder("xcrun", *args)
+            .redirectOutput(output)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        try {
+            if (!process.waitFor(DISPLAY_QUERY_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                throw IOException("Could not query simulator displays with ${args.first()}")
+            }
+            return output.readText()
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+            output.delete()
+        }
+    }
+
+    private fun activeRecordingDisplayId(deviceId: String, output: File): Int? {
+        val multiple = hasMultipleDisplays[deviceId]
+        if (multiple == false) return null
+
+        val id = try {
+            val json = queryDisplays(
+                output, "devicectl", "device", "info", "displays",
+                "--device", deviceId, "--json-output", "-",
+            )
+            recordingDisplayId(json)
+        } catch (e: IOException) {
+            if (multiple == true) throw e
+            val screens = queryDisplays(output, "simctl", "io", deviceId, "enumerate")
+            val count = screens.lineSequence().count { it.trim() == "Screen Type: Integrated" }
+            if (count != 1) throw IllegalStateException("Cannot identify the active built-in display", e)
+            hasMultipleDisplays[deviceId] = false
+            return null
+        }
+        check(multiple != true || id != null) { "Cannot verify the active built-in display" }
+        hasMultipleDisplays[deviceId] = id != null
+        return id
+    }
+
     fun startScreenRecording(deviceId: String): ScreenRecording {
         val tempDir = tempFileHandler.createTempDirectory()
-        val inputStream = LocalSimulatorUtils::class.java.getResourceAsStream("/screenrecord.sh")
-        if (inputStream != null) {
-            val recording = File(tempDir, "screenrecording.mov")
+        val recording = File(tempDir, "screenrecording.mov")
+        val output = File(tempDir, "displays.txt")
+        val script = LocalSimulatorUtils::class.java.getResource("/screenrecord.sh")?.readText()
+            ?: error("screenrecord.sh file not found")
+        val builder = ProcessBuilder("bash", "-c", script).redirectErrorStream(true)
+        val environment = builder.environment()
+        environment["DEVICE_ID"] = deviceId
+        environment["RECORDING_PATH"] = recording.path
 
-            val processBuilder = ProcessBuilder(
-                listOf(
-                    "bash",
-                    "-c",
-                    inputStream.bufferedReader().readText()
-                )
-            )
-            val environment = processBuilder.environment()
-            environment["DEVICE_ID"] = deviceId
-            environment["RECORDING_PATH"] = recording.path
-
-            val recordingProcess = processBuilder
-                .redirectInput(PIPE)
-                .redirectErrorStream(true)
-                .start()
-
-            val firstLine = recordingProcess.inputStream.bufferedReader().readLine()
-
-            val startedAt = Instant.now()
-
-            if (firstLine == null || !firstLine.startsWith("RECORDING_STARTED")) {
-                recordingProcess.waitFor()
-                throw SimctlError(
-                    "Screen recording failed to start: ${firstLine ?: "no output from recording process"}"
-                )
+        var displayId = activeRecordingDisplayId(deviceId, output)
+        var retried = false
+        while (true) {
+            environment["RECORDING_DISPLAY_ID"] = displayId?.toString().orEmpty()
+            val process = builder.start()
+            try {
+                val firstLine = process.inputStream.bufferedReader().readLine()
+                val startedAt = Instant.now()
+                val startFailure = if (firstLine == "RECORDING_STARTED") null else {
+                    IllegalStateException(
+                        "Screen recording failed to start: ${firstLine ?: "no output from recording process"}"
+                    )
+                }
+                val current = try {
+                    if (displayId == null) null else activeRecordingDisplayId(deviceId, output)
+                } catch (e: Exception) {
+                    if (startFailure == null || e is InterruptedException) throw e
+                    startFailure.addSuppressed(e)
+                    throw startFailure
+                }
+                if (current == displayId) {
+                    if (startFailure != null) throw startFailure
+                    return ScreenRecording(process, recording, startedAt)
+                }
+                check(!retried) { "Cannot record screen: the active built-in display kept changing" }
+                retried = true
+                displayId = current
+            } catch (e: Throwable) {
+                runCatching { stopRecorder(process) }.onFailure { e.addSuppressed(it) }
+                recording.delete()
+                throw e
             }
-
-            return ScreenRecording(
-                recordingProcess,
-                recording,
-                startedAt,
-            )
-        } else {
-            throw IllegalStateException("screenrecord.sh file not found")
+            try {
+                stopRecorder(process)
+            } finally {
+                recording.delete()
+            }
         }
     }
 
@@ -770,11 +839,34 @@ class LocalSimulatorUtils(private val tempFileHandler: TempFileHandler) {
         ).redirectOutput(outputFile).redirectErrorStream(true).start()
     }
 
-    fun stopScreenRecording(screenRecording: ScreenRecording): File {
-        screenRecording.process.outputStream.close()
-        screenRecording.process.waitFor()
-        // make the media duration match the movie duration so browsers report the real length
-        Mp4DurationNormalizer.normalize(screenRecording.file)
-        return screenRecording.file
+    private fun stopRecorder(process: Process): Int {
+        try {
+            process.outputStream.close()
+            check(process.waitFor(RECORDER_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                "Timed out stopping simulator screen recording"
+            }
+            return process.exitValue()
+        } finally {
+            if (process.isAlive) {
+                process.descendants().forEach { it.destroyForcibly() }
+                process.destroyForcibly()
+            }
+        }
+    }
+
+    @JvmOverloads
+    fun stopScreenRecording(screenRecording: ScreenRecording, out: BufferedSink? = null): File {
+        val exitCode = stopRecorder(screenRecording.process)
+        val file = screenRecording.file
+        val size = file.length()
+        if (size > 0) {
+            // make the media duration match the movie duration so browsers report the real length
+            if (exitCode == 0) Mp4DurationNormalizer.normalize(file)
+            if (out != null) file.source().use { out.writeAll(it) }
+        }
+        check(exitCode == 0 && size > 0) {
+            "Screen recording failed: simctl exited with code $exitCode, file size $size"
+        }
+        return file
     }
 }

@@ -13,7 +13,7 @@
 # Clean path, so the poll below only sees the file simctl creates.
 rm -f "$RECORDING_PATH"
 
-xcrun simctl io "$DEVICE_ID" recordVideo --force --codec h264 "$RECORDING_PATH" >"${RECORDING_PATH}.out" 2>"${RECORDING_PATH}.err" &
+xcrun simctl io "$DEVICE_ID" recordVideo ${RECORDING_DISPLAY_ID:+"--display=$RECORDING_DISPLAY_ID"} --force --codec h264 "$RECORDING_PATH" >"${RECORDING_PATH}.out" 2>"${RECORDING_PATH}.err" &
 simctlpid=$!
 
 # Wait (about 10s: 500 checks, 20ms apart) for simctl to either fail fast or create the
@@ -42,8 +42,8 @@ fi
 # A recorder that never opened its file was never observed to start: report that rather
 # than stamp a start time that would not be true.
 if [ ! -e "$RECORDING_PATH" ]; then
-    kill -SIGINT "$simctlpid" 2>/dev/null
-    wait $simctlpid
+    kill -KILL "$simctlpid" 2>/dev/null
+    wait "$simctlpid" 2>/dev/null
     rm -f "${RECORDING_PATH}.out" "${RECORDING_PATH}.err"
     echo "RECORDING_FAILED exit_code=timeout stdout=[] stderr=[recorder did not create $RECORDING_PATH within 10s]"
     exit 1
