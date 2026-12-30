@@ -1,10 +1,15 @@
 package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
+import maestro.android.AndroidDeviceConnection
+import maestro.cli.CliError
+import maestro.device.Platform
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.orchestra.WorkspaceConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.assertThrows
+import java.net.ServerSocket
 import java.nio.file.Path
 
 class TestCommandTest {
@@ -172,6 +177,39 @@ class TestCommandTest {
         )
         val result = testCommand.executionPlanIncludesWebFlow(executionPlan)
         assertThat(result).isFalse()
+    }
+
+    /*****************************************
+    ************ selectPort Tests ************
+    ******************************************/
+    @Test
+    fun `selectPort should use the default driver port for an Android device`() {
+        val port = testCommand.selectPort(Platform.ANDROID)
+        assertThat(port).isEqualTo(AndroidDeviceConnection.DEFAULT_DRIVER_HOST_PORT)
+    }
+
+    @Test
+    fun `selectPort should not check the host for a requested Android driver port`() {
+        ServerSocket(0).use { busyOnHost ->
+            testCommand.driverHostPort = busyOnHost.localPort
+            val port = testCommand.selectPort(Platform.ANDROID)
+            assertThat(port).isEqualTo(busyOnHost.localPort)
+        }
+    }
+
+    @Test
+    fun `selectPort should reject a requested iOS driver port that is busy on the host`() {
+        ServerSocket(0).use { busyOnHost ->
+            testCommand.driverHostPort = busyOnHost.localPort
+            assertThrows<CliError> { testCommand.selectPort(Platform.IOS) }
+        }
+    }
+
+    @Test
+    fun `selectPort should let the host pick the driver port for iOS`() {
+        val port = testCommand.selectPort(Platform.IOS)
+        assertThat(port).isNotEqualTo(AndroidDeviceConnection.DEFAULT_DRIVER_HOST_PORT)
+        assertThat(port).isGreaterThan(0)
     }
 
     /*****************************************
