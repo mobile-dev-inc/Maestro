@@ -421,6 +421,38 @@ internal class WorkspaceExecutionPlannerTest {
         )
     }
 
+    @Test
+    internal fun `022 - Individual file with an included tag`() {
+        // When
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = paths("/workspaces/003_include_tags/flowA.yaml"),
+            includeTags = listOf("included"),
+            excludeTags = listOf(),
+            config = null,
+        )
+
+        // Then
+        assertThat(plan.flowsToRun).containsExactly(
+            path("/workspaces/003_include_tags/flowA.yaml"),
+        )
+    }
+
+    @Test
+    internal fun `023 - Individual file without an excluded tag`() {
+        // When
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = paths("/workspaces/004_exclude_tags/flowA.yaml"),
+            includeTags = listOf(),
+            excludeTags = listOf("excluded"),
+            config = null,
+        )
+
+        // Then
+        assertThat(plan.flowsToRun).containsExactly(
+            path("/workspaces/004_exclude_tags/flowA.yaml"),
+        )
+    }
+
     private fun path(path: String): Path? {
         val clazz = WorkspaceExecutionPlannerTest::class.java
         val resource = clazz.getResource(path)?.toURI()

@@ -29,7 +29,12 @@ object WorkspaceExecutionPlanner {
         }
 
         if (input.isRegularFile) {
-            validateFlowFile(input.first())
+            val commands = validateFlowFile(input.first())
+            val tags = YamlCommandReader.getConfig(commands)?.tags ?: emptyList()
+            if (!matchesTags(tags, includeTags, excludeTags)) {
+                throw tagsDidNotMatchError(includeTags, excludeTags)
+            }
+
             val workspaceConfig = if (config != null) {
                 YamlCommandReader.readWorkspaceConfig(config.absolute())
             } else {
@@ -127,24 +132,12 @@ object WorkspaceExecutionPlanner {
         val allIncludeTags = includeTags + (workspaceConfig.includeTags?.toList() ?: emptyList())
         val allExcludeTags = excludeTags + (workspaceConfig.excludeTags?.toList() ?: emptyList())
         val allFlows = unsortedFlowFiles.filter {
-            val config = configPerFlowFile[it]
-            val tags = config?.tags ?: emptyList()
-
-            (allIncludeTags.isEmpty() || tags.any(allIncludeTags::contains))
-                && (allExcludeTags.isEmpty() || !tags.any(allExcludeTags::contains))
+            val tags = configPerFlowFile[it]?.tags ?: emptyList()
+            matchesTags(tags, allIncludeTags, allExcludeTags)
         }
 
         if (allFlows.isEmpty()) {
-            val message = """
-                |Include / Exclude tags did not match any Flows:
-                |
-                |Include Tags:
-                |${toYamlListString(allIncludeTags)}
-                |
-                |Exclude Tags:
-                |${toYamlListString(allExcludeTags)}
-                """.trimMargin()
-            throw ValidationError(message)
+            throw tagsDidNotMatchError(allIncludeTags, allExcludeTags)
         }
 
         // Handle sequential execution
@@ -183,6 +176,23 @@ object WorkspaceExecutionPlanner {
 
     private fun validateFlowFile(topLevelFlowPath: Path): List<MaestroCommand> {
         return YamlCommandReader.readCommands(topLevelFlowPath)
+    }
+
+    private fun matchesTags(tags: List<String>, includeTags: List<String>, excludeTags: List<String>): Boolean {
+        return (includeTags.isEmpty() || tags.any(includeTags::contains))
+            && tags.none(excludeTags::contains)
+    }
+
+    private fun tagsDidNotMatchError(includeTags: List<String>, excludeTags: List<String>): ValidationError {
+        return ValidationError("""
+            |Include / Exclude tags did not match any Flows:
+            |
+            |Include Tags:
+            |${toYamlListString(includeTags)}
+            |
+            |Exclude Tags:
+            |${toYamlListString(excludeTags)}
+            """.trimMargin())
     }
 
     private fun findConfigFile(input: Path): Path? {
