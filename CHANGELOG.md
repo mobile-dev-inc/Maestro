@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Core: fix `runFlow` and `retry` skipping every command in a flow file, and still passing, when its `onFlowStart` hook didn't change the device, such as a hook with only assertions or a `when` condition that isn't met
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
 
