@@ -96,13 +96,16 @@ fi
 
 maestro_zip_file="${maestro_tmp_folder}/maestro.zip"
 echo "* Downloading..."
-curl --fail --location --progress-bar "$download_url" > "$maestro_zip_file"
+if ! curl --fail --location --progress-bar "$download_url" > "$maestro_zip_file"; then
+	echo "Failed to download $download_url"
+	exit 1
+fi
 
 echo "* Checking archive integrity..."
 ARCHIVE_OK=$(unzip -qt "$maestro_zip_file" | grep 'No errors detected in compressed data')
 if [[ -z "$ARCHIVE_OK" ]]; then
 	echo "Downloaded zip archive is corrupt. Are you connected to the internet?"
-	exit
+	exit 1
 fi
 
 # Extract archive
