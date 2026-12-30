@@ -6,6 +6,7 @@ import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.graalvm.polyglot.HostAccess.Export
 import org.graalvm.polyglot.proxy.ProxyObject
 
@@ -103,9 +104,19 @@ class GraalJsHttp(
         return ProxyObject.fromMap(mapOf(
             "ok" to response.isSuccessful,
             "status" to response.code,
-            "body" to response.body?.string(),
+            "body" to readBody(response),
             "headers" to convertHeaders(response.headers)
         ))
+    }
+
+    private fun readBody(response: Response): String? {
+        // Some servers declare `Content-Encoding: gzip` on an empty reply (typically a 204).
+        // There is no gzip stream to decode then, and reading it would throw EOFException.
+        if (response.networkResponse?.header("Content-Length") == "0") {
+            response.close()
+            return ""
+        }
+        return response.body?.string()
     }
 
     private fun convertHeaders(headers: Headers): ProxyObject {
