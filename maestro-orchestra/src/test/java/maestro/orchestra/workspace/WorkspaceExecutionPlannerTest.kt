@@ -4,8 +4,14 @@ import com.google.common.truth.Truth.assertThat
 import maestro.orchestra.WorkspaceConfig
 import maestro.orchestra.WorkspaceConfig.*
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import kotlin.io.path.isDirectory
+import kotlin.streams.toList
 
 internal class WorkspaceExecutionPlannerTest {
 
@@ -419,6 +425,63 @@ internal class WorkspaceExecutionPlannerTest {
             path("/workspaces/021_negation_with_specific_positive/featureA/flowA.yaml"),
             path("/workspaces/021_negation_with_specific_positive/featureB/flowB.yaml"),
         )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["flows [ios]", "flows {v2}", "flows [", "flows {"])
+    internal fun `022 - Workspace directory name with glob characters`(
+        directoryName: String,
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = copyWorkspace("/workspaces/005_custom_include_pattern", tempDir.resolve(directoryName))
+
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = setOf(workspace),
+            includeTags = listOf(),
+            excludeTags = listOf(),
+            config = null,
+        )
+
+        assertThat(plan.flowsToRun).containsExactly(
+            workspace.resolve("featureA/flowA.yaml"),
+            workspace.resolve("featureB/flowB.yaml"),
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["flows [ios]", "flows {v2}"])
+    internal fun `023 - Negation pattern in a workspace directory name with glob characters`(
+        directoryName: String,
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = copyWorkspace("/workspaces/019_negation_exclude_single_file", tempDir.resolve(directoryName))
+
+        val plan = WorkspaceExecutionPlanner.plan(
+            input = setOf(workspace),
+            includeTags = listOf(),
+            excludeTags = listOf(),
+            config = null,
+        )
+
+        assertThat(plan.flowsToRun).containsExactly(
+            workspace.resolve("flowA.yaml"),
+            workspace.resolve("flowB.yaml"),
+        )
+    }
+
+    private fun copyWorkspace(resourcePath: String, target: Path): Path {
+        val source = path(resourcePath)!!
+        Files.walk(source).use { stream ->
+            stream.toList().forEach {
+                val destination = target.resolve(source.relativize(it).toString())
+                if (it.isDirectory()) {
+                    Files.createDirectories(destination)
+                } else {
+                    Files.copy(it, destination)
+                }
+            }
+        }
+        return target
     }
 
     private fun path(path: String): Path? {
