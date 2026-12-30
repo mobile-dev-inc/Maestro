@@ -62,7 +62,7 @@ class CdpWebDriver(
     private val screenSize: String?
 ) : Driver {
 
-    private lateinit var cdpClient: CdpClient
+    internal lateinit var cdpClient: CdpClient
 
     internal var seleniumDriver: org.openqa.selenium.WebDriver? = null
     private var maestroWebScript: String? = null
@@ -188,7 +188,7 @@ class CdpWebDriver(
         )
     }
 
-    private fun executeJS(js: String): Any? {
+    private fun executeJS(js: String, isDimensionRead: Boolean = false): Any? {
         return runBlocking {
             repeat(JS_EXECUTION_MAX_ATTEMPTS) { attempt ->
                 try {
@@ -214,10 +214,11 @@ class CdpWebDriver(
                     // The page can navigate or reload out from under us (e.g. right after
                     // launchApp/clearState), invalidating the CDP target mid-evaluation. Wait
                     // briefly for it to settle and retry against a freshly listed target.
-                    if (isRetryableJsError(e) && attempt < JS_EXECUTION_MAX_ATTEMPTS - 1) {
+                    if (isRetryableJsError(e, isDimensionRead) && attempt < JS_EXECUTION_MAX_ATTEMPTS - 1) {
                         LOGGER.warn("Transient error executing JS, retrying (attempt ${attempt + 1})", e)
                         Thread.sleep(JS_EXECUTION_RETRY_DELAY_MS)
                     } else {
+                        if (isDimensionRead) throw e
                         LOGGER.error("Failed to execute JS", e)
                         return@runBlocking null
                     }
@@ -227,15 +228,20 @@ class CdpWebDriver(
         }
     }
 
-    private fun isRetryableJsError(e: Exception): Boolean {
+    private fun isRetryableJsError(e: Exception, isDimensionRead: Boolean): Boolean {
         val message = e.message ?: return false
         return message.contains("getContentDescription") ||
-            message.contains("navigated or closed")
+            message.contains("navigated or closed") ||
+            // A missing reply doesn't mean the script didn't run. Only replay dimension reads.
+            (isDimensionRead && message.startsWith("No message with id "))
     }
+
+    private fun readWindowDimension(js: String): Int =
+        executeJS(js, isDimensionRead = true) as? Int ?: error("Expected an integer from $js")
 
     private fun scrollToPoint(point: Point): Long {
         ensureOpen()
-        val windowHeight = executeJS("window.innerHeight") as Int
+        val windowHeight = readWindowDimension("window.innerHeight")
 
         if (point.y >= 0 && point.y.toLong() <= windowHeight) return 0L
 
@@ -273,8 +279,8 @@ class CdpWebDriver(
     }
 
     override fun deviceInfo(): DeviceInfo {
-        val width = executeJS("window.innerWidth") as Int
-        val height = executeJS("window.innerHeight") as Int
+        val width = readWindowDimension("window.innerWidth")
+        val height = readWindowDimension("window.innerHeight")
 
         return DeviceInfo(
             platform = Platform.WEB,

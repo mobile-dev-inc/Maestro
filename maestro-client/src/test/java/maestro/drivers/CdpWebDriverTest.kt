@@ -1,7 +1,10 @@
 package maestro.drivers
 
+import CdpClient
 import CdpTarget
 import com.google.common.truth.Truth.assertThat
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import maestro.MaestroException
@@ -19,6 +22,37 @@ class CdpWebDriverTest {
 
     private fun target(id: String, type: String, url: String) =
         CdpTarget(id = id, title = id, url = url, type = type, webSocketDebuggerUrl = "ws://$id")
+
+    @Test
+    fun `deviceInfo recovers after a missing CDP reply`() {
+        val client = mockk<CdpClient>()
+        val driver = makeDriver().apply { cdpClient = client }
+        val failure = IllegalStateException("No message with id 1 received within 30000ms")
+        coEvery { client.listTargets() } returns listOf(target("tab", "page", "https://example.com/"))
+        coEvery { client.evaluate(any(), any()) } returns ""
+        coEvery { client.evaluate("window.innerWidth", any()) } throws failure andThen "1024"
+        coEvery { client.evaluate("window.innerHeight", any()) } returns "768"
+
+        val info = driver.deviceInfo()
+
+        assertThat(info.widthPixels).isEqualTo(1024)
+        assertThat(info.heightPixels).isEqualTo(768)
+    }
+
+    @Test
+    fun `deviceInfo preserves the CDP error when retries are exhausted`() {
+        val client = mockk<CdpClient>()
+        val driver = makeDriver().apply { cdpClient = client }
+        val failure = IllegalStateException("No message with id 1 received within 30000ms")
+        coEvery { client.listTargets() } returns listOf(target("tab", "page", "https://example.com/"))
+        coEvery { client.evaluate(any(), any()) } returns ""
+        coEvery { client.evaluate("window.innerWidth", any()) } throws failure
+
+        val error = assertThrows<IllegalStateException> { driver.deviceInfo() }
+
+        assertThat(error.message).isEqualTo(failure.message)
+        coVerify(exactly = 5) { client.evaluate("window.innerWidth", any()) }
+    }
 
     @Test
     fun `selectTarget prefers the window Selenium holds`() {
