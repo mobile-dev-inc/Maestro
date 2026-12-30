@@ -1,5 +1,6 @@
 import 'package:demo_app/permission_check_screen.dart';
 import 'package:demo_app/photo_picker_screen.dart';
+import 'package:demo_app/share_sheet_screen.dart';
 import 'package:demo_app/animation_screen.dart';
 import 'package:demo_app/connectivity_screen.dart';
 import 'package:demo_app/crash_screen.dart';
@@ -175,6 +176,15 @@ class _MyHomePageState extends State<MyHomePage> {
                       );
                     },
                     child: const Text('Photo Picker'),
+                  ),
+                if (!kIsWeb && Platform.isIOS)
+                  ElevatedButton(
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const ShareSheetScreen()),
+                      );
+                    },
+                    child: const Text('Share Sheet'),
                   ),
                 ElevatedButton(
                   onPressed: () {

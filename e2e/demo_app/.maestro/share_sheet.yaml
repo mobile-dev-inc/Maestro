@@ -1,0 +1,17 @@
+appId: com.example.example
+tags:
+  - passing
+  - ios
+---
+- launchApp
+- tapOn: Share Sheet
+- assertVisible: Nothing shared
+- tapOn: Share link
+# Seeing an action is insufficient: its tap must reach the sheet's actual screen position.
+- assertVisible: Complete share
+- tapOn: Complete share
+- assertVisible: Custom action completed
+
+- tapOn: Share link
+- tapOn: Copy
+- assertVisible: Link copied
