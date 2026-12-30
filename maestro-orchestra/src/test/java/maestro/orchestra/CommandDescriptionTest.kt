@@ -1,6 +1,7 @@
 package maestro.orchestra
 
 import com.google.common.truth.Truth.assertThat
+import maestro.TapRepeat
 import maestro.js.GraalJsEngine
 import maestro.orchestra.yaml.junit.YamlFile
 import maestro.orchestra.yaml.junit.YamlCommandsExtension
@@ -205,6 +206,68 @@ internal class CommandDescriptionTest {
         assertThat(evaluatedAssert.label).isEqualTo("Check that true is still true")
         assertThat(evaluatedAssert.description()).isEqualTo("Check that true is still true")
         assertThat(evaluatedAssert.originalDescription).isEqualTo("Assert that true is true")
+
+        jsEngine.close()
+    }
+
+    @Test
+    fun `TapOnElementCommand evaluates JS variable in relativePoint`() {
+        val jsEngine = GraalJsEngine(platform = "ios")
+        jsEngine.putEnv("TAP_POINT", "50%, 90%")
+
+        val command = TapOnElementCommand(
+            selector = ElementSelector(textRegex = "Submit"),
+            relativePoint = "\${TAP_POINT}",
+        )
+
+        assertThat(command.originalDescription)
+            .isEqualTo("Tap on \"Submit\" at \${TAP_POINT}")
+        val evaluated = command.evaluateScripts(jsEngine)
+        assertThat(evaluated.relativePoint).isEqualTo("50%, 90%")
+        assertThat(evaluated.originalDescription)
+            .isEqualTo("Tap on \"Submit\" at 50%, 90%")
+
+        jsEngine.close()
+    }
+
+    @Test
+    fun `TapOnElementCommand longPress evaluates JS variable in relativePoint`() {
+        val jsEngine = GraalJsEngine(platform = "ios")
+        jsEngine.putEnv("TAP_POINT", "25%, 75%")
+
+        val command = TapOnElementCommand(
+            selector = ElementSelector(textRegex = "Submit"),
+            relativePoint = "\${TAP_POINT}",
+            longPress = true,
+        )
+
+        assertThat(command.originalDescription)
+            .isEqualTo("Long press on \"Submit\" at \${TAP_POINT}")
+        val evaluated = command.evaluateScripts(jsEngine)
+        assertThat(evaluated.relativePoint).isEqualTo("25%, 75%")
+        assertThat(evaluated.originalDescription)
+            .isEqualTo("Long press on \"Submit\" at 25%, 75%")
+
+        jsEngine.close()
+    }
+
+    @Test
+    fun `TapOnElementCommand double tap evaluates JS variable in relativePoint`() {
+        val jsEngine = GraalJsEngine(platform = "ios")
+        jsEngine.putEnv("TAP_POINT", "50%, 50%")
+
+        val command = TapOnElementCommand(
+            selector = ElementSelector(textRegex = "Submit"),
+            relativePoint = "\${TAP_POINT}",
+            repeat = TapRepeat(repeat = 2, delay = TapOnElementCommand.DEFAULT_REPEAT_DELAY),
+        )
+
+        assertThat(command.originalDescription)
+            .isEqualTo("Double tap on \"Submit\" at \${TAP_POINT}")
+        val evaluated = command.evaluateScripts(jsEngine)
+        assertThat(evaluated.relativePoint).isEqualTo("50%, 50%")
+        assertThat(evaluated.originalDescription)
+            .isEqualTo("Double tap on \"Submit\" at 50%, 50%")
 
         jsEngine.close()
     }
