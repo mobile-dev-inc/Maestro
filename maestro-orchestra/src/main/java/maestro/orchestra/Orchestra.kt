@@ -1236,13 +1236,14 @@ class Orchestra(
             var flowSuccess = false
             val onCompleteSuccess: Boolean
             try {
-                val onStartSuccess = subflowConfig?.onFlowStart?.commands?.let {
+                // The result says whether the hook changed the device, not whether it passed.
+                // A failed hook throws, so the commands below are not reached, unless the caller
+                // chose to continue after failures.
+                subflowConfig?.onFlowStart?.commands?.let {
                     executeSubflowCommands(it, config)
-                } ?: true
-
-                if (onStartSuccess) {
-                    flowSuccess = executeSubflowCommands(filteredCommands, config)
                 }
+
+                flowSuccess = executeSubflowCommands(filteredCommands, config)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

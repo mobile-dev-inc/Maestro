@@ -1,0 +1,5 @@
+appId: com.example.app
+onFlowStart:
+  - assertTrue: ${1 == 1}
+---
+- inputText: "body after assertion hook"

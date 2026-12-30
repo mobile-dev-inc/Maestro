@@ -1,0 +1,9 @@
+appId: com.example.app
+onFlowStart:
+  - runFlow:
+      when:
+        visible: "Accept cookies"
+      commands:
+        - tapOn: "Accept cookies"
+---
+- inputText: "body after skipped hook"
