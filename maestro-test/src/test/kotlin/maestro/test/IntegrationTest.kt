@@ -5188,6 +5188,59 @@ class IntegrationTest {
         assertThat(onCommandFailedCalled).isFalse()
     }
 
+    @Test
+    fun `Case 162 - baseEnv is readable everywhere in a flow`() {
+        // Given
+        val commands = readCommands("162_base_env")
+        val driver = driver {}
+        val startedCommands = mutableListOf<List<MaestroCommand>>()
+
+        // When
+        Maestro(driver).use {
+            val orchestra = Orchestra(
+                it,
+                lookupTimeoutMs = 0L,
+                optionalLookupTimeoutMs = 0L,
+                onFlowStart = { flowCommands -> startedCommands += flowCommands },
+                baseEnv = mapOf("RUN_LABEL" to "abc"),
+            )
+            runBlocking {
+                orchestra.runFlow(commands)
+                orchestra.runFlow(commands)
+            }
+        }
+
+        // Then
+        val typedPerRun = listOf("start", "top", "sub", "retry", "repeat", "script", "complete")
+            .map { place -> Event.InputText("$place abc") }
+        driver.assertEvents(typedPerRun + typedPerRun)
+        // No command is added for baseEnv, so step indices are unchanged
+        assertThat(startedCommands).containsExactly(commands, commands)
+    }
+
+    @Test
+    fun `Case 162 - flow env overrides baseEnv`() {
+        // Given
+        val commands = readCommands("162_base_env_overridden")
+        val driver = driver {}
+
+        // When
+        Maestro(driver).use {
+            val orchestra = Orchestra(
+                it,
+                lookupTimeoutMs = 0L,
+                optionalLookupTimeoutMs = 0L,
+                baseEnv = mapOf("RUN_LABEL" to "abc"),
+            )
+            runBlocking {
+                orchestra.runFlow(commands)
+            }
+        }
+
+        // Then
+        driver.assertEvents(listOf(Event.InputText("from-flow")))
+    }
+
     private fun orchestra(
         maestro: Maestro,
     ) = Orchestra(

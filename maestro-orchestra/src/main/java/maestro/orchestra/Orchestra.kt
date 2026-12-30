@@ -157,6 +157,8 @@ class Orchestra(
     private val apiKey: String? = null,
     private val AIPredictionEngine: AIPredictionEngine? = apiKey?.let { CloudAIPredictionEngine(it) },
     private val flowController: FlowController = DefaultFlowController(),
+    /** Variables readable by `${...}` and scripts in every flow; a flow's own `env` overrides them. */
+    private val baseEnv: Map<String, String> = emptyMap(),
     internal val jsEngineFactory: (MaestroConfig?) -> JsEngine = { config ->
         // Defense-in-depth: WorkspaceValidator is the primary gate for `jsEngine: rhino`,
         // but throw here too in case Orchestra is invoked outside the validation pipeline.
@@ -417,6 +419,7 @@ class Orchestra(
             jsEngine.close()
         }
         jsEngine = jsEngineFactory(config)
+        baseEnv.forEach { (name, value) -> jsEngine.putEnv(name, value) }
     }
 
     private suspend fun initAndroidChromeDevTools(config: MaestroConfig?) {
