@@ -5241,6 +5241,46 @@ class IntegrationTest {
         driver.assertEvents(listOf(Event.InputText("from-flow")))
     }
 
+    @Test
+    fun `Case 163 - subflow body runs when its onFlowStart hook does not change the device`() {
+        // Given
+        val commands = readCommands("163_subflow_start_hook_without_device_change")
+        val driver = driver {}
+
+        // When
+        Maestro(driver).use {
+            runBlocking {
+                orchestra(it).runFlow(commands)
+            }
+        }
+
+        // Then
+        driver.assertEvents(
+            listOf(
+                Event.InputText("body after assertion hook"),
+                Event.InputText("body after skipped hook"),
+                Event.InputText("body after assertion hook"),
+            )
+        )
+    }
+
+    @Test
+    fun `Case 164 - subflow body does not run when its onFlowStart hook fails`() {
+        // Given
+        val commands = readCommands("164_subflow_failed_start_hook")
+        val driver = driver {}
+
+        // When & Then
+        assertThrows<MaestroException.AssertionFailure> {
+            Maestro(driver).use {
+                runBlocking {
+                    orchestra(it).runFlow(commands)
+                }
+            }
+        }
+        driver.assertNoInteraction()
+    }
+
     private fun orchestra(
         maestro: Maestro,
     ) = Orchestra(
