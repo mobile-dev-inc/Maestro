@@ -1,4 +1,11 @@
 #!/bin/bash
+
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Piped in from curl, a download that
+# stops early is then a syntax error and nothing runs. Read line by line, bash
+# would run the part that arrived and exit 0 with Maestro not installed.
+
 # Inspired by Sdkman setup script
 
 which_maestro=$(which maestro)
@@ -166,3 +173,4 @@ echo ""
 echo "    maestro"
 echo ""
 echo "Welcome to Maestro!"
+}
