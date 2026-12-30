@@ -78,7 +78,21 @@ class DriverBuilder(private val processBuilderFactory: XcodeBuildProcessBuilderF
                 ), workingDirectory = workingDirectory.toFile(), outputFile = outputFile
             )
 
-            process.waitFor(waitTime, TimeUnit.SECONDS)
+            if (!process.waitFor(waitTime, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                val targetErrorFile = File(buildDir.toFile(), outputFile.name)
+                outputFile.copyTo(targetErrorFile, overwrite = true)
+                throw MaestroException.IOSDeviceDriverSetupException(
+                    """
+
+                        Building the iOS driver took more than $waitTime seconds, so it was stopped.
+                        To allow more time, set MAESTRO_XCODEBUILD_WAIT_TIME to a number of seconds.
+
+                        Error details:
+                        - Build log: ${targetErrorFile.path}
+                    """.trimIndent()
+                )
+            }
 
             if (process.exitValue() != 0) {
                 // copy the error log inside driver output

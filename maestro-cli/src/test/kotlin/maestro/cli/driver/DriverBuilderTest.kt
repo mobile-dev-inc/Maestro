@@ -6,6 +6,8 @@ import io.mockk.mockk
 import io.mockk.slot
 import org.junit.jupiter.api.Assertions.*
 import io.mockk.spyk
+import io.mockk.verify
+import maestro.MaestroException
 import maestro.cli.api.CliVersion
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -110,6 +112,48 @@ class DriverBuilderTest {
         // Verify file exists and contains error output
         assertTrue(Files.exists(errorLog), "Expected an error log file to be written.")
         assertTrue(errorLog.readText().contains("xcodebuild failed!"), "Log should contain build failure message.")
+
+        Paths.get(System.getenv("GITHUB_WORKSPACE") ?: System.getProperty("user.home"), "maestro-iphoneos-driver-build").toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `should stop xcodebuild and say how to allow more time when the build takes too long`() {
+        // given
+        val sourceCodeRoot = System.getenv("GITHUB_WORKSPACE") ?: System.getProperty("user.home")
+        val driverBuildConfig = mockk<DriverBuildConfig>()
+        val processBuilderFactory = mockk<XcodeBuildProcessBuilderFactory>()
+        val driverBuilder = spyk(DriverBuilder(processBuilderFactory))
+        val mockProcess = mockk<Process>(relaxed = true)
+        val capturedFileSlot = slot<File>()
+
+        every { driverBuildConfig.sourceCodePath } returns "mock/source"
+        every { driverBuildConfig.sourceCodeRoot } returns sourceCodeRoot
+        every { driverBuildConfig.derivedDataPath } returns "mock/source"
+        every { driverBuildConfig.teamId } returns "mock-team-id"
+        every { driverBuildConfig.architectures } returns "arm64"
+        every { driverBuildConfig.destination } returns "generic/platform=ios"
+        every { driverBuildConfig.cliVersion } returns CliVersion.parse("1.40.0")
+        every { driverBuilder.getDriverSourceFromResources(any()) } returns tempDir
+        every { mockProcess.waitFor(120, TimeUnit.SECONDS) } returns false
+        every { mockProcess.exitValue() } throws IllegalThreadStateException("process hasn't exited")
+        every {
+            processBuilderFactory.createProcess(commands = any(), workingDirectory = any(), outputFile = capture(capturedFileSlot))
+        } answers {
+            capturedFileSlot.captured.writeText("still compiling")
+            mockProcess
+        }
+
+        // when
+        val error = assertThrows(MaestroException.IOSDeviceDriverSetupException::class.java) {
+            driverBuilder.buildDriver(driverBuildConfig)
+        }
+
+        // then
+        assertThat(error.message).contains("took more than 120 seconds")
+        assertThat(error.message).contains("MAESTRO_XCODEBUILD_WAIT_TIME")
+        verify { mockProcess.destroyForcibly() }
+        val errorLog = Paths.get(sourceCodeRoot, ".maestro", "maestro-iphoneos-driver-build", "output.log")
+        assertTrue(errorLog.readText().contains("still compiling"), "Log should hold the build output so far.")
 
         Paths.get(System.getenv("GITHUB_WORKSPACE") ?: System.getProperty("user.home"), "maestro-iphoneos-driver-build").toFile().deleteRecursively()
     }
