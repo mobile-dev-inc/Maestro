@@ -55,7 +55,13 @@ class McpCommand : Callable<Int> {
         val viewer = if (noViewer) {
             null
         } else {
-            McpViewerServer.start(viewerPort)
+            // The viewer is optional: if it can't start, serve MCP without it rather than exit.
+            try {
+                McpViewerServer.start(viewerPort)
+            } catch (e: Exception) {
+                System.err.println("Maestro Viewer not started, continuing without it: ${e.message ?: e}")
+                null
+            }
         }
 
         try {
