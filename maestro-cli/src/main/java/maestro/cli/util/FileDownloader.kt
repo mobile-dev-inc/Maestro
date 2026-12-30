@@ -1,7 +1,7 @@
 package maestro.cli.util
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.request
 import io.ktor.client.request.url
 import io.ktor.client.statement.bodyAsChannel
@@ -12,6 +12,7 @@ import io.ktor.utils.io.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.io.File
+import maestro.utils.HttpClient as MaestroHttpClient
 
 object FileDownloader {
 
@@ -19,7 +20,11 @@ object FileDownloader {
         url: String,
         destination: File
     ): Flow<DownloadResult> {
-        val httpClient = HttpClient(CIO)
+        // OkHttp rather than Ktor's CIO engine, whose own TLS stops at TLS 1.2 and so can never use
+        // the post-quantum key exchange that MaestroHttpClient sets up (see maestro.utils.TlsBackend).
+        val httpClient = HttpClient(OkHttp) {
+            engine { preconfigured = MaestroHttpClient.build("FileDownloader") }
+        }
         return flow {
             with(httpClient) {
                 val response = request {

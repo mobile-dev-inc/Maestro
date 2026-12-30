@@ -184,7 +184,7 @@ dependencies {
     implementation(libs.jcodec.awt)
     implementation(libs.square.okhttp)
     implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.netty)
     implementation(platform(libs.netty.bom))

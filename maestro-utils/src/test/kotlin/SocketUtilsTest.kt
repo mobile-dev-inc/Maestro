@@ -1,5 +1,6 @@
 import io.mockk.every
 import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import maestro.utils.SocketUtils
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -46,10 +47,15 @@ class SocketUtilsTest {
     @Test
     fun `localIp should return localhost address if no network interfaces are available`() {
         mockkStatic(NetworkInterface::class)
-        every { NetworkInterface.getNetworkInterfaces() } returns listOf<NetworkInterface>().toEnumeration()
+        try {
+            every { NetworkInterface.getNetworkInterfaces() } returns listOf<NetworkInterface>().toEnumeration()
 
-        val ip = SocketUtils.localIp()
+            val ip = SocketUtils.localIp()
 
-        assertEquals(InetAddress.getLocalHost().hostAddress, ip)
+            assertEquals(InetAddress.getLocalHost().hostAddress, ip)
+        } finally {
+            // A static mock outlives the test; left in place it breaks networking for later test classes.
+            unmockkStatic(NetworkInterface::class)
+        }
     }
 }

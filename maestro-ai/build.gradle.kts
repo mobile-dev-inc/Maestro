@@ -12,7 +12,8 @@ dependencies {
     api(libs.log4j.core)
 
     api(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
+    implementation(libs.ktor.client.okhttp)
+    implementation(project(":maestro-utils"))
     implementation(libs.ktor.serial.json)
     implementation(libs.ktor.client.content.negotiation)
 }
