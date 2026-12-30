@@ -512,7 +512,7 @@ internal class MaestroCommandSerializationTest {
     fun `serialize EraseTextCommand`() {
         // given
         val command = MaestroCommand(
-            EraseTextCommand(128)
+            EraseTextCommand("128")
         )
 
         // when
@@ -524,7 +524,7 @@ internal class MaestroCommandSerializationTest {
         val expectedJson = """
             {
               "eraseTextCommand" : {
-                "charactersToErase" : 128,
+                "charactersToErase" : "128",
                 "optional" : false
               }
             }
@@ -533,6 +533,15 @@ internal class MaestroCommandSerializationTest {
             .isEqualTo(expectedJson)
         assertThat(deserializedCommand)
             .isEqualTo(command)
+    }
+
+    @Test
+    fun `deserialize EraseTextCommand with a numeric charactersToErase`() {
+        // Commands serialized before charactersToErase became a String carry a JSON number.
+        val json = """{ "eraseTextCommand" : { "charactersToErase" : 128, "optional" : false } }"""
+
+        assertThat(objectMapper.readValue(json, MaestroCommand::class.java))
+            .isEqualTo(MaestroCommand(EraseTextCommand("128")))
     }
 
     @Test

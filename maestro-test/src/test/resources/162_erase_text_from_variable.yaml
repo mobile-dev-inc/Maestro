@@ -1,0 +1,8 @@
+appId: com.example.app
+---
+- evalScript: ${output.suffix = ' World'}
+- inputText: Hello World
+- eraseText: ${output.suffix.length}
+- inputText: ' again'
+- eraseText:
+    charactersToErase: ${output.suffix.length}

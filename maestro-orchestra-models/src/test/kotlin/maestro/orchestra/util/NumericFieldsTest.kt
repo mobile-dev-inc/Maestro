@@ -134,6 +134,23 @@ class NumericFieldsTest {
         assertThat(error.message).contains("speed")
     }
 
+    @Test
+    fun `parseCharactersToErase parses a number string`() {
+        assertThat(NumericFields.parseCharactersToErase("0")).isEqualTo(0)
+        assertThat(NumericFields.parseCharactersToErase("15")).isEqualTo(15)
+        assertThat(NumericFields.parseCharactersToErase("15.0")).isEqualTo(15)
+    }
+
+    @Test
+    fun `parseCharactersToErase rejects values that are not a usable count`() {
+        listOf("undefined", "", "NaN", "Infinity", "-1", "3.9", "2147483648").forEach { raw ->
+            val error = assertThrows<MaestroException.InvalidNumericFieldValue> {
+                NumericFields.parseCharactersToErase(raw)
+            }
+            assertThat(error.message).contains("Invalid charactersToErase value \"$raw\"")
+        }
+    }
+
     // ---- staticErrors: the shared Layer-2 (WorkspaceValidator) check reusing the same parsers ----
 
     @Test

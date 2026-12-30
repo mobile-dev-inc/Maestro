@@ -433,7 +433,7 @@ internal class YamlCommandReaderTest {
                 label = "Copy the important text"
             ),
             EraseTextCommand(
-                charactersToErase = 5,
+                charactersToErase = "5",
                 label = "Erase the last 5 characters"
             ),
             AssertConditionCommand(

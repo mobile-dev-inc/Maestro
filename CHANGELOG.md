@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Core: `eraseText` accepts a variable or JavaScript expression for the number of characters, such as `eraseText: ${output.email.length}`
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
 

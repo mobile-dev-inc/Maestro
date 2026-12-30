@@ -68,6 +68,14 @@ class FlowCommandSchemaTest {
         assertThat(setOrientation.shorthand).isEqualTo(ShorthandSchema(ArgumentKind.ENUM, orientations))
     }
 
+    /** `eraseText: 5` and `eraseText: ${COUNT}` both parse, through one creator per scalar type. */
+    @Test
+    fun `a command with several single-value creators advertises any scalar`() {
+        val eraseText = FlowCommandSchema.commands().single { it.name == "eraseText" }
+
+        assertThat(eraseText.shorthand).isEqualTo(ShorthandSchema(ArgumentKind.ANY))
+    }
+
     /**
      * A hand-written deserializer is where the schema can go blind: it may accept shapes the data
      * class does not reveal. Every command that has one must be describable — as a selector, through

@@ -2,8 +2,10 @@ package maestro.orchestra.yaml
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import maestro.orchestra.error.SyntaxError
 import maestro.orchestra.error.SyntaxProblem
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.writeText
@@ -228,6 +230,40 @@ class CheckSyntaxReportingAllProblemsTest {
         assertThat(found.map { "${it.line}:${it.column} ${it.title}" }).containsExactly("4:3 Parsing Failed")
         val orientation = check("appId: a\n---\n- launchApp\n- setOrientation:\n    orientaton: PORTRAIT\n- back\n")
         assertThat(orientation.map { "${it.line}:${it.column}" }).containsExactly("4:3")
+    }
+
+    @Test fun `a literal eraseText count keeps the integer Jackson reads from it`() {
+        val commands = load(
+            "appId: a\n---\n- eraseText: 010\n- eraseText:\n    charactersToErase: 010\n" +
+                "- eraseText: 0x10\n- eraseText:\n    charactersToErase: 0x10\n" +
+                "- eraseText:\n    charactersToErase: 5.7\n",
+        )
+        assertThat(commands.mapNotNull { it.eraseTextCommand?.charactersToErase })
+            .containsExactly("8", "8", "16", "16", "5").inOrder()
+    }
+
+    @Test fun `a literal eraseText count that is not a number is reported, a variable is not`() {
+        val found = check(
+            "appId: a\n---\n- eraseText\n- eraseText: 3\n- eraseText: \${COUNT}\n- eraseText: abc\n" +
+                "- eraseText:\n    charactersToErase: -1\n- eraseText:\n    charactersToErase: 5\n" +
+                "- eraseText:\n    count: 5\n",
+        )
+        assertThat(found.map { "${it.line}:${it.column} ${it.title}" })
+            .containsExactly("6:17 Parsing Failed", "7:3 Parsing Failed", "12:13 Unknown Property: count").inOrder()
+        assertThat(found.first().message).contains("Invalid charactersToErase value \"abc\"")
+    }
+
+    @Test fun `the single-error syntax check rejects a literal eraseText count that is not a number`() {
+        for (count in listOf("abc", "-1", "['\${3}']", "{ a: '\${3}' }")) {
+            assertThrows<SyntaxError>(count) {
+                YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText:\n    charactersToErase: $count\n", flowPath())
+            }
+        }
+        val error = assertThrows<SyntaxError> {
+            YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText: abc\n", flowPath())
+        }
+        assertThat(error.cause).hasMessageThat().contains("Invalid charactersToErase value \"abc\"")
+        YamlCommandReader.checkSyntax("appId: a\n---\n- eraseText: \${COUNT}\n", flowPath())
     }
 
     @Test fun `an unknown key in repeat or retry goes at the key`() {

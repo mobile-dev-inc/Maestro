@@ -5720,6 +5720,23 @@ class IntegrationTest {
         assertThat(onCommandWarnedCalled).isFalse()
     }
 
+    @Test
+    fun `Case 162 - Erase text with the number of characters from a variable`() {
+        // Given
+        val commands = readCommands("162_erase_text_from_variable")
+        val driver = driver { }
+
+        // When
+        Maestro(driver).use {
+            runBlocking {
+                orchestra(it).runFlow(commands)
+            }
+        }
+
+        // Then
+        driver.assertCurrentTextInput("Hello")
+    }
+
     private fun readCommands(
         caseName: String,
         deviceId: String? = null,
