@@ -9,6 +9,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import maestro.Maestro
+import maestro.DeviceUnreachableException
 import maestro.MaestroException
 import maestro.ScreenRecording
 import maestro.TreeNode
@@ -134,6 +135,25 @@ class ArtifactsGeneratorTest {
         assertThat(tempDir.resolve("screenshots/step-001-scroll.png").exists()).isTrue()
         assertThat(gen.debugOutput.commands[cmd]!!.artifacts)
             .contains(CommandArtifact(ArtifactKind.SCREENSHOT, "screenshots/step-001-scroll.png"))
+    }
+
+    @Test
+    fun `a command cut off by device death is recorded failed, without a capture from the dead device`() {
+        val maestro = mockMaestro()
+        val gen = ArtifactsGenerator(artifactsDir = tempDir, maestro = maestro)
+        val cmd = MaestroCommand(scrollCommand = ScrollCommand())
+        val error = DeviceUnreachableException("viewHierarchy", RuntimeException("broken pipe"))
+
+        gen.onFlowStart()
+        gen.onCommandStart(cmd, 0)
+        gen.onCommandFinished(cmd, CommandOutcome.Failed(error), 100L, 200L)
+        gen.onFlowEnd()
+
+        val metadata = gen.debugOutput.commands[cmd]!!
+        assertThat(metadata.status).isEqualTo(CommandStatus.FAILED)
+        assertThat(metadata.error).isEqualTo(error)
+        coVerify(exactly = 0) { maestro.viewHierarchy(any()) }
+        coVerify(exactly = 0) { maestro.takeScreenshot(any<Sink>(), any()) }
     }
 
     @Test

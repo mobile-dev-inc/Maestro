@@ -41,6 +41,8 @@ import maestro.orchestra.MaestroConfig
 import maestro.orchestra.MaestroOnFlowComplete
 import maestro.orchestra.Orchestra
 import maestro.orchestra.RunFlowCommand
+import maestro.orchestra.debug.CommandOutcome
+import maestro.orchestra.debug.OrchestraListener
 import maestro.orchestra.RetryCommand
 import maestro.orchestra.ScrollUntilVisibleCommand
 import maestro.orchestra.TapOnElementCommand
@@ -5153,6 +5155,73 @@ class IntegrationTest {
             assertThat(thrown).isNotInstanceOf(MaestroException::class.java)
         }
         assertThat(onCommandFailedCalled).isFalse()
+    }
+
+    @Test
+    fun `device death reports the running command as failed to listeners, so commands_json does not leave it RUNNING`() {
+        // The CLI fails the flow on a device death, so the bundle must not show its last command as still running.
+        val driver = driver {}
+        driver.addInstalledApp("com.example.app")
+        driver.launchError = DeviceUnreachableException("launchApp", RuntimeException("broken pipe"))
+        val commands = listOf(MaestroCommand(LaunchAppCommand(appId = "com.example.app")))
+
+        val outcomes = mutableListOf<CommandOutcome>()
+        val recorder = object : OrchestraListener {
+            override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) {
+                outcomes += outcome
+            }
+        }
+        var onCommandFailedCalled = false
+
+        Maestro(driver).use { maestro ->
+            assertThrows<DeviceUnreachableException> {
+                runBlocking {
+                    Orchestra(
+                        maestro,
+                        lookupTimeoutMs = 0L,
+                        optionalLookupTimeoutMs = 0L,
+                        listeners = listOf(recorder),
+                        onCommandFailed = { _, _, _ ->
+                            onCommandFailedCalled = true
+                            Orchestra.ErrorResolution.FAIL
+                        },
+                    ).runFlow(commands)
+                }
+            }
+        }
+
+        val outcome = outcomes.single()
+        assertThat(outcome).isInstanceOf(CommandOutcome.Failed::class.java)
+        assertThat((outcome as CommandOutcome.Failed).error).isInstanceOf(DeviceUnreachableException::class.java)
+        assertThat(onCommandFailedCalled).isFalse()
+    }
+
+    @Test
+    fun `device death inside runFlow reports the subflow step and its runFlow as failed`() {
+        val driver = driver {}
+        driver.addInstalledApp("com.example.app")
+        driver.launchError = DeviceUnreachableException("launchApp", RuntimeException("broken pipe"))
+        val launch = MaestroCommand(LaunchAppCommand(appId = "com.example.app"))
+        val runFlow = MaestroCommand(RunFlowCommand(commands = listOf(launch), config = null))
+
+        val outcomes = mutableMapOf<MaestroCommand, CommandOutcome>()
+        val recorder = object : OrchestraListener {
+            override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) {
+                outcomes[cmd] = outcome
+            }
+        }
+
+        Maestro(driver).use { maestro ->
+            assertThrows<DeviceUnreachableException> {
+                runBlocking {
+                    Orchestra(maestro, lookupTimeoutMs = 0L, optionalLookupTimeoutMs = 0L, listeners = listOf(recorder))
+                        .runFlow(listOf(runFlow))
+                }
+            }
+        }
+
+        assertThat(outcomes.keys).containsExactly(launch, runFlow)
+        assertThat(outcomes.values.all { it is CommandOutcome.Failed }).isTrue()
     }
 
     @Test
