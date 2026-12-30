@@ -328,3 +328,8 @@ data class TrialStartFailedEvent(
     val companyName: String,
     val failureReason: String,
 ) : TrialEvent
+
+data class McpFirstToolCallEvent(
+    override val name: String = "mcp_first_tool_call",
+    val tool_name: String,
+) : PostHogEvent
