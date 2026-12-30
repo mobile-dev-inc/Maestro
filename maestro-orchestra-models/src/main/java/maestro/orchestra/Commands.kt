@@ -1100,16 +1100,13 @@ data class TravelCommand(
         fun getDistanceInMeters(another: GeoPoint): Double {
             val earthRadius = 6371 // in kilometers
             val oLat = Math.toRadians(latitude.toDouble())
-            val oLon = Math.toRadians(longitude.toDouble())
-
             val aLat = Math.toRadians(another.latitude.toDouble())
-            val aLon = Math.toRadians(another.longitude.toDouble())
 
-            val dLat = Math.toRadians(aLat - oLat)
-            val dLon = Math.toRadians(aLon - oLon)
+            val dLat = Math.toRadians(another.latitude.toDouble() - latitude.toDouble())
+            val dLon = Math.toRadians(another.longitude.toDouble() - longitude.toDouble())
 
             val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                    Math.cos(Math.toRadians(oLat)) * Math.cos(Math.toRadians(aLat)) *
+                    Math.cos(oLat) * Math.cos(aLat) *
                     Math.sin(dLon / 2) * Math.sin(dLon / 2)
 
             val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))

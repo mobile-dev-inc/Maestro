@@ -121,4 +121,16 @@ class CommandsTest {
     fun `should return a value with 20 characters when call InputRandomCommand with TEXT value and length value`() {
         assertEquals(20, InputRandomCommand(inputType = InputRandomType.TEXT, length = 20).genRandomString().length)
     }
+
+    // https://github.com/mobile-dev-inc/Maestro/issues/3828
+    @Test
+    fun `GeoPoint getDistanceInMeters returns haversine distance in metres`() {
+        val start = TravelCommand.GeoPoint(latitude = "42.9849", longitude = "-81.2453")
+
+        val north = TravelCommand.GeoPoint(latitude = "42.9858", longitude = "-81.2453")
+        assertEquals(100.08, start.getDistanceInMeters(north), 0.5)
+
+        val east = TravelCommand.GeoPoint(latitude = "42.9849", longitude = "-81.2440")
+        assertEquals(105.8, start.getDistanceInMeters(east), 0.5)
+    }
 }
