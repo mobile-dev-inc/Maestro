@@ -155,6 +155,35 @@ class AndroidDeviceConnection private constructor(
             throw mapTransport("shell: $command", e)
         }
 
+    /**
+     * Send [command] to the emulator console, which controls the virtual hardware (sensors, battery, …)
+     * that adb shell can't reach. Best effort: returns false, without throwing, when the device isn't a
+     * local emulator or its console didn't accept the command.
+     */
+    fun emulatorConsole(vararg command: String): Boolean {
+        // adb finds the console from the port in the serial, so only `emulator-<port>` serials have one.
+        if (!serial.startsWith("emulator-")) return false
+
+        return try {
+            val process = ProcessBuilder("adb", "-s", serial, "emu", *command)
+                .redirectErrorStream(true)
+                .start()
+            if (!process.waitFor(EMULATOR_CONSOLE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly()
+                LOGGER.warn("Emulator console timed out: ${command.joinToString(" ")}")
+                return false
+            }
+            // adb exits 0 even when the console rejects the command, so read its answer: "OK" or "KO: <reason>".
+            val answer = process.inputStream.bufferedReader().readText().trim()
+            val accepted = answer.lines().last().trim() == "OK"
+            if (!accepted) LOGGER.warn("Emulator console rejected '${command.joinToString(" ")}': $answer")
+            accepted
+        } catch (e: IOException) {
+            LOGGER.warn("Could not reach the emulator console: ${e.message}")
+            false
+        }
+    }
+
     fun install(apk: File): InstallResult =
         try {
             // Operation outcome is the RETURNED result; only a transport AdbException is a device death.
@@ -355,6 +384,7 @@ class AndroidDeviceConnection private constructor(
         // 1s: a liveness probe must stay quick — better to occasionally misjudge a momentarily-busy
         // adbd as unreachable than to block the failure path. Bounds the connect in probeEndpoint().
         private const val PROBE_MS = 1000
+        private const val EMULATOR_CONSOLE_TIMEOUT_MS = 5000L
 
         /** An instrumentation came up cleanly if its first output isn't stderr and reports no FAILED/UNABLE. */
         internal fun instrumentationStartedCleanly(firstOutput: AdbShellPacket): Boolean =

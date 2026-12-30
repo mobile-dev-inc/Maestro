@@ -685,6 +685,16 @@ class AndroidDriver(
             DeviceOrientation.UPSIDE_DOWN -> shell("settings put system user_rotation 2")
             DeviceOrientation.LANDSCAPE_RIGHT -> shell("settings put system user_rotation 3")
         }
+
+        // An activity that requests a sensor orientation (e.g. fullSensor) follows the accelerometer and
+        // ignores user_rotation. An emulator's accelerometer can be set, so hold it the same way up.
+        val gravity = when (orientation) {
+            DeviceOrientation.PORTRAIT -> "0:9.81:0"
+            DeviceOrientation.LANDSCAPE_LEFT -> "9.81:0:0"
+            DeviceOrientation.UPSIDE_DOWN -> "0:-9.81:0"
+            DeviceOrientation.LANDSCAPE_RIGHT -> "-9.81:0:0"
+        }
+        connection.emulatorConsole("sensor", "set", "acceleration", gravity)
     }
 
     override fun eraseText(charactersToErase: Int) {

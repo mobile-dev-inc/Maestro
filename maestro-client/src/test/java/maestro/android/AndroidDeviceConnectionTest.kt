@@ -471,4 +471,13 @@ class AndroidDeviceConnectionTest {
             grpcConn(alive = false).stream<Unit>("addMedia") { throw Status.DEADLINE_EXCEEDED.asRuntimeException() }
         }
     }
+
+    // ── emulator console ────────────────────────────────────────────────────────
+
+    @Test
+    fun `emulatorConsole is a no-op for a device that is not a local emulator`() {
+        val physicalDevice = AndroidDeviceConnection.forTest(dadb = FakeDadb(), serial = "R5CT10ABCDE")
+
+        assertThat(physicalDevice.emulatorConsole("sensor", "set", "acceleration", "0:9.81:0")).isFalse()
+    }
 }
