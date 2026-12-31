@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.Cancelled
+import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.CommandInfo
 import maestro.flowexecutor.contract.FlowEvent
 import maestro.flowexecutor.contract.FlowExecutionResult
@@ -242,7 +243,28 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     @Test
-    fun `a loop has one step, which is the parent of the steps inside it`() {
+    fun `a step's parent is a step of the command its command is inside`() {
+        val scenarios = ConformanceScenario.entries - ConformanceScenario.DoesNotLoad
+        for (execution in scenarios.map { execute(it) }) {
+            val earlier = mutableMapOf<Int, StepStarted>()
+            for (step in execution.stepsStarted) {
+                val holder = CommandIds.parentOf(step.commandId)
+                val parent = parentOutsideItsCommand(step, earlier)
+                val names = "${execution.scenario}: step ${step.stepId} (${step.commandId}) names step ${step.parentStepId} as its parent."
+                if (holder == null) {
+                    assertWithMessage("$names Its command is top-level, so it must have no parent outside its own command")
+                        .that(parent?.commandId).isNull()
+                } else {
+                    assertWithMessage("$names The command id of that parent, which must be the command its command is inside")
+                        .that(parent?.commandId).isEqualTo(holder)
+                }
+                earlier[step.stepId] = step
+            }
+        }
+    }
+
+    @Test
+    fun `a loop has a step, which is the parent of the steps inside it`() {
         val execution = execute(ConformanceScenario.LoopOfThreePasses)
 
         val scenario = execution.scenario
@@ -250,16 +272,17 @@ abstract class FlowExecutorConformanceTest<Device> {
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives subcommands")
             .that(loops.size).isEqualTo(1)
         val loop = loops.single()
-        val loopStep = onlyStepOf(execution, loop, "the loop command")
+        val loopSteps = stepsOf(execution, loop, "the loop command")
 
         val insideIds = loop.subcommands.map { it.id }
-        val parents = execution.stepsStarted.filter { it.commandId in insideIds }.map { it.parentStepId }
-        assertWithMessage("$scenario: the parents of the steps of the command inside the loop. Each must be the loop's step")
-            .that(parents).containsExactlyElementsIn(List(LOOP_PASSES) { loopStep.stepId })
+        val parents = parentsOutsideTheirCommand(execution).filterKeys { it.commandId in insideIds }.values
+        assertWithMessage("$scenario: the number of steps of the command inside the loop").that(parents.size).isEqualTo(LOOP_PASSES)
+        assertWithMessage("$scenario: the parents of the steps of the command inside the loop. Each must be one of the loop's steps, $loopSteps")
+            .that(loopSteps).containsAtLeastElementsIn(parents.toSet())
     }
 
     @Test
-    fun `a command that runs a subflow has one step, which is the parent of the subflow's steps`() {
+    fun `a command that runs a subflow has a step, which is the parent of the subflow's steps`() {
         val execution = execute(ConformanceScenario.SubflowUsedTwice)
 
         val scenario = execution.scenario
@@ -267,16 +290,16 @@ abstract class FlowExecutorConformanceTest<Device> {
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
             .that(runners.size).isEqualTo(2)
         for ((use, runner) in runners.withIndex()) {
-            val runnerStep = onlyStepOf(execution, runner, "the command that runs the subflow, use ${use + 1}")
+            val runnerSteps = stepsOf(execution, runner, "the command that runs the subflow, use ${use + 1}")
 
             val subflow = checkNotNull(runner.subflow)
             val insideIds = (subflow.onFlowStart + subflow.commands + subflow.onFlowComplete).map { it.id }
-            val parents = execution.stepsStarted.filter { it.commandId in insideIds }.map { it.parentStepId }
+            val parents = parentsOutsideTheirCommand(execution).filterKeys { it.commandId in insideIds }.values
             assertWithMessage("$scenario: the steps of the subflow's own commands, use ${use + 1}").that(parents).isNotEmpty()
             assertWithMessage(
                 "$scenario: the parents of the steps of the subflow's own commands, use ${use + 1}. " +
-                    "Each must be the step of the command that runs the subflow, which is ${runnerStep.stepId}",
-            ).that(parents.distinct()).containsExactly(runnerStep.stepId)
+                    "Each must be one of the steps of the command that runs the subflow, $runnerSteps",
+            ).that(runnerSteps).containsAtLeastElementsIn(parents.toSet())
         }
     }
 
@@ -291,13 +314,17 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a parent is a step that is still open`() {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
-            val open = mutableSetOf<Int>()
+            // The steps that have started and not finished, each with the parent it named.
+            val open = mutableMapOf<Int, Int?>()
             for (event in execution.events) {
                 if (event is StepStarted) {
-                    checkParentIsOpen(execution.scenario, event, open)
-                    open += event.stepId
+                    checkParentIsOpen(execution.scenario, event, open.keys)
+                    open[event.stepId] = event.parentStepId
                 }
-                if (event is StepFinished) open -= event.stepId
+                if (event is StepFinished) {
+                    open -= event.stepId
+                    checkNoChildIsOpen(execution.scenario, event, open)
+                }
             }
         }
     }
@@ -309,12 +336,44 @@ abstract class FlowExecutorConformanceTest<Device> {
         ).that(open).contains(parent)
     }
 
-    /** The one step a command must have, as a command that holds other steps. */
-    private fun onlyStepOf(execution: Execution, command: CommandInfo, what: String): StepStarted {
-        val steps = execution.stepsStarted.filter { it.commandId == command.id }
-        assertWithMessage("${execution.scenario}: the number of steps of $what (${command.id}). It must have one step of its own")
-            .that(steps.size).isEqualTo(1)
-        return steps.single()
+    private fun checkNoChildIsOpen(scenario: ConformanceScenario, finished: StepFinished, open: Map<Int, Int?>) {
+        assertWithMessage(
+            "$scenario: step ${finished.stepId} finished. The steps that named it as their parent and had not finished by then",
+        ).that(open.filterValues { it == finished.stepId }.keys).isEmpty()
+    }
+
+    /**
+     * The step a step is inside, leaving out steps of its own command: one command may have several steps, and
+     * one of them may be the parent of another. Null when there is none, or when the parent the step names had
+     * not started.
+     *
+     * @param earlier the steps that started before this one, by id.
+     */
+    private fun parentOutsideItsCommand(step: StepStarted, earlier: Map<Int, StepStarted>): StepStarted? {
+        var parent = step.parentStepId?.let { earlier[it] }
+        // A parent started before its child, so the way up is no longer than the number of earlier steps.
+        repeat(earlier.size) {
+            val current = parent
+            if (current == null || current.commandId != step.commandId) return current
+            parent = current.parentStepId?.let { earlier[it] }
+        }
+        return null
+    }
+
+    /** For every step of an execution, the id of [parentOutsideItsCommand], or null. */
+    private fun parentsOutsideTheirCommand(execution: Execution): Map<StepStarted, Int?> {
+        val earlier = mutableMapOf<Int, StepStarted>()
+        return execution.stepsStarted.associateWith { step ->
+            parentOutsideItsCommand(step, earlier)?.stepId.also { earlier[step.stepId] = step }
+        }
+    }
+
+    /** The ids of the steps of a command that holds other steps. It must have at least one. */
+    private fun stepsOf(execution: Execution, command: CommandInfo, what: String): Set<Int> {
+        val steps = execution.stepsStarted.filter { it.commandId == command.id }.map { it.stepId }.toSet()
+        assertWithMessage("${execution.scenario}: the steps of $what (${command.id}). It must have at least one step of its own")
+            .that(steps).isNotEmpty()
+        return steps
     }
 
     /** One execution of a scenario's flow: what the listener saw, and what `execute` returned or threw. */
@@ -448,7 +507,8 @@ abstract class FlowExecutorConformanceTest<Device> {
         listOf(command) + command.subcommands.flatMap { commandsIn(it) } + command.subflow?.let { commandsIn(it) }.orEmpty()
 
     private fun writeFlow(scenario: ConformanceScenario, flow: ScenarioFlow): FlowFile {
-        val root = newDirectory("workspace")
+        // A real path, so an executor that resolves symbolic links and one that does not report the same files.
+        val root = newDirectory("workspace").toRealPath()
         for ((relativePath, text) in flow.files) {
             val file = root.resolve(relativePath)
             Files.createDirectories(file.parent)

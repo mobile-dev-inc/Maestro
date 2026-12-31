@@ -19,7 +19,7 @@ class ScriptedHarness(fault: Fault) : ConformanceHarness<FakeDevice> {
         ConformanceScenario.SubflowUsedTwice -> ScenarioFlow(
             files = mapOf(
                 "flow.script" to "run shared/sub.script\nrun shared/sub.script\n",
-                "shared/sub.script" to "pass\npass\n",
+                "shared/sub.script" to "pass\nloop 2 pass\n",
             ),
             main = "flow.script",
         )

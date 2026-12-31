@@ -52,9 +52,15 @@ class ConformanceSuiteCatchesFaultsTest {
      */
     private val testsThatMustFail: Map<Fault, Set<String>> = mapOf(
         Fault.DropsStepFinished to setOf("steps pair up"),
-        // The parent test fails too: when every step has the same id, a step inside a loop that finishes also
-        // closes the id its parent has.
-        Fault.RepeatsStepIds to setOf("step ids increase", "steps pair up", "a parent is a step that is still open"),
+        // Three parent tests fail too. When every step has the same id, a step inside a loop that finishes also
+        // closes the id its parent has, and a step's parent cannot be told from the step itself.
+        Fault.RepeatsStepIds to setOf(
+            "step ids increase",
+            "steps pair up",
+            "a parent is a step that is still open",
+            PARENT_FROM_ID,
+            LOOP_PARENT,
+        ),
         Fault.SkipsFlowFinishedWhenInvalid to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.SkipsFlowFinishedOnCancel to setOf("flow finished always fires", "flow finished fires after a cancel"),
         Fault.ListenerThrowDecidesVerdict to setOf("a throwing listener does not change the verdict"),
@@ -70,21 +76,23 @@ class ConformanceSuiteCatchesFaultsTest {
             "flow finished always fires",
         ),
         Fault.SwallowsCancellation to setOf("execute rethrows a cancellation"),
-        // The two parent tests fail too. They find the steps of the loop and of the commands that run a
-        // subflow by command id, and no step carries those ids.
+        // Three parent tests fail too. They find the steps of the loop and of the commands that run a subflow
+        // by command id, and no step carries those ids. The ids steps do carry are not command ids at all.
         Fault.CountsCommandIds to setOf(
             "command ids match between readFlow and execute",
             "a loop gives one step per pass with the command's id",
             "a subflow used twice gives two sets of command ids",
             LOOP_PARENT,
             SUBFLOW_PARENT,
+            PARENT_FROM_ID,
         ),
-        // The subflow's parent test fails too: the two uses share ids, so the steps found for one use include
-        // the other's, which have the other use's parent.
+        // Two parent tests fail too: the two uses share ids, so the steps found for one use include the
+        // other's, which have the other use's parent, and the shared ids are not command ids.
         Fault.SharesSubflowIds to setOf(
             "a subflow used twice gives two sets of command ids",
             "command ids match between readFlow and execute",
             SUBFLOW_PARENT,
+            PARENT_FROM_ID,
         ),
         Fault.DropsEventsWhenCancelled to setOf(
             "steps pair up",
@@ -96,9 +104,9 @@ class ConformanceSuiteCatchesFaultsTest {
             "flow finished always fires",
             "a throwing listener does not change the verdict",
         ),
-        // The subflow's parent test fails too: the two commands that run the subflow carry each other's ids, so
-        // the step found for one use is the parent of the other use's steps.
-        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute", SUBFLOW_PARENT),
+        // Two parent tests fail too: the two commands that run the subflow carry each other's ids, so the step
+        // found for one use is the parent of the other use's steps.
+        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute", SUBFLOW_PARENT, PARENT_FROM_ID),
         Fault.ReportsTopLevelFile to setOf("command ids match between readFlow and execute"),
         Fault.SendsFlowFinishedTwice to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.ReturnsDifferentResult to setOf("flow finished always fires"),
@@ -110,11 +118,21 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.DecreasingStepIds to setOf("step ids increase"),
         Fault.StepIdsStartAtOne to setOf("step ids increase"),
         Fault.SkipsAStepId to setOf("step ids increase"),
-        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute"),
-        Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT),
-        Fault.ContainersHaveNoStep to setOf(LOOP_PARENT, SUBFLOW_PARENT),
-        Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open"),
-        Fault.ParentAlreadyFinished to setOf("a top-level step has no parent", "a parent is a step that is still open"),
+        // A parent test fails too: a step inside a subflow carries an id under the true place of the command that
+        // runs the subflow, and that command's step carries its neighbour's id.
+        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID),
+        Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
+        Fault.ContainersHaveNoStep to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
+        Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open", PARENT_FROM_ID),
+        Fault.ParentAlreadyFinished to setOf("a top-level step has no parent", "a parent is a step that is still open", PARENT_FROM_ID),
+        Fault.ParentIsOutermostOpenStep to setOf(PARENT_FROM_ID),
+        // Nothing fails, and nothing should. One command may have several steps, so a loop may have a step per
+        // pass besides its own, and the steps of that pass may have it as their parent.
+        Fault.LoopHasAStepPerPass to emptySet(),
+        Fault.ParentFinishesBeforeChild to setOf("a parent is a step that is still open"),
+        Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel"),
+        Fault.InvalidFlowHasNoDiagnostics to setOf("a flow that does not load still finishes"),
+        Fault.InvalidFlowHasWrongFailure to setOf("a flow that does not load still finishes"),
     )
 
     @Test
@@ -136,10 +154,11 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 15
+        const val RULE_TESTS = 16
 
-        const val LOOP_PARENT = "a loop has one step, which is the parent of the steps inside it"
-        const val SUBFLOW_PARENT = "a command that runs a subflow has one step, which is the parent of the subflow's steps"
+        const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
+        const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val SUBFLOW_PARENT = "a command that runs a subflow has a step, which is the parent of the subflow's steps"
     }
 
     /** The outcome of running [FaultyExecutorConformanceSuite]: the tests that ran, and the failed ones' messages. */

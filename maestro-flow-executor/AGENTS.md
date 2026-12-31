@@ -20,8 +20,7 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 - `FlowExecutor<Device>` has two methods. `readFlow` describes a flow without executing it and needs no device. `execute` executes a flow on a device and returns a `FlowExecutionResult`.
 - `FlowListener` receives the five events of an execution: `FlowStarted`, `StepStarted`, `StepFinished`, `OutputWritten` and `FlowFinished`.
 - `FailureCodes` and `OutputKinds` are the lists of strings that failures and output files are named by, shared by every executor.
-
-- A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and `FlowInfo.commandAt` resolves one.
+- A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and gives a command's parent, and `FlowInfo.commandAt` resolves one.
 
 The KDoc on each type says what an executor must do with it. `FlowFile.id` is an extension property, so it needs its own import: `import maestro.flowexecutor.contract.id`.
 
@@ -55,10 +54,12 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 |---|---|
 | `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
 | `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute |
-| `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has one step of its own, which is the parent of the three steps inside |
-| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has one step of its own, which is the parent of that use's subflow steps |
+| `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has at least one step of its own, and each of the three steps inside has one of those as its parent |
+| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has at least one step of its own, and each of that use's subflow steps has one of those as its parent |
 | `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it |
 | `DoesNotLoad` | A flow the executor cannot load, such as one with a command that does not exist |
+
+A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason.
 
 Before it checks a rule, the suite checks that the flow did what its scenario asks: the three passing scenarios must end with the verdict `Passed`, `SecondStepFails` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. A flow that does not is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
 
@@ -81,32 +82,47 @@ The suite's listener suspends before it records each event, as a listener that w
 | Command ids match | `command ids match between readFlow and execute` | Every command `readFlow` gives has an id that `commandAt` resolves to that same command. Every command id on a `StepStarted` resolves to a command in what `readFlow` gives, and the step's file and start line are that command's. `readFlow` gives the same ids each time |
 | | `a loop gives one step per pass with the command's id` | The command inside a loop of three passes has three steps, all with its command id |
 | | `a subflow used twice gives two sets of command ids` | The two uses of one subflow file have different command ids, and the execution reports steps for both |
-| Steps nest under their parents | `a loop has one step, which is the parent of the steps inside it` | The loop command has exactly one step, and each of the three steps of the command inside it names that step as its parent |
-| | `a command that runs a subflow has one step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has exactly one step, and each step of the subflow's own commands for that use names it as its parent |
+| Steps nest under their parents | `a step's parent is a step of the command its command is inside` | In every scenario that loads, each step's parent is read off its command id (`CommandIds.parentOf`). A step of a command inside another command, or inside a subflow, names a step of that command, or of the command that runs the subflow. A step of a top-level command has no parent. One command may have several steps, and one of them may be the parent of another: such a parent is looked through |
+| | `a loop has a step, which is the parent of the steps inside it` | The loop command has at least one step, and each of the three steps of the command inside it names one of them as its parent |
+| | `a command that runs a subflow has a step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has at least one step, and each step of the subflow's own commands for that use names one of them as its parent |
 | | `a top-level step has no parent` | Every step of a flow of plain top-level commands has a null parent |
-| | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished |
+| | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished, and a step does not finish while a step that named it as parent is still open |
 
 Two things follow from how these are checked:
 
 - **Every step's command id must be one `readFlow` reports.** A step for a command that is not written in the file fails the suite. Such a command gets no command id and no step.
-- **A step's file is compared with its command's as a normalized absolute path.** The two have to name the file the same way.
+- **A step's file is compared with its command's as a normalized absolute path.** The suite's workspace root is a real path, with no symbolic link in it, so an executor that resolves links and one that does not report the same paths.
 
 ### What the suite does not check
 
 An executor has to cover these in its own tests:
 
 - That every event carries the flow id.
-- `FlowStarted`: that it fires for a flow that loads, and what it carries.
+- `FlowStarted`: that it fires for a flow that loads, that no step is sent before it, and what it carries.
 - Outputs: `OutputWritten` events, their kinds, and the result's list of outputs.
 - Which failure gives which verdict, and the failure codes.
 - That `StepStarted.description` has values filled in.
 - Step outcomes, and that `StepFinished.failure` agrees with the outcome.
 - Hooks: that a hook gets no step of its own, and which parent a hook's commands have. No scenario has hooks.
 - The step and the parent of a retry, and of a command with inline commands. No scenario has one.
+- That `readFlow` and `execute` share no state. The suite uses one executor for both.
+- Commands an executor inserts that the flow does not contain. The suite sees one only if a harness's flow makes the executor insert it.
 - What the other listeners receive after one listener throws.
 - `lines` and the other options.
 - `readFlow` beyond command ids, files and lines: names, tags, the list of files, warnings.
 
 ### How the suite itself is tested
 
-`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. An assertion added to the suite gets a new way of breaking the executor there first, so the assertion has been seen failing.
+`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. One version is not broken: it gives a loop a step per pass, which the contract allows, and no test may fail for it.
+
+Every test has been seen failing for at least one broken version. Not every assertion inside a test has. These have no broken version of their own yet:
+
+- `steps pair up`: a `StepFinished` with no earlier `StepStarted`, and a step that finishes twice.
+- `flow finished fires after a cancel`: a `Cancelled` verdict with a failure of another class.
+- `a flow that does not load still finishes`: a verdict other than `Failed`.
+- `execute rethrows a cancellation`: an exception that is not a `CancellationException`.
+- `a subflow used twice gives two sets of command ids`: a count of subflow uses other than two, a use with no command ids, and steps reported for the first use only.
+- The loop and subflow parent tests: a count of loops or subflow uses other than expected.
+- The 30-second limits, and a scenario flow whose main file is missing.
+
+A new assertion gets a broken version there first, so it is seen failing before it is relied on.

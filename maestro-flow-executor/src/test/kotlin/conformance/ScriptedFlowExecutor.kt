@@ -141,6 +141,27 @@ enum class Fault {
 
     /** Gives each top-level step after the first the step before it as its parent, which has finished by then. */
     ParentAlreadyFinished,
+
+    /** Gives each step inside a loop or a subflow the outermost open step as its parent, however deep it is. */
+    ParentIsOutermostOpenStep,
+
+    /**
+     * Gives a loop one more step per pass, under the loop's own step and with the loop's command id, and makes
+     * it the parent of that pass's steps. This is not a fault: one command may have several steps.
+     */
+    LoopHasAStepPerPass,
+
+    /** Sends the `StepFinished` of the last step inside a loop or a subflow after its parent's. */
+    ParentFinishesBeforeChild,
+
+    /** Sends an `OutputWritten` after `FlowFinished`. */
+    SendsEventAfterFlowFinished,
+
+    /** Gives the `FlowInvalid` of a flow that does not load no diagnostics. */
+    InvalidFlowHasNoDiagnostics,
+
+    /** Reports a flow that does not load with an `ExpectationFailed`. */
+    InvalidFlowHasWrongFailure,
 }
 
 /**
@@ -181,17 +202,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         val script = try {
             ScriptLoader(flowFile, fault, swapsIds = fault == Fault.SwapsCommandInfoIds).load()
         } catch (invalid: InvalidFlowException) {
-            val failure = FlowInvalid(
-                code = FailureCodes.FLOW_INVALID,
-                message = "The flow does not load: ${invalid.diagnostics.first().message}",
-                diagnostics = invalid.diagnostics,
-            )
-            if (fault == Fault.StartsInvalidFlow) {
-                run.emit(FlowStarted(run.flowId, name = "", tags = emptyList(), appId = options.appId, startedAt = Instant.now()))
-            }
-            val result = run.finish(failure, sendFlowFinished = fault != Fault.SkipsFlowFinishedWhenInvalid)
-            if (fault == Fault.ThrowsWhenInvalid) throw invalid
-            return result
+            return finishInvalid(run, invalid, options)
         }
 
         run.emit(FlowStarted(run.flowId, script.name, tags = emptyList(), appId = options.appId, startedAt = Instant.now()))
@@ -212,6 +223,22 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         val result = run.finish(failure, sendFlowFinished = true)
         if (fault == Fault.ThrowsOnFailure && failure != null) error("The flow failed: ${failure.message}")
         if (fault == Fault.ThrowsAfterPassing && failure == null) error("The flow passed")
+        return result
+    }
+
+    /** Reports a flow that does not load: a `Failed` result with the diagnostics, and no `FlowStarted`. */
+    private suspend fun finishInvalid(run: ScriptRun, invalid: InvalidFlowException, options: FlowOptions): FlowExecutionResult {
+        val message = "The flow does not load: ${invalid.diagnostics.first().message}"
+        val failure = when (fault) {
+            Fault.InvalidFlowHasWrongFailure -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = message)
+            Fault.InvalidFlowHasNoDiagnostics -> FlowInvalid(code = FailureCodes.FLOW_INVALID, message = message)
+            else -> FlowInvalid(code = FailureCodes.FLOW_INVALID, message = message, diagnostics = invalid.diagnostics)
+        }
+        if (fault == Fault.StartsInvalidFlow) {
+            run.emit(FlowStarted(run.flowId, name = "", tags = emptyList(), appId = options.appId, startedAt = Instant.now()))
+        }
+        val result = run.finish(failure, sendFlowFinished = fault != Fault.SkipsFlowFinishedWhenInvalid)
+        if (fault == Fault.ThrowsWhenInvalid) throw invalid
         return result
     }
 }
@@ -341,6 +368,8 @@ private class ScriptRun(
     private var stepCount = 0
     private var commandCount = 0
     private var lastTopLevelStepId: Int? = null
+    private val openSteps = ArrayDeque<Int>()
+    private var heldBack: StepFinished? = null
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
@@ -386,6 +415,9 @@ private class ScriptRun(
             val flowFinished = FlowFinished(flowId, result, finishedAt = Instant.now())
             emit(flowFinished, afterCancel)
             if (fault == Fault.SendsFlowFinishedTwice) emit(flowFinished, afterCancel)
+            if (fault == Fault.SendsEventAfterFlowFinished) {
+                emit(OutputWritten(flowId, stepId = null, kind = OutputKinds.STEP_RECORD, path = Paths.get("steps.json")), afterCancel)
+            }
         }
         if (fault == Fault.ReturnsDifferentResult) {
             return result.copy(outputs = listOf(Output(stepId = null, kind = OutputKinds.STEP_RECORD, path = Paths.get("steps.json"))))
@@ -416,21 +448,41 @@ private class ScriptRun(
 
     private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
         val holdsSteps = command.action == Action.Loop || command.action == Action.Run
-        if (fault == Fault.ContainersHaveNoStep && holdsSteps) return perform(command, parentStepId)
+        if (fault == Fault.ContainersHaveNoStep && holdsSteps) return perform(command, commandId, parentStepId)
         val stepId = nextStepId()
         val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
         val parent = reportedParent(stepId, parentStepId)
+        heldBack?.let { emit(it) }
+        heldBack = null
         emit(StepStarted(flowId, stepId, parent, commandId, command.name, command.text, file, command.line, Instant.now()))
+        openSteps.addLast(stepId)
         val failure = try {
-            perform(command, if (fault == Fault.NestedStepsHaveNoParent) null else stepId)
+            perform(command, commandId, if (fault == Fault.NestedStepsHaveNoParent) null else stepId)
         } catch (cancellation: CancellationException) {
             val cancelled = Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
             if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, cancelled), afterCancel = true)
             throw cancellation
+        } finally {
+            openSteps.removeLast()
         }
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
-        if (!dropped) emit(stepFinished(stepId, failure))
+        if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
         return failure
+    }
+
+    /** Sends a `StepFinished`. The fault holds a nested step's back until the next one has been sent. */
+    private suspend fun emitStepFinished(event: StepFinished, nested: Boolean) {
+        val held = heldBack
+        when {
+            fault != Fault.ParentFinishesBeforeChild -> emit(event)
+            held != null -> {
+                heldBack = null
+                emit(event)
+                emit(held)
+            }
+            nested -> heldBack = event
+            else -> emit(event)
+        }
     }
 
     private fun nextStepId(): Int {
@@ -445,20 +497,28 @@ private class ScriptRun(
     }
 
     private fun reportedParent(stepId: Int, parentStepId: Int?): Int? = when {
+        fault == Fault.ParentIsOutermostOpenStep && parentStepId != null -> openSteps.first()
         fault == Fault.ParentNotYetStarted && parentStepId != null -> stepId
         fault == Fault.ParentAlreadyFinished && parentStepId == null -> lastTopLevelStepId.also { lastTopLevelStepId = stepId }
         else -> parentStepId
     }
 
     /** Does what the command says. [stepId] is the parent of the steps the command holds, if it holds any. */
-    private suspend fun perform(command: ScriptCommand, stepId: Int?): Failure? = when (command.action) {
+    private suspend fun perform(command: ScriptCommand, commandId: String, stepId: Int?): Failure? = when (command.action) {
         Action.Pass -> null
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
         Action.Wait -> {
             device.waitUntilCancelled()
             null
         }
-        Action.Loop -> (1..command.passes).firstNotNullOfOrNull { runAll(command.subcommands, parentStepId = stepId) }
+        Action.Loop -> (1..command.passes).firstNotNullOfOrNull {
+            if (fault == Fault.LoopHasAStepPerPass && command.passes > 1) {
+                // One more step of the loop command for this pass, which runs the commands inside once.
+                runStep(command.copy(passes = 1), commandId, parentStepId = stepId)
+            } else {
+                runAll(command.subcommands, parentStepId = stepId)
+            }
+        }
         Action.Run -> runAll(command.subflow?.commands.orEmpty(), parentStepId = stepId)
     }
 

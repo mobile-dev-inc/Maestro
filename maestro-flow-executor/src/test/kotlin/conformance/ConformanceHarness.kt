@@ -24,6 +24,9 @@ interface ConformanceHarness<Device> {
 /**
  * The flows the suite executes. Each harness writes each one in its executor's flow format. A "top-level
  * command" is a command in the flow's own list of commands, not one in a hook, a loop or a subflow.
+ *
+ * A flow may nest deeper than its scenario asks, such as a loop inside the subflow. The suite checks the
+ * parent of every step in every scenario, however deep, so deeper flows check more.
  */
 enum class ConformanceScenario {
     /** At least two top-level commands, none of which holds other commands. Every step passes and has no parent. */
@@ -37,15 +40,17 @@ enum class ConformanceScenario {
 
     /**
      * One top-level command, a loop, with one command inside it, which executes three times. Every step
-     * passes. The loop command has one step of its own, and the three steps of the command inside it have
-     * that step as their parent. `readFlow` gives the command inside as the loop's one subcommand.
+     * passes. The loop command has at least one step of its own, and each of the three steps of the command
+     * inside it has one of those as its parent. `readFlow` gives the command inside as the loop's one
+     * subcommand.
      */
     LoopOfThreePasses,
 
     /**
      * Two top-level commands that each run the same subflow file. The subflow has at least one command. Every
-     * step passes. Each of the two commands has one step of its own, which is the parent of the steps of the
-     * subflow's commands for that use. `readFlow` gives each of the two commands the subflow.
+     * step passes. Each of the two commands has at least one step of its own, and each step of the subflow's
+     * commands for that use has one of those as its parent. `readFlow` gives each of the two commands the
+     * subflow.
      */
     SubflowUsedTwice,
 
