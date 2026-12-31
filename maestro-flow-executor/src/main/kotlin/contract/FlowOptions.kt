@@ -1,5 +1,6 @@
 package maestro.flowexecutor.contract
 
+import java.net.URI
 import java.nio.file.Path
 
 /**
@@ -15,6 +16,9 @@ import java.nio.file.Path
  * captured, whatever this is set to.
  * @property recordScreen whether to record the screen during the execution.
  * @property captureDeviceLogs whether to capture the device's logs during the execution.
+ * @property scriptHttpProxy the proxy an executor sends every request a script makes with `http` through,
+ * named by the URI's scheme, host and port, for example `http://proxy.example.com:8080`. Null means the
+ * requests go out directly. It applies to script requests only, not to how the executor talks to the device.
  */
 data class FlowOptions(
     val env: Map<String, String>,
@@ -24,4 +28,5 @@ data class FlowOptions(
     val screenshotEveryStep: Boolean = false,
     val recordScreen: Boolean = false,
     val captureDeviceLogs: Boolean = false,
+    val scriptHttpProxy: URI? = null,
 )
