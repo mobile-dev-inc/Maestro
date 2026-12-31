@@ -11,6 +11,9 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 | `src/main/kotlin/contract/` | The contract: `FlowExecutor`, `FlowListener`, the types and events they carry, `FailureCodes` and `OutputKinds` |
 | `src/test/kotlin/contract/` | The contract's own unit tests, and the golden-file test for the event schema |
 | `src/test/kotlin/conformance/` | The conformance suite, the executor that proves it, and each executor's conformance test |
+| `src/test/kotlin/architecture/` | `ImportRulesTest`, which holds the module's import rules |
+
+**The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`) and itself.** Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
 
 ## The contract
 
