@@ -18,7 +18,8 @@ import java.nio.file.Path
  * @property path the flow's absolute path. Relative references in the flow resolve from here. It is a real
  * path on disk, because an executor may read subflows and scripts by path.
  * @property workspaceRoot the root of the workspace the flow belongs to. References in the flow must land
- * inside it.
+ * inside it. An executor compares by real path: it resolves both the root and the reference through
+ * symbolic links before it compares them, so a link inside the workspace that points outside it is rejected.
  * @property text when null, the executor reads the file at [path]. When set, the executor uses this text in
  * place of the file's.
  */
