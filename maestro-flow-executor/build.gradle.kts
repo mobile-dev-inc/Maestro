@@ -46,5 +46,5 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 tasks.named<Test>("test") {
     useJUnitPlatform()
     // The import rules test reads the source files, so a change to one must rerun the tests.
-    inputs.dir("src/main/kotlin").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main").withPathSensitivity(PathSensitivity.RELATIVE)
 }

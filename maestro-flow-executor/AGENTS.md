@@ -15,6 +15,8 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 
 **The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`) and itself.** Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
 
+Two more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. And the main sources hold no Java file, which the rules would not read.
+
 ## The contract
 
 - `FlowExecutor<Device>` has two methods. `readFlow` describes a flow without executing it and needs no device. `execute` executes a flow on a device and returns a `FlowExecutionResult`.

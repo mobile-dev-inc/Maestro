@@ -12,8 +12,9 @@ import kotlin.io.path.readLines
  * The module's import rules. The packages in this module compile together, so the compiler does not keep
  * them apart. These tests do.
  *
- * Each rule names a folder under `src/main/kotlin` and what its files may import. A rule for a new package
- * is one more test that calls [assertImportsOnly].
+ * Each import rule names a folder under `src/main/kotlin` and what its files may import. A rule for a new
+ * package is one more test that calls [assertImportsOnly]. Two more tests keep those rules honest: every
+ * file's package matches its folder, and there are no Java files.
  *
  * The tests read the `import` lines of the source files. A name written out in full in the code, without an
  * import, is not seen.
@@ -23,6 +24,37 @@ class ImportRulesTest {
     @Test
     fun `contract imports only the standard library and itself`() {
         assertImportsOnly(folder = "contract", allowed = listOf("kotlin.", "java.", "$ROOT_PACKAGE.contract."))
+    }
+
+    /**
+     * A file's package is the module's root package plus its folder. Without this, a file in another folder
+     * could declare itself part of `contract`, use the contract's internals and be used there, with no import
+     * for the rules above to see.
+     */
+    @Test
+    fun `a main source file declares the package its folder says`() {
+        val files = kotlinFilesIn(MAIN_SOURCES)
+        assertWithMessage("The Kotlin files found in $MAIN_SOURCES").that(files).isNotEmpty()
+
+        val misplaced = files.mapNotNull { file ->
+            val folder = MAIN_SOURCES.relativize(file).parent?.joinToString(".")
+            val expected = listOfNotNull(ROOT_PACKAGE, folder).joinToString(".")
+            val declared = packageOf(file)
+            if (declared == expected) null else "${MAIN_SOURCES.relativize(file)} declares package $declared, not $expected"
+        }
+
+        assertWithMessage("Files whose package is not $ROOT_PACKAGE plus their folder").that(misplaced).isEmpty()
+    }
+
+    /** The rules read Kotlin files only, so a Java file would escape all of them. */
+    @Test
+    fun `the main sources hold no Java file`() {
+        val main = MAIN_SOURCES.parent
+        val javaFiles = Files.walk(main).use { paths -> paths.filter {
+            it.extension == "java"
+        }.map { "${main.relativize(it)}" }.sorted().toList() }
+
+        assertWithMessage("Java files under $main").that(javaFiles).isEmpty()
     }
 
     /**
@@ -54,6 +86,10 @@ class ImportRulesTest {
     private fun importsOf(file: Path): List<String> =
         file.readLines().mapNotNull { line -> IMPORT.matchEntire(line.trim())?.groupValues?.get(1) }
 
+    /** The package a file declares, or null if it declares none. */
+    private fun packageOf(file: Path): String? =
+        file.readLines().firstNotNullOfOrNull { line -> PACKAGE.matchEntire(line.trim())?.groupValues?.get(1) }
+
     private companion object {
         const val ROOT_PACKAGE = "maestro.flowexecutor"
 
@@ -61,5 +97,7 @@ class ImportRulesTest {
         val MAIN_SOURCES: Path = Paths.get("src/main/kotlin")
 
         val IMPORT = Regex("""import\s+([^\s;]+).*""")
+
+        val PACKAGE = Regex("""package\s+([^\s;]+).*""")
     }
 }
