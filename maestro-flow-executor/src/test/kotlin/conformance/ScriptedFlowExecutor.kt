@@ -7,6 +7,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds
+import maestro.flowexecutor.contract.CommandIds.FlowList
 import maestro.flowexecutor.contract.CommandInfo
 import maestro.flowexecutor.contract.Diagnostic
 import maestro.flowexecutor.contract.ExpectationFailed
@@ -28,7 +29,6 @@ import maestro.flowexecutor.contract.Output
 import maestro.flowexecutor.contract.OutputKinds
 import maestro.flowexecutor.contract.OutputWritten
 import maestro.flowexecutor.contract.StepFinished
-import maestro.flowexecutor.contract.StepIds
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
@@ -73,10 +73,10 @@ enum class Fault {
     /** Returns the `Cancelled` result after a cancel instead of rethrowing the cancellation. */
     SwallowsCancellation,
 
-    /** Reports command ids from a counter in `execute`, so they are not the ids `readFlow` gives. */
+    /** Reports command ids from a counter in `execute`, so they point at no command `readFlow` gives. */
     CountsCommandIds,
 
-    /** Makes a subflow's command ids from its file and index only, so two uses of one subflow share ids. */
+    /** Makes a subflow's command ids from its file and index only, so two uses of one subflow share ids that point nowhere. */
     SharesSubflowIds,
 
     /**
@@ -115,8 +115,20 @@ enum class Fault {
     /** Gives different command ids on every second call of `readFlow`. */
     UnstableReadFlowIds,
 
-    /** Gives step ids whose sequence numbers go down. */
+    /** Gives step ids that go down. */
     DecreasingStepIds,
+
+    /** Gives the first step the id 1. */
+    StepIdsStartAtOne,
+
+    /** Leaves out the step id 1, so the ids are 0, 2, 3 and so on. */
+    SkipsAStepId,
+
+    /**
+     * Gives each top-level command the id of the command after it, in `readFlow` and in `execute` alike, so
+     * each id points at a different command.
+     */
+    SwapsCommandInfoIds,
 }
 
 /**
@@ -143,7 +155,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     override fun readFlow(flowFile: FlowFile): FlowInfo {
         readCount += 1
         val differs = fault == Fault.UnstableReadFlowIds && readCount % 2 == 0
-        return ScriptLoader(flowFile, fault, topParentId = if (differs) "again" else null).load().toFlowInfo()
+        return ScriptLoader(flowFile, fault, swapsIds = differs || fault == Fault.SwapsCommandInfoIds).load().toFlowInfo()
     }
 
     override suspend fun execute(
@@ -155,7 +167,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         listenerErrors.clear()
         val run = ScriptRun(flowFile, device, listeners, fault, listenerErrors)
         val script = try {
-            ScriptLoader(flowFile, fault).load()
+            ScriptLoader(flowFile, fault, swapsIds = fault == Fault.SwapsCommandInfoIds).load()
         } catch (invalid: InvalidFlowException) {
             val failure = FlowInvalid(
                 code = FailureCodes.FLOW_INVALID,
@@ -210,14 +222,14 @@ private class Script(val file: Path, val commands: List<ScriptCommand>, val file
     )
 }
 
-private class ScriptCommand(
+private data class ScriptCommand(
     val id: String,
     val action: Action,
     val text: String,
     val file: Path,
     val line: Int,
     val passes: Int = 1,
-    val children: List<ScriptCommand> = emptyList(),
+    val subcommands: List<ScriptCommand> = emptyList(),
     val subflow: Script? = null,
 ) {
     val name: String get() = action.name.lowercase()
@@ -229,36 +241,47 @@ private class ScriptCommand(
         file = file,
         startLine = line,
         endLine = line,
-        children = children.map { it.toCommandInfo() },
+        subcommands = subcommands.map { it.toCommandInfo() },
         subflow = subflow?.toFlowInfo(),
     )
 }
 
 /** Loads a script and its subflows. It collects every problem it finds, then throws them together. */
-private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fault, private val topParentId: String? = null) {
+private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fault, private val swapsIds: Boolean) {
 
     private val root = flowFile.workspaceRoot.normalize()
     private val diagnostics = mutableListOf<Diagnostic>()
 
     fun load(): Script {
         val top = flowFile.path.normalize()
-        val script = loadFile(top, flowFile.text, parentId = topParentId, referencedAt = top to 1, open = emptyList())
+        val script = loadFile(top, flowFile.text, runFlowId = null, referencedAt = top to 1, open = emptyList())
         if (script == null || diagnostics.isNotEmpty()) throw InvalidFlowException(diagnostics.toList())
-        return script
+        if (!swapsIds) return script
+        val commands = script.commands
+        return Script(script.file, commands.mapIndexed { index, command -> command.copy(id = commands[(index + 1) % commands.size].id) }, script.files)
     }
 
-    private fun loadFile(file: Path, givenText: String?, parentId: String?, referencedAt: Pair<Path, Int>, open: List<Path>): Script? {
+    /** The id of a command of a flow, or of the subflow that the command with the id [runFlowId] runs. */
+    private fun idOf(index: Int, file: Path, runFlowId: String?): String = when {
+        runFlowId == null -> CommandIds.inFlow(FlowList.Commands, index)
+        // The fault places a subflow's commands under the subflow's file, which is the same for every command
+        // that runs it.
+        fault == Fault.SharesSubflowIds -> "/${root.relativize(file).joinToString("/")}/${FlowList.Commands.field}/$index"
+        else -> CommandIds.inSubflow(runFlowId, FlowList.Commands, index)
+    }
+
+    private fun loadFile(file: Path, givenText: String?, runFlowId: String?, referencedAt: Pair<Path, Int>, open: List<Path>): Script? {
         val text = givenText ?: read(file, referencedAt, open) ?: return null
         val lines = text.lines().mapIndexed { index, line -> index + 1 to line.trim() }.filter { it.second.isNotEmpty() }
         val commands = lines.mapIndexedNotNull { index, (line, commandText) ->
-            parse(commandText, CommandIds.of(CommandIds.Section.Commands, index, parentId), file, line, open + file)
+            parse(commandText, idOf(index, file, runFlowId), file, line, open + file)
         }
         val subflowFiles = commands.flatMap { it.subflowFiles() }.distinct()
         return Script(file, commands, files = subflowFiles)
     }
 
     private fun ScriptCommand.subflowFiles(): List<Path> =
-        children.flatMap { it.subflowFiles() } + (subflow?.let { listOf(it.file) + it.files } ?: emptyList())
+        subcommands.flatMap { it.subflowFiles() } + (subflow?.let { listOf(it.file) + it.files } ?: emptyList())
 
     private fun read(file: Path, referencedAt: Pair<Path, Int>, open: List<Path>): String? {
         val problem = when {
@@ -278,15 +301,12 @@ private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fa
             text == "fail" -> ScriptCommand(id, Action.Fail, text, file, line)
             text == "wait" -> ScriptCommand(id, Action.Wait, text, file, line)
             words[0] == "loop" && words.size == 3 && words[1].toIntOrNull() != null -> {
-                val child = parse(words[2], CommandIds.of(CommandIds.Section.Children, 0, id), file, line, open)
-                child?.let { ScriptCommand(id, Action.Loop, text, file, line, passes = words[1].toInt(), children = listOf(it)) }
+                val inside = parse(words[2], CommandIds.subcommand(id, 0), file, line, open)
+                inside?.let { ScriptCommand(id, Action.Loop, text, file, line, passes = words[1].toInt(), subcommands = listOf(it)) }
             }
             words[0] == "run" && words.size == 2 -> {
                 val subflowFile = file.resolveSibling(words[1]).normalize()
-                // A subflow's commands are placed under the command that runs it. The fault places them under
-                // the subflow's file, which is the same for every command that runs it.
-                val parentId = if (fault == Fault.SharesSubflowIds) root.relativize(subflowFile).joinToString("/") else id
-                val subflow = loadFile(subflowFile, givenText = null, parentId, referencedAt = file to line, open)
+                val subflow = loadFile(subflowFile, givenText = null, runFlowId = id, referencedAt = file to line, open)
                 subflow?.let { ScriptCommand(id, Action.Run, text, file, line, subflow = it) }
             }
             else -> {
@@ -368,7 +388,7 @@ private class ScriptRun(
     }
 
     /** Executes commands in order and stops at the first failure, which it returns. */
-    suspend fun runAll(commands: List<ScriptCommand>, parentStepId: String?): Failure? {
+    suspend fun runAll(commands: List<ScriptCommand>, parentStepId: Int?): Failure? {
         for ((index, command) in commands.withIndex()) {
             coroutineContext.ensureActive()
             val reportedId = when (fault) {
@@ -381,12 +401,14 @@ private class ScriptRun(
         return null
     }
 
-    private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: String?): Failure? {
-        stepCount += 1
+    private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
+        val number = stepCount++
         val stepId = when (fault) {
-            Fault.RepeatsStepIds -> StepIds.of(1)
-            Fault.DecreasingStepIds -> StepIds.of(DESCENDING_FROM - stepCount)
-            else -> StepIds.of(stepCount)
+            Fault.RepeatsStepIds -> 0
+            Fault.DecreasingStepIds -> DESCENDING_FROM - number
+            Fault.StepIdsStartAtOne -> number + 1
+            Fault.SkipsAStepId -> if (number == 0) 0 else number + 1
+            else -> number
         }
         val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
         emit(StepStarted(flowId, stepId, parentStepId, commandId, command.name, command.text, file, command.line, Instant.now()))
@@ -402,14 +424,14 @@ private class ScriptRun(
         return failure
     }
 
-    private suspend fun perform(command: ScriptCommand, stepId: String): Failure? = when (command.action) {
+    private suspend fun perform(command: ScriptCommand, stepId: Int): Failure? = when (command.action) {
         Action.Pass -> null
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
         Action.Wait -> {
             device.waitUntilCancelled()
             null
         }
-        Action.Loop -> (1..command.passes).firstNotNullOfOrNull { runAll(command.children, parentStepId = stepId) }
+        Action.Loop -> (1..command.passes).firstNotNullOfOrNull { runAll(command.subcommands, parentStepId = stepId) }
         Action.Run -> runAll(command.subflow?.commands.orEmpty(), parentStepId = stepId)
     }
 
@@ -417,7 +439,7 @@ private class ScriptRun(
         const val DESCENDING_FROM = 1000
     }
 
-    private fun stepFinished(stepId: String, failure: Failure?) = StepFinished(
+    private fun stepFinished(stepId: Int, failure: Failure?) = StepFinished(
         flowId = flowId,
         stepId = stepId,
         outcome = if (failure == null) StepOutcome.Passed else StepOutcome.Failed(failure),

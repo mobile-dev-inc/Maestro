@@ -45,11 +45,12 @@ enum class Verdict {
 /**
  * One file an execution wrote.
  *
- * @property stepId the step the file belongs to, or null for a file that belongs to the whole execution.
+ * @property stepId the id of the step the file belongs to, or null for a file that belongs to the whole
+ * execution.
  * @property kind what the file is: one of [OutputKinds].
  * @property path where the file is.
  */
-data class Output(val stepId: String?, val kind: String, val path: Path)
+data class Output(val stepId: Int?, val kind: String, val path: Path)
 
 /**
  * The kinds of output file, as the strings [Output.kind] and [OutputWritten.kind] carry. This is the one

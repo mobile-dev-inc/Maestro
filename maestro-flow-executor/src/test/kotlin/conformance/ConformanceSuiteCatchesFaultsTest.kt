@@ -97,6 +97,9 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.ListenerThrowEscapes to setOf("a throwing listener does not change the verdict"),
         Fault.UnstableReadFlowIds to setOf("command ids match between readFlow and execute"),
         Fault.DecreasingStepIds to setOf("step ids increase"),
+        Fault.StepIdsStartAtOne to setOf("step ids increase"),
+        Fault.SkipsAStepId to setOf("step ids increase"),
+        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute"),
     )
 
     @Test

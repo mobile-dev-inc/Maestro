@@ -45,12 +45,16 @@ data class FlowStarted(
  * The event carries the command's file and line, so a listener that only sees events does not have to call
  * [FlowExecutor.readFlow].
  *
- * @property stepId the step's id. It includes a sequence number that increases through the execution.
- * [StepIds] builds ids of that form.
- * @property parentStepId the step this one executes inside, such as a loop's step. Null for a top-level step.
+ * @property stepId the step's id. The first step of an execution has the id 0, and each step after it has
+ * the id of the step before plus one. A step id is unique within one execution only.
+ * @property parentStepId the id of the step this one executes inside. Null for a top-level step. A command
+ * that holds other commands, such as a loop, a retry or a command that runs a subflow file, gets one step of
+ * its own, and that step is the parent of the steps inside it. A hook is a list, not a command, so it gets
+ * no step: a command of a top-level hook has a null parent, and a command of a subflow's hook has the step
+ * of the command that runs the subflow as its parent.
  * @property commandId the id of the command this step is an occurrence of, equal to [CommandInfo.id] for
- * that command. One command can have many steps: a loop gives one step per pass, and an executor may give
- * several steps to one command for other reasons.
+ * that command. One command can have many steps: a command inside a loop gets one step per pass, and an
+ * executor may give several steps to one command for other reasons.
  * @property name the command's name, such as `tapOn`.
  * @property description the command described with values filled in. If evaluating it fails, this is the
  * description as written, and the step's [StepFinished] follows at once.
@@ -60,8 +64,8 @@ data class FlowStarted(
  */
 data class StepStarted(
     override val flowId: String,
-    val stepId: String,
-    val parentStepId: String?,
+    val stepId: Int,
+    val parentStepId: Int?,
     val commandId: String,
     val name: String,
     val description: String,
@@ -85,7 +89,7 @@ data class StepStarted(
  */
 data class StepFinished(
     override val flowId: String,
-    val stepId: String,
+    val stepId: Int,
     val outcome: StepOutcome,
     val failure: Failure?,
     val consoleOutput: List<String>,
@@ -95,13 +99,14 @@ data class StepFinished(
 /**
  * The executor wrote a file. It may come at any point before [FlowFinished].
  *
- * @property stepId the step the file belongs to, or null for a file that belongs to the whole execution.
+ * @property stepId the id of the step the file belongs to, or null for a file that belongs to the whole
+ * execution.
  * @property kind what the file is: one of [OutputKinds].
  * @property path where the file is.
  */
 data class OutputWritten(
     override val flowId: String,
-    val stepId: String?,
+    val stepId: Int?,
     val kind: String,
     val path: Path,
 ) : FlowEvent

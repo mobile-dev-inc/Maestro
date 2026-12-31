@@ -12,6 +12,9 @@ import java.nio.file.Path
  *
  * A subflow is also described by a `FlowInfo`, with its own name and hooks (see [CommandInfo.subflow]).
  *
+ * The names of [onFlowStart], [commands] and [onFlowComplete] are written in command ids, as are the names
+ * of [CommandInfo.subcommands] and [CommandInfo.subflow]. Renaming one changes every id that passes through it.
+ *
  * The flow's `env` is not here, because no caller needs it from a read.
  *
  * @property name the flow's name. It falls back to the file name without its extension.
@@ -40,17 +43,19 @@ data class FlowInfo(
 /**
  * One command as written in a flow.
  *
- * @property id the command's id. It is the same in [FlowExecutor.readFlow] and in the [StepStarted] events
- * of [FlowExecutor.execute] for the same file text, and the two calls share no state. So an id says where
- * the command is, instead of counting commands in the order they were loaded. A subflow used twice gives
- * two sets of commands at the same file and line, so "where" is the path of positions from the top-level
- * flow down through each subflow. [CommandIds] builds ids of that form.
+ * @property id the command's id: a JSON Pointer (RFC 6901) from the top-level [FlowInfo] that
+ * [FlowExecutor.readFlow] returned to this command, such as `/commands/1/subflow/commands/0`. The format is
+ * part of the contract: see [CommandIds], which builds ids, and [commandAt], which resolves one. The id is
+ * the same in [FlowExecutor.readFlow] and in the [StepStarted] events of [FlowExecutor.execute] for the
+ * same file text, and the two calls share no state. Ids count written commands only. A command an executor
+ * inserts that the flow does not contain gets no command id and no step, so it does not change the ids of
+ * the commands after it.
  * @property name the command's name, such as `tapOn`.
  * @property description the command described as written, with nothing evaluated.
  * @property file the file the command is written in.
  * @property startLine the command's first line in [file].
  * @property endLine the command's last line in [file].
- * @property children the commands written inside this one, such as the body of a loop or a retry, or the
+ * @property subcommands the commands written inside this one, such as the body of a loop or a retry, or the
  * inline commands of a command that runs them as a group.
  * @property subflow set only for a command that runs another flow file. It describes that file.
  */
@@ -61,6 +66,6 @@ data class CommandInfo(
     val file: Path,
     val startLine: Int,
     val endLine: Int,
-    val children: List<CommandInfo>,
+    val subcommands: List<CommandInfo>,
     val subflow: FlowInfo?,
 )

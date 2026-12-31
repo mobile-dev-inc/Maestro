@@ -25,9 +25,9 @@ import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.contract.OutputWritten
 import maestro.flowexecutor.contract.StepFinished
-import maestro.flowexecutor.contract.StepIds
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.contract.commandAt
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.fail
 import org.junit.jupiter.api.io.TempDir
@@ -69,8 +69,8 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `steps pair up`() {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
-            val started = mutableSetOf<String>()
-            val finished = mutableSetOf<String>()
+            val started = mutableSetOf<Int>()
+            val finished = mutableSetOf<Int>()
             for (event in execution.events) {
                 if (event is StepStarted) {
                     assertWithMessage("${execution.scenario}: step id ${event.stepId} starts twice")
@@ -91,9 +91,9 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `step ids increase`() {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
-            val sequence = execution.stepsStarted.map { StepIds.sequenceOf(it.stepId) }
-            assertWithMessage("${execution.scenario}: the sequence numbers of the step ids, in the order the steps started")
-                .that(sequence).isInStrictOrder()
+            val ids = execution.stepsStarted.map { it.stepId }
+            assertWithMessage("${execution.scenario}: the step ids, in the order the steps started. They must be 0, 1, 2 and so on")
+                .that(ids).containsExactlyElementsIn(ids.indices).inOrder()
         }
     }
 
@@ -186,19 +186,24 @@ abstract class FlowExecutorConformanceTest<Device> {
         )
         for (execution in scenarios.map { execute(it) }) {
             val scenario = execution.scenario
-            val commands = commandsIn(harness.executor.readFlow(execution.flowFile))
-            val ids = commands.map { it.id }
+            val flow = harness.executor.readFlow(execution.flowFile)
+            val commands = commandsIn(flow)
 
             assertWithMessage("$scenario: the command ids of a second readFlow, against those of the first")
-                .that(commandIds(harness.executor.readFlow(execution.flowFile))).containsExactlyElementsIn(ids).inOrder()
-            assertWithMessage("$scenario: the command ids readFlow gives").that(ids).containsNoDuplicates()
-            assertWithMessage("$scenario: the command ids execute reported, which readFlow must give too")
-                .that(ids).containsAtLeastElementsIn(execution.stepsStarted.map { it.commandId }.distinct())
+                .that(commandIds(harness.executor.readFlow(execution.flowFile)))
+                .containsExactlyElementsIn(commands.map { it.id }).inOrder()
+            for (command in commands) {
+                val pointsAt = flow.commandAt(command.id)
+                assertWithMessage(
+                    "$scenario: readFlow gives the command at ${command.place} the id ${command.id}, " +
+                        "which points at ${pointsAt?.let { "the command at ${it.place}" } ?: "no command"}. Whether it points at the command itself",
+                ).that(pointsAt === command).isTrue()
+            }
 
-            val commandsById = commands.associateBy { it.id }
             for (step in execution.stepsStarted) {
-                val command = commandsById.getValue(step.commandId)
-                val carries = "$scenario: ${step.stepId} carries the command id ${step.commandId}."
+                val carries = "$scenario: step ${step.stepId} carries the command id ${step.commandId}."
+                val command = flow.commandAt(step.commandId)
+                    ?: fail("$carries It points at no command in what readFlow gives")
                 assertWithMessage("$carries The step's start line, against that command's in readFlow")
                     .that(step.startLine).isEqualTo(command.startLine)
                 assertWithMessage("$carries The step's file, against that command's in readFlow")
@@ -356,12 +361,15 @@ abstract class FlowExecutorConformanceTest<Device> {
     /** Every command id in a flow, in the order written: hooks, commands, and what is inside each command. */
     private fun commandIds(flow: FlowInfo): List<String> = commandsIn(flow).map { it.id }
 
+    /** Where a command is written, for a failure message. */
+    private val CommandInfo.place: String get() = "${file.fileName}:$startLine"
+
     /** Every command in a flow, in the order written: hooks, commands, and what is inside each command. */
     private fun commandsIn(flow: FlowInfo): List<CommandInfo> =
         (flow.onFlowStart + flow.commands + flow.onFlowComplete).flatMap { commandsIn(it) }
 
     private fun commandsIn(command: CommandInfo): List<CommandInfo> =
-        listOf(command) + command.children.flatMap { commandsIn(it) } + command.subflow?.let { commandsIn(it) }.orEmpty()
+        listOf(command) + command.subcommands.flatMap { commandsIn(it) } + command.subflow?.let { commandsIn(it) }.orEmpty()
 
     private fun writeFlow(scenario: ConformanceScenario, flow: ScenarioFlow): FlowFile {
         val root = newDirectory("workspace")

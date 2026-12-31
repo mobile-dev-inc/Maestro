@@ -11,9 +11,11 @@ package maestro.flowexecutor.contract
  * - **Every event carries the flow id.**
  * - **Steps pair up.** Every [StepStarted] is followed by exactly one [StepFinished] with the same step id,
  *   including after a cancel.
- * - **Step ids increase.** A step id includes a sequence number that increases through the execution.
- * - **One command, many steps.** A loop gives one step per pass. An executor may also give several steps to
- *   one command for other reasons, all with that command's id.
+ * - **Step ids increase.** The first step has the id 0, and each step after it has the next number.
+ * - **Steps nest.** A step that executes inside another names it as its parent (see
+ *   [StepStarted.parentStepId]).
+ * - **One command, many steps.** A command inside a loop gets one step per pass. An executor may also give
+ *   several steps to one command for other reasons, all with that command's id.
  * - **Outputs arrive before the end.** An [OutputWritten] may come at any point before [FlowFinished]. The
  *   result's outputs is the complete list.
  * - **[FlowFinished] always fires,** including after a cancel and for a flow that does not load. For a flow

@@ -13,6 +13,9 @@ import kotlin.reflect.full.primaryConstructor
 /**
  * Pins the event schema: the five events and every type they carry. The schema is rendered as text by
  * reflection and compared to a golden file, so a change to it is a deliberate edit of that file.
+ *
+ * `FlowInfo` and `CommandInfo` are pinned with it. No event carries them, but every `StepStarted` carries a
+ * command id, and a command id is made of their field names.
  */
 class FlowEventSchemaTest {
 
@@ -92,10 +95,10 @@ class FlowEventSchemaTest {
         return if (type.isMarkedNullable) "$rendered?" else rendered
     }
 
-    /** Every contract class the events reach, starting from the events themselves. */
+    /** Every contract class the events reach, and every one `FlowInfo` and `CommandInfo` reach. */
     private fun schemaClasses(): Set<KClass<*>> {
         val reached = linkedSetOf<KClass<*>>()
-        val pending = ArrayDeque<KClass<*>>(FlowEvent::class.sealedSubclasses)
+        val pending = ArrayDeque<KClass<*>>(FlowEvent::class.sealedSubclasses + FlowInfo::class + CommandInfo::class)
         while (pending.isNotEmpty()) {
             val type = pending.removeFirst()
             if (type.isContractType() && reached.add(type)) {

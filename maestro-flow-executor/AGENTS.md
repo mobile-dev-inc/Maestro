@@ -21,11 +21,13 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 - `FlowListener` receives the five events of an execution: `FlowStarted`, `StepStarted`, `StepFinished`, `OutputWritten` and `FlowFinished`.
 - `FailureCodes` and `OutputKinds` are the lists of strings that failures and output files are named by, shared by every executor.
 
+- A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and `FlowInfo.commandAt` resolves one.
+
 The KDoc on each type says what an executor must do with it. `FlowFile.id` is an extension property, so it needs its own import: `import maestro.flowexecutor.contract.id`.
 
 ## The event schema
 
-The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`, which should be increased with every such change. The build does not check that: the test's failure message asks for it, and the version is the first line of the golden file, so a reviewer sees whether it moved.
+The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`, which should be increased with every such change. The build does not check that: the test's failure message asks for it, and the version is the first line of the golden file, so a reviewer sees whether it moved.
 
 ## The conformance suite
 
@@ -68,21 +70,20 @@ The suite's listener suspends before it records each event, as a listener that w
 | Rule | Test | What it checks |
 |---|---|---|
 | Steps pair up | `steps pair up` | Every `StepStarted` is followed by exactly one `StepFinished` with the same step id, in every scenario, including the cancelled one |
-| Step ids increase | `step ids increase` | The sequence numbers of the step ids increase in the order the steps start |
+| Step ids increase | `step ids increase` | The step ids are 0, 1, 2 and so on, in the order the steps start, with no gap and no repeat |
 | `FlowFinished` always fires | `flow finished always fires` | Every execution sends exactly one `FlowFinished`, as its last event. It carries the result `execute` returns |
 | | `flow finished fires after a cancel` | A cancelled execution ends with a `FlowFinished` whose verdict is `Cancelled` and whose failure is a `Cancelled` |
 | | `a flow that does not load still finishes` | A flow that does not load sends no `FlowStarted` and one `FlowFinished`. Its verdict is `Failed` and its failure is a `FlowInvalid` with diagnostics |
 | A throwing listener does not change the verdict | `a throwing listener does not change the verdict` | With a listener that throws from every method, `execute` does not throw and the verdict is the same |
 | `execute` throws only a cancellation | `execute returns a result unless it is cancelled` | `execute` returns, and does not throw, in every scenario but the cancelled one |
 | | `execute rethrows a cancellation` | A cancelled `execute` throws the `CancellationException` |
-| Command ids match | `command ids match between readFlow and execute` | Every command id on a `StepStarted` is one `readFlow` gives, and the step's file and start line are that command's. `readFlow` gives the same ids each time, and each id once |
+| Command ids match | `command ids match between readFlow and execute` | Every command `readFlow` gives has an id that `commandAt` resolves to that same command. Every command id on a `StepStarted` resolves to a command in what `readFlow` gives, and the step's file and start line are that command's. `readFlow` gives the same ids each time |
 | | `a loop gives one step per pass with the command's id` | The command inside a loop of three passes has three steps, all with its command id |
 | | `a subflow used twice gives two sets of command ids` | The two uses of one subflow file have different command ids, and the execution reports steps for both |
 
-Three things follow from how these are checked:
+Two things follow from how these are checked:
 
-- **Step ids must be ones `StepIds` makes.** The suite reads their sequence numbers with `StepIds.sequenceOf`.
-- **Every step's command id must be one `readFlow` reports.** A step for a command that is not written in the file fails the suite. Command ids can otherwise have any form; `CommandIds` builds ones that follow the rules.
+- **Every step's command id must be one `readFlow` reports.** A step for a command that is not written in the file fails the suite. Such a command gets no command id and no step.
 - **A step's file is compared with its command's as a normalized absolute path.** The two have to name the file the same way.
 
 ### What the suite does not check
