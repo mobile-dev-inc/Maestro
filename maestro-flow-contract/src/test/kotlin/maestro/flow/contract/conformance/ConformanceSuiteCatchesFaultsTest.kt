@@ -24,7 +24,7 @@ class ConformanceSuiteCatchesFaultsTest {
     fun `the suite fails the tests for the rule a fault breaks, and only those`(fault: Fault) {
         val run = runSuite(fault)
 
-        assertThat(run.failures.keys).containsExactlyElementsIn(testsThatMustFail(fault))
+        assertThat(run.failures.keys).containsExactlyElementsIn(testsThatMustFail.getValue(fault))
     }
 
     @Test
@@ -46,30 +46,73 @@ class ConformanceSuiteCatchesFaultsTest {
         }
     }
 
-    private fun testsThatMustFail(fault: Fault): Set<String> = when (fault) {
-        Fault.None -> emptySet()
-        Fault.DropsStepFinished -> setOf("steps pair up")
-        Fault.RepeatsStepIds -> setOf("step ids increase", "steps pair up")
-        Fault.SkipsFlowFinishedWhenInvalid -> setOf("flow finished always fires", "a flow that does not load still finishes")
-        Fault.SkipsFlowFinishedOnCancel -> setOf("flow finished always fires", "flow finished fires after a cancel")
-        Fault.ListenerThrowDecidesVerdict -> setOf("a throwing listener does not change the verdict")
-        // The listener rule's test fails too. It executes the flow whose second step fails with a throwing
-        // listener and requires that execute does not throw. This executor throws for that flow whoever is
-        // listening, and the test cannot tell whose fault a throw is. No other test fails: each takes the
-        // verdict from FlowFinished when execute throws, and FlowFinished still fires here.
-        Fault.ThrowsOnFailure -> setOf(
-            "execute returns a result for a failed execution",
+    /**
+     * The tests that fail for each fault, by name. A fault that is not here fails its case, so adding a fault
+     * means deciding what it must break.
+     */
+    private val testsThatMustFail: Map<Fault, Set<String>> = mapOf(
+        Fault.DropsStepFinished to setOf("steps pair up"),
+        Fault.RepeatsStepIds to setOf("step ids increase", "steps pair up"),
+        Fault.SkipsFlowFinishedWhenInvalid to setOf("flow finished always fires", "a flow that does not load still finishes"),
+        Fault.SkipsFlowFinishedOnCancel to setOf("flow finished always fires", "flow finished fires after a cancel"),
+        Fault.ListenerThrowDecidesVerdict to setOf("a throwing listener does not change the verdict"),
+        // Two more tests fail than the one for the rule. The listener rule's test executes the flow whose
+        // second step fails with a throwing listener and requires that execute does not throw. This executor
+        // throws for that flow whoever is listening, and the test cannot tell whose fault a throw is. And
+        // FlowFinished must carry the result execute returns, which cannot be checked when execute returns
+        // none. No other test fails: each takes the verdict from FlowFinished when execute throws, and
+        // FlowFinished still fires here. The same goes for the two faults below that throw after FlowFinished.
+        Fault.ThrowsOnFailure to setOf(
+            "execute returns a result unless it is cancelled",
             "a throwing listener does not change the verdict",
-        )
-        Fault.SwallowsCancellation -> setOf("execute rethrows a cancellation")
-        Fault.CountsCommandIds -> setOf(
+            "flow finished always fires",
+        ),
+        Fault.SwallowsCancellation to setOf("execute rethrows a cancellation"),
+        Fault.CountsCommandIds to setOf(
             "command ids match between readFlow and execute",
             "a loop gives one step per pass with the command's id",
             "a subflow used twice gives two sets of command ids",
-        )
-        Fault.SharesSubflowIds -> setOf(
+        ),
+        Fault.SharesSubflowIds to setOf(
             "a subflow used twice gives two sets of command ids",
             "command ids match between readFlow and execute",
+        ),
+        Fault.DropsEventsWhenCancelled to setOf(
+            "steps pair up",
+            "flow finished always fires",
+            "flow finished fires after a cancel",
+        ),
+        Fault.ThrowsAfterPassing to setOf(
+            "execute returns a result unless it is cancelled",
+            "flow finished always fires",
+            "a throwing listener does not change the verdict",
+        ),
+        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute"),
+        Fault.ReportsTopLevelFile to setOf("command ids match between readFlow and execute"),
+        Fault.SendsFlowFinishedTwice to setOf("flow finished always fires", "a flow that does not load still finishes"),
+        Fault.ReturnsDifferentResult to setOf("flow finished always fires"),
+        Fault.CancelReportsFailed to setOf("flow finished fires after a cancel"),
+        Fault.StartsInvalidFlow to setOf("a flow that does not load still finishes"),
+        Fault.ThrowsWhenInvalid to setOf("execute returns a result unless it is cancelled", "flow finished always fires"),
+        Fault.ListenerThrowEscapes to setOf("a throwing listener does not change the verdict"),
+        Fault.UnstableReadFlowIds to setOf("command ids match between readFlow and execute"),
+        Fault.DecreasingStepIds to setOf("step ids increase"),
+    )
+
+    @Test
+    fun `a cancel scenario that ends by itself is reported as the scenario's, with what execute threw`() {
+        val cancelTest = "execute rethrows a cancellation"
+
+        val returned = runSuite(Fault.None, mistakenScenario = ConformanceScenario.WaitsUntilCancelled)
+        assertThat(returned.failures[cancelTest]).startsWith(
+            "Scenario `WaitsUntilCancelled`: the harness's flow must wait in its first step until the suite cancels it, " +
+                "but the execution ended by itself with the verdict Failed",
+        )
+
+        val threw = runSuite(Fault.ThrowsWhenInvalid, mistakenScenario = ConformanceScenario.WaitsUntilCancelled)
+        assertThat(threw.failures[cancelTest]).startsWith(
+            "Scenario `WaitsUntilCancelled`: the execution ended before the suite cancelled it, " +
+                "because execute threw maestro.flow.contract.InvalidFlowException",
         )
     }
 

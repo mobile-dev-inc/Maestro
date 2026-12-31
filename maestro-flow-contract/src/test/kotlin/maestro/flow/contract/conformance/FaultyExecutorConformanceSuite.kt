@@ -14,8 +14,12 @@ class FaultyExecutorConformanceSuite : FlowExecutorConformanceTest<FakeDevice>()
         val scripted = ScriptedHarness(Fault.valueOf(System.getProperty(FAULT_PROPERTY)))
         val mistaken = System.getProperty(MISTAKEN_SCENARIO_PROPERTY)?.let { ConformanceScenario.valueOf(it) }
         return object : ConformanceHarness<FakeDevice> by scripted {
-            override fun flow(scenario: ConformanceScenario): ScenarioFlow =
-                scripted.flow(if (scenario == mistaken) ConformanceScenario.Passes else scenario)
+            override fun flow(scenario: ConformanceScenario): ScenarioFlow = when {
+                scenario != mistaken -> scripted.flow(scenario)
+                // A flow that ends without starting a step, so the cancel scenario ends the same way every time.
+                scenario == ConformanceScenario.WaitsUntilCancelled -> scripted.flow(ConformanceScenario.DoesNotLoad)
+                else -> scripted.flow(ConformanceScenario.Passes)
+            }
         }
     }
 
@@ -23,7 +27,10 @@ class FaultyExecutorConformanceSuite : FlowExecutorConformanceTest<FakeDevice>()
         /** The name of the [Fault] the executor has. */
         const val FAULT_PROPERTY = "maestro.conformance.fault"
 
-        /** Optional. The name of a scenario for which the harness wrongly supplies the flow that passes. */
+        /**
+         * Optional. The name of a scenario for which the harness supplies the wrong flow: the one that does not
+         * load for the cancel scenario, and the one that passes for any other.
+         */
         const val MISTAKEN_SCENARIO_PROPERTY = "maestro.conformance.mistakenScenario"
     }
 }

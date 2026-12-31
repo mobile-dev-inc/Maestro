@@ -24,6 +24,8 @@ import maestro.flow.contract.FlowOptions
 import maestro.flow.contract.FlowStarted
 import maestro.flow.contract.InternalError
 import maestro.flow.contract.InvalidFlowException
+import maestro.flow.contract.Output
+import maestro.flow.contract.OutputKinds
 import maestro.flow.contract.OutputWritten
 import maestro.flow.contract.StepFinished
 import maestro.flow.contract.StepIds
@@ -33,6 +35,7 @@ import maestro.flow.contract.Verdict
 import maestro.flow.contract.id
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
@@ -75,6 +78,45 @@ enum class Fault {
 
     /** Makes a subflow's command ids from its file and index only, so two uses of one subflow share ids. */
     SharesSubflowIds,
+
+    /**
+     * Sends the `StepFinished` and `FlowFinished` that follow a cancel from the cancelled coroutine as it is,
+     * so a listener that suspends never receives them.
+     */
+    DropsEventsWhenCancelled,
+
+    /** Throws from `execute`, after `FlowFinished`, when the flow passes. */
+    ThrowsAfterPassing,
+
+    /** Reports, for each step, the id of the command next to its own, with its own file and line. */
+    PermutesCommandIds,
+
+    /** Reports every step as written in the top-level flow's file, also a step of a subflow. */
+    ReportsTopLevelFile,
+
+    /** Sends `FlowFinished` twice. */
+    SendsFlowFinishedTwice,
+
+    /** Returns a result that is not the one `FlowFinished` carried. */
+    ReturnsDifferentResult,
+
+    /** Reports a cancelled execution as `Failed`, with an `ExpectationFailed`. */
+    CancelReportsFailed,
+
+    /** Sends `FlowStarted` for a flow that does not load. */
+    StartsInvalidFlow,
+
+    /** Throws `InvalidFlowException` from `execute`, after `FlowFinished`, for a flow that does not load. */
+    ThrowsWhenInvalid,
+
+    /** Lets what a listener throws leave `execute`. */
+    ListenerThrowEscapes,
+
+    /** Gives different command ids on every second call of `readFlow`. */
+    UnstableReadFlowIds,
+
+    /** Gives step ids whose sequence numbers go down. */
+    DecreasingStepIds,
 }
 
 /**
@@ -96,7 +138,13 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     /** What listeners threw during the last execution. This is the executor's log of them. */
     val listenerErrors = mutableListOf<Exception>()
 
-    override fun readFlow(flowFile: FlowFile): FlowInfo = ScriptLoader(flowFile, fault).load().toFlowInfo()
+    private var readCount = 0
+
+    override fun readFlow(flowFile: FlowFile): FlowInfo {
+        readCount += 1
+        val differs = fault == Fault.UnstableReadFlowIds && readCount % 2 == 0
+        return ScriptLoader(flowFile, fault, topParentId = if (differs) "again" else null).load().toFlowInfo()
+    }
 
     override suspend fun execute(
         flowFile: FlowFile,
@@ -105,7 +153,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         listeners: List<FlowListener>,
     ): FlowExecutionResult {
         listenerErrors.clear()
-        val run = ScriptRun(flowFile.id, device, listeners, fault, listenerErrors)
+        val run = ScriptRun(flowFile, device, listeners, fault, listenerErrors)
         val script = try {
             ScriptLoader(flowFile, fault).load()
         } catch (invalid: InvalidFlowException) {
@@ -114,7 +162,12 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
                 message = "The flow does not load: ${invalid.diagnostics.first().message}",
                 diagnostics = invalid.diagnostics,
             )
-            return run.finish(failure, sendFlowFinished = fault != Fault.SkipsFlowFinishedWhenInvalid)
+            if (fault == Fault.StartsInvalidFlow) {
+                run.emit(FlowStarted(run.flowId, name = "", tags = emptyList(), appId = options.appId, startedAt = Instant.now()))
+            }
+            val result = run.finish(failure, sendFlowFinished = fault != Fault.SkipsFlowFinishedWhenInvalid)
+            if (fault == Fault.ThrowsWhenInvalid) throw invalid
+            return result
         }
 
         run.emit(FlowStarted(run.flowId, script.name, tags = emptyList(), appId = options.appId, startedAt = Instant.now()))
@@ -122,14 +175,19 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         val failure = try {
             run.runAll(commands, parentStepId = null)
         } catch (cancellation: CancellationException) {
-            val cancelled = Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
-            val result = run.finish(cancelled, sendFlowFinished = fault != Fault.SkipsFlowFinishedOnCancel)
+            val cancelled = if (fault == Fault.CancelReportsFailed) {
+                ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "The caller cancelled the execution")
+            } else {
+                Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
+            }
+            val result = run.finish(cancelled, sendFlowFinished = fault != Fault.SkipsFlowFinishedOnCancel, afterCancel = true)
             if (fault == Fault.SwallowsCancellation) return result
             throw cancellation
         }
 
         val result = run.finish(failure, sendFlowFinished = true)
         if (fault == Fault.ThrowsOnFailure && failure != null) error("The flow failed: ${failure.message}")
+        if (fault == Fault.ThrowsAfterPassing && failure == null) error("The flow passed")
         return result
     }
 }
@@ -177,14 +235,14 @@ private class ScriptCommand(
 }
 
 /** Loads a script and its subflows. It collects every problem it finds, then throws them together. */
-private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fault) {
+private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fault, private val topParentId: String? = null) {
 
     private val root = flowFile.workspaceRoot.normalize()
     private val diagnostics = mutableListOf<Diagnostic>()
 
     fun load(): Script {
         val top = flowFile.path.normalize()
-        val script = loadFile(top, flowFile.text, parentId = null, referencedAt = top to 1, open = emptyList())
+        val script = loadFile(top, flowFile.text, parentId = topParentId, referencedAt = top to 1, open = emptyList())
         if (script == null || diagnostics.isNotEmpty()) throw InvalidFlowException(diagnostics.toList())
         return script
     }
@@ -241,21 +299,30 @@ private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fa
 
 /** One execution of a script: the step counter, the listeners and the steps themselves. */
 private class ScriptRun(
-    val flowId: String,
+    private val flowFile: FlowFile,
     private val device: FakeDevice,
     private val listeners: List<FlowListener>,
     private val fault: Fault,
     private val listenerErrors: MutableList<Exception>,
 ) {
+    val flowId = flowFile.id
     private var stepCount = 0
     private var commandCount = 0
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
      * otherwise ignored. An event that has begun reaches every listener, even when the execution is being
-     * cancelled.
+     * cancelled, which is why the listeners are called where a cancel cannot interrupt them.
      */
-    suspend fun emit(event: FlowEvent) = withContext(NonCancellable) {
+    suspend fun emit(event: FlowEvent, afterCancel: Boolean = false) {
+        if (afterCancel && fault == Fault.DropsEventsWhenCancelled) {
+            deliver(event)
+        } else {
+            withContext(NonCancellable) { deliver(event) }
+        }
+    }
+
+    private suspend fun deliver(event: FlowEvent) {
         for (listener in listeners) {
             try {
                 when (event) {
@@ -266,13 +333,14 @@ private class ScriptRun(
                     is FlowFinished -> listener.onFlowFinished(event)
                 }
             } catch (thrown: Exception) {
+                if (fault == Fault.ListenerThrowEscapes) throw thrown
                 listenerErrors += thrown
             }
         }
     }
 
     /** Builds the result from the failure that ended the flow, if any, and sends `FlowFinished` with it. */
-    suspend fun finish(failure: Failure?, sendFlowFinished: Boolean): FlowExecutionResult {
+    suspend fun finish(failure: Failure?, sendFlowFinished: Boolean, afterCancel: Boolean = false): FlowExecutionResult {
         val result = when {
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
                 verdict = Verdict.Errored,
@@ -281,7 +349,14 @@ private class ScriptRun(
             )
             else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, outputs = emptyList())
         }
-        if (sendFlowFinished) emit(FlowFinished(flowId, result, finishedAt = Instant.now()))
+        if (sendFlowFinished) {
+            val flowFinished = FlowFinished(flowId, result, finishedAt = Instant.now())
+            emit(flowFinished, afterCancel)
+            if (fault == Fault.SendsFlowFinishedTwice) emit(flowFinished, afterCancel)
+        }
+        if (fault == Fault.ReturnsDifferentResult) {
+            return result.copy(outputs = listOf(Output(stepId = null, kind = OutputKinds.STEP_RECORD, path = Paths.get("steps.json"))))
+        }
         return result
     }
 
@@ -294,26 +369,32 @@ private class ScriptRun(
 
     /** Executes commands in order and stops at the first failure, which it returns. */
     suspend fun runAll(commands: List<ScriptCommand>, parentStepId: String?): Failure? {
-        for (command in commands) {
+        for ((index, command) in commands.withIndex()) {
             coroutineContext.ensureActive()
-            runStep(command, parentStepId)?.let { return it }
+            val reportedId = when (fault) {
+                Fault.CountsCommandIds -> (++commandCount).toString()
+                Fault.PermutesCommandIds -> commands[(index + 1) % commands.size].id
+                else -> command.id
+            }
+            runStep(command, reportedId, parentStepId)?.let { return it }
         }
         return null
     }
 
-    private suspend fun runStep(command: ScriptCommand, parentStepId: String?): Failure? {
+    private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: String?): Failure? {
         stepCount += 1
-        commandCount += 1
-        val stepId = if (fault == Fault.RepeatsStepIds) StepIds.of(1) else StepIds.of(stepCount)
-        val commandId = if (fault == Fault.CountsCommandIds) commandCount.toString() else command.id
-        emit(
-            StepStarted(flowId, stepId, parentStepId, commandId, command.name, command.text, command.file, command.line, Instant.now()),
-        )
+        val stepId = when (fault) {
+            Fault.RepeatsStepIds -> StepIds.of(1)
+            Fault.DecreasingStepIds -> StepIds.of(DESCENDING_FROM - stepCount)
+            else -> StepIds.of(stepCount)
+        }
+        val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
+        emit(StepStarted(flowId, stepId, parentStepId, commandId, command.name, command.text, file, command.line, Instant.now()))
         val failure = try {
             perform(command, stepId)
         } catch (cancellation: CancellationException) {
             val cancelled = Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
-            if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, cancelled))
+            if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, cancelled), afterCancel = true)
             throw cancellation
         }
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
@@ -330,6 +411,10 @@ private class ScriptRun(
         }
         Action.Loop -> (1..command.passes).firstNotNullOfOrNull { runAll(command.children, parentStepId = stepId) }
         Action.Run -> runAll(command.subflow?.commands.orEmpty(), parentStepId = stepId)
+    }
+
+    private companion object {
+        const val DESCENDING_FROM = 1000
     }
 
     private fun stepFinished(stepId: String, failure: Failure?) = StepFinished(

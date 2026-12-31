@@ -1,5 +1,6 @@
 package maestro.flow.contract.conformance
 
+import kotlinx.coroutines.yield
 import maestro.flow.contract.FlowEvent
 import maestro.flow.contract.FlowFinished
 import maestro.flow.contract.FlowListener
@@ -12,6 +13,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 /**
  * A listener that keeps every event it receives, in the order received. The conformance suite reads
  * executions through it, and an executor's own tests can use it too.
+ *
+ * Every method suspends before it records, as a listener that writes to a file or a socket would. A
+ * suspending call made from a cancelled coroutine is cancelled before it does anything, so an executor that
+ * sends its last events from the cancelled coroutine as it is loses them here.
  */
 class RecordingFlowListener : FlowListener {
 
@@ -21,23 +26,28 @@ class RecordingFlowListener : FlowListener {
     val events: List<FlowEvent>
         get() = recorded.toList()
 
-    override suspend fun onFlowStarted(event: FlowStarted) {
+    private suspend fun record(event: FlowEvent) {
+        yield()
         recorded += event
+    }
+
+    override suspend fun onFlowStarted(event: FlowStarted) {
+        record(event)
     }
 
     override suspend fun onStepStarted(event: StepStarted) {
-        recorded += event
+        record(event)
     }
 
     override suspend fun onStepFinished(event: StepFinished) {
-        recorded += event
+        record(event)
     }
 
     override suspend fun onOutputWritten(event: OutputWritten) {
-        recorded += event
+        record(event)
     }
 
     override suspend fun onFlowFinished(event: FlowFinished) {
-        recorded += event
+        record(event)
     }
 }

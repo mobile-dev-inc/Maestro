@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -48,8 +49,17 @@ import kotlin.time.Duration.Companion.seconds
  */
 abstract class FlowExecutorConformanceTest<Device> {
 
-    /** The executor under test and its flows. The suite calls this once per execution. */
+    /**
+     * The executor under test and its flows.
+     *
+     * The suite calls this once for each test instance, which with JUnit's default lifecycle is once per test.
+     * It then uses that one harness for everything the test does: several executions and `readFlow` calls,
+     * one after another and never two at once. So the executor has to work more than once, and each
+     * execution gets its own device from [ConformanceHarness.device].
+     */
     protected abstract fun harness(): ConformanceHarness<Device>
+
+    private val harness: ConformanceHarness<Device> by lazy { harness() }
 
     @field:TempDir
     protected lateinit var tempDir: Path
@@ -94,8 +104,14 @@ abstract class FlowExecutorConformanceTest<Device> {
                 .that(execution.flowsFinished).hasSize(1)
             assertWithMessage("${execution.scenario}: the last event")
                 .that(execution.events.last()).isInstanceOf(FlowFinished::class.java)
+            if (execution.scenario != ConformanceScenario.WaitsUntilCancelled) {
+                assertWithMessage(
+                    "${execution.scenario}: what execute threw. FlowFinished must carry the result execute returns, " +
+                        "and execute returned none",
+                ).that(execution.thrown).isNull()
+            }
             if (execution.result != null) {
-                assertWithMessage("${execution.scenario}: the result FlowFinished carries is the one execute returned")
+                assertWithMessage("${execution.scenario}: the result FlowFinished carries, against the one execute returned")
                     .that(execution.flowsFinished.single().result).isEqualTo(execution.result)
             }
         }
@@ -141,9 +157,10 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     @Test
-    fun `execute returns a result for a failed execution`() {
-        for (execution in listOf(ConformanceScenario.SecondStepFails, ConformanceScenario.DoesNotLoad).map { execute(it) }) {
-            assertWithMessage("${execution.scenario}: what execute threw for an execution that fails")
+    fun `execute returns a result unless it is cancelled`() {
+        val scenarios = ConformanceScenario.entries - ConformanceScenario.WaitsUntilCancelled
+        for (execution in scenarios.map { execute(it) }) {
+            assertWithMessage("${execution.scenario}: what execute threw for an execution that was not cancelled")
                 .that(execution.thrown).isNull()
             assertWithMessage("${execution.scenario}: the result execute returned").that(execution.result).isNotNull()
         }
@@ -168,14 +185,25 @@ abstract class FlowExecutorConformanceTest<Device> {
             ConformanceScenario.SubflowUsedTwice,
         )
         for (execution in scenarios.map { execute(it) }) {
-            val executor = harness().executor
-            val ids = commandIds(executor.readFlow(execution.flowFile))
+            val scenario = execution.scenario
+            val commands = commandsIn(harness.executor.readFlow(execution.flowFile))
+            val ids = commands.map { it.id }
 
-            assertWithMessage("${execution.scenario}: the command ids of a second readFlow, against those of the first")
-                .that(commandIds(executor.readFlow(execution.flowFile))).containsExactlyElementsIn(ids).inOrder()
-            assertWithMessage("${execution.scenario}: the command ids readFlow gives").that(ids).containsNoDuplicates()
-            assertWithMessage("${execution.scenario}: the command ids execute reported, which readFlow must give too")
+            assertWithMessage("$scenario: the command ids of a second readFlow, against those of the first")
+                .that(commandIds(harness.executor.readFlow(execution.flowFile))).containsExactlyElementsIn(ids).inOrder()
+            assertWithMessage("$scenario: the command ids readFlow gives").that(ids).containsNoDuplicates()
+            assertWithMessage("$scenario: the command ids execute reported, which readFlow must give too")
                 .that(ids).containsAtLeastElementsIn(execution.stepsStarted.map { it.commandId }.distinct())
+
+            val commandsById = commands.associateBy { it.id }
+            for (step in execution.stepsStarted) {
+                val command = commandsById.getValue(step.commandId)
+                val carries = "$scenario: ${step.stepId} carries the command id ${step.commandId}."
+                assertWithMessage("$carries The step's start line, against that command's in readFlow")
+                    .that(step.startLine).isEqualTo(command.startLine)
+                assertWithMessage("$carries The step's file, against that command's in readFlow")
+                    .that(step.file.toAbsolutePath().normalize()).isEqualTo(command.file.toAbsolutePath().normalize())
+            }
         }
     }
 
@@ -184,7 +212,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val execution = execute(ConformanceScenario.LoopOfThreePasses)
 
         val stepsPerCommand = execution.stepsStarted.groupingBy { it.commandId }.eachCount()
-        assertWithMessage("The number of steps each command id has. The command inside the loop must have three")
+        assertWithMessage("${execution.scenario}: the number of steps each command id has. The command inside the loop must have three")
             .that(stepsPerCommand.values).contains(LOOP_PASSES)
     }
 
@@ -192,16 +220,20 @@ abstract class FlowExecutorConformanceTest<Device> {
     fun `a subflow used twice gives two sets of command ids`() {
         val execution = execute(ConformanceScenario.SubflowUsedTwice)
 
-        val subflows = harness().executor.readFlow(execution.flowFile).commands.mapNotNull { it.subflow }
-        assertWithMessage("The top-level commands that run a subflow file").that(subflows).hasSize(2)
+        val scenario = execution.scenario
+        val subflows = harness.executor.readFlow(execution.flowFile).commands.mapNotNull { it.subflow }
+        assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
+            .that(subflows.size).isEqualTo(2)
         val (first, second) = subflows.map { commandIds(it).toSet() }
-        assertWithMessage("The command ids under the first use of the subflow").that(first).isNotEmpty()
-        assertWithMessage("The command ids under the second use of the subflow").that(second).isNotEmpty()
-        assertWithMessage("The command ids the two uses of the subflow share").that(first intersect second).isEmpty()
+        assertWithMessage("$scenario: the command ids under the first use of the subflow").that(first).isNotEmpty()
+        assertWithMessage("$scenario: the command ids under the second use of the subflow").that(second).isNotEmpty()
+        assertWithMessage("$scenario: the command ids the two uses of the subflow share").that(first intersect second).isEmpty()
 
         val executed = execution.stepsStarted.map { it.commandId }.toSet()
-        assertWithMessage("The steps reported for the first use of the subflow").that(executed intersect first).isNotEmpty()
-        assertWithMessage("The steps reported for the second use of the subflow").that(executed intersect second).isNotEmpty()
+        assertWithMessage("$scenario: the command ids of the steps reported for the first use of the subflow")
+            .that(executed intersect first).isNotEmpty()
+        assertWithMessage("$scenario: the command ids of the steps reported for the second use of the subflow")
+            .that(executed intersect second).isNotEmpty()
     }
 
     /** One execution of a scenario's flow: what the listener saw, and what `execute` returned or threw. */
@@ -224,49 +256,71 @@ abstract class FlowExecutorConformanceTest<Device> {
         run(scenario, withThrowingListener = false).also { checkScenario(it) }
 
     private fun run(scenario: ConformanceScenario, withThrowingListener: Boolean): Execution {
-        val harness = harness()
         val flowFile = writeFlow(scenario, harness.flow(scenario))
         val options = FlowOptions(env = emptyMap(), outputDir = newDirectory("output"))
         val recorder = RecordingFlowListener()
         val listeners = if (withThrowingListener) listOf(ThrowingListener, recorder) else listOf(recorder)
-        val call: suspend () -> FlowExecutionResult = {
-            harness.executor.execute(flowFile, harness.device(), options, listeners)
-        }
-        val outcome = if (scenario == ConformanceScenario.WaitsUntilCancelled) {
-            cancelDuringFirstStep(recorder, call)
-        } else {
-            runBlocking { runCatching { call() } }
-        }
-        return Execution(scenario, flowFile, recorder.events, outcome.getOrNull(), outcome.exceptionOrNull())
+        val ended =
+            runToEnd(scenario, recorder) { harness.executor.execute(flowFile, harness.device(), options, listeners) }
+        return Execution(scenario, flowFile, recorder.events, ended.getOrNull(), ended.exceptionOrNull())
     }
 
-    /** Starts the execution, waits for its first step to start, cancels it, and waits for it to end. */
-    private fun cancelDuringFirstStep(
+    /** How an execution ended, and whether the suite had cancelled it by then. */
+    private class Ended(val outcome: Result<FlowExecutionResult>, val afterCancel: Boolean)
+
+    /**
+     * Starts the execution and waits for it to end, for at most [WAIT_LIMIT]. In the cancel scenario it first
+     * waits for the first step to start, then cancels the execution.
+     */
+    private fun runToEnd(
+        scenario: ConformanceScenario,
         recorder: RecordingFlowListener,
         call: suspend () -> FlowExecutionResult,
     ): Result<FlowExecutionResult> = runBlocking {
-        // The execution is not a child of this runBlocking, so an executor that ignores the cancel fails the
-        // test after a bounded wait instead of hanging it.
+        // The execution is not a child of this runBlocking, so an executor that hangs or ignores a cancel fails
+        // the test after a bounded wait instead of hanging it.
         val scope = CoroutineScope(Dispatchers.Default)
-        val outcome = CompletableDeferred<Result<FlowExecutionResult>>()
-        val job = scope.launch { outcome.complete(runCatching { call() }) }
-
-        val firstStepStarted = withTimeoutOrNull(WAIT_LIMIT) {
-            while (recorder.events.none { it is StepStarted } && !outcome.isCompleted) delay(POLL_INTERVAL)
-        }
-        if (firstStepStarted == null) {
-            scope.cancel()
-            fail("$WAITS: no StepStarted arrived within $WAIT_LIMIT")
-        }
-        if (outcome.isCompleted) {
-            fail("$WAITS: the harness's flow must wait in its first step until the suite cancels it, but the execution ended by itself")
+        val ended = CompletableDeferred<Ended>()
+        val job = scope.launch {
+            val outcome = runCatching { call() }
+            ended.complete(Ended(outcome, afterCancel = !isActive))
         }
 
-        job.cancel()
+        val cancels = scenario == ConformanceScenario.WaitsUntilCancelled
+        if (cancels) {
+            val firstStepStarted = withTimeoutOrNull(WAIT_LIMIT) {
+                while (recorder.events.none { it is StepStarted } && !ended.isCompleted) delay(POLL_INTERVAL)
+            }
+            if (firstStepStarted == null) {
+                scope.cancel()
+                fail("${scenario.label}: no StepStarted arrived within $WAIT_LIMIT")
+            }
+            job.cancel()
+        }
         if (withTimeoutOrNull(WAIT_LIMIT) { job.join() } == null) {
-            fail("$WAITS: the execution did not end within $WAIT_LIMIT of being cancelled")
+            scope.cancel()
+            fail("${scenario.label}: the execution did not end within $WAIT_LIMIT" + if (cancels) " of being cancelled" else "")
         }
-        outcome.await()
+
+        val end = ended.await()
+        if (cancels && !end.afterCancel) failBecauseNothingWasCancelled(scenario, end.outcome)
+        end.outcome
+    }
+
+    /** The cancel scenario's execution ended before the suite cancelled it, so no rule about a cancel can be checked. */
+    private fun failBecauseNothingWasCancelled(scenario: ConformanceScenario, outcome: Result<FlowExecutionResult>): Nothing {
+        val thrown = outcome.exceptionOrNull()
+        if (thrown != null) {
+            fail(
+                "${scenario.label}: the execution ended before the suite cancelled it, because execute threw $thrown. " +
+                    "The harness's flow must wait in its first step until the suite cancels it, and execute must not throw",
+                thrown,
+            )
+        }
+        fail(
+            "${scenario.label}: the harness's flow must wait in its first step until the suite cancels it, " +
+                "but the execution ended by itself with the verdict ${outcome.getOrNull()?.verdict}",
+        )
     }
 
     private fun checkScenario(execution: Execution) {
@@ -278,12 +332,12 @@ abstract class FlowExecutorConformanceTest<Device> {
             -> checkVerdict(execution, Verdict.Passed, "pass")
             ConformanceScenario.SecondStepFails -> checkVerdict(execution, Verdict.Failed, "fail at its second step")
             ConformanceScenario.DoesNotLoad -> {
-                val readFailure = runCatching { harness().executor.readFlow(execution.flowFile) }.exceptionOrNull()
+                val readFailure = runCatching { harness.executor.readFlow(execution.flowFile) }.exceptionOrNull()
                 if (readFailure !is InvalidFlowException) {
                     fail("${scenario.label}: the harness's flow must not load, but readFlow did not throw InvalidFlowException")
                 }
             }
-            // The cancel itself checks this scenario: see cancelDuringFirstStep.
+            // The runner checks this scenario when it cancels: see runToEnd.
             ConformanceScenario.WaitsUntilCancelled -> Unit
         }
     }
@@ -300,11 +354,14 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     /** Every command id in a flow, in the order written: hooks, commands, and what is inside each command. */
-    private fun commandIds(flow: FlowInfo): List<String> =
-        (flow.onFlowStart + flow.commands + flow.onFlowComplete).flatMap { commandIds(it) }
+    private fun commandIds(flow: FlowInfo): List<String> = commandsIn(flow).map { it.id }
 
-    private fun commandIds(command: CommandInfo): List<String> =
-        listOf(command.id) + command.children.flatMap { commandIds(it) } + command.subflow?.let { commandIds(it) }.orEmpty()
+    /** Every command in a flow, in the order written: hooks, commands, and what is inside each command. */
+    private fun commandsIn(flow: FlowInfo): List<CommandInfo> =
+        (flow.onFlowStart + flow.commands + flow.onFlowComplete).flatMap { commandsIn(it) }
+
+    private fun commandsIn(command: CommandInfo): List<CommandInfo> =
+        listOf(command) + command.children.flatMap { commandsIn(it) } + command.subflow?.let { commandsIn(it) }.orEmpty()
 
     private fun writeFlow(scenario: ConformanceScenario, flow: ScenarioFlow): FlowFile {
         val root = newDirectory("workspace")
@@ -343,6 +400,5 @@ abstract class FlowExecutorConformanceTest<Device> {
         val WAIT_LIMIT = 30.seconds
         val POLL_INTERVAL = 10.milliseconds
         const val LOOP_PASSES = 3
-        val WAITS = "Scenario `${ConformanceScenario.WaitsUntilCancelled}`"
     }
 }

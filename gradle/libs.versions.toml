@@ -39,6 +39,8 @@ jansi = "3.30.6"
 compress4j = "5.1.0"
 jcodec = "0.2.5"
 junit = "5.10.2"
+# Goes with junit: JUnit Platform 1.x.y is released with JUnit Jupiter 5.x.y.
+junit-platform = "1.10.2"
 kotlin = "2.2.0"
 mcpSdk = "0.11.1"
 kotlinRetry = "2.0.1"
@@ -118,7 +120,7 @@ jcodec-awt = { module = "org.jcodec:jcodec-javase", version.ref = "jcodec" }
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params", version.ref = "junit" }
-junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version = "1.10.2" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
 kotlin-result = { module = "com.michael-bull.kotlin-result:kotlin-result", version.ref = "kotlinResult" }
 kotlin-retry = { module = "com.michael-bull.kotlin-retry:kotlin-retry", version.ref = "kotlinRetry" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }

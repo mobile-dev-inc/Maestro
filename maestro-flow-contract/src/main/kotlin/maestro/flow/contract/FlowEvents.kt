@@ -4,9 +4,12 @@ import java.nio.file.Path
 import java.time.Instant
 
 /**
- * The version of the event schema: the five events and every type they carry. It increases whenever the
- * schema changes. A test in this module compares the schema to a golden file, so a change that leaves the
- * version behind fails the build.
+ * The version of the event schema: the five events and every type they carry. It is meant to increase
+ * whenever the schema changes.
+ *
+ * A test in this module compares the schema to a golden file, so a change to the schema fails the build
+ * until the golden file is updated. Nothing checks that the version was increased as well. The test's failure
+ * message asks for it.
  */
 const val FLOW_EVENT_SCHEMA_VERSION = 1
 
