@@ -17,7 +17,7 @@ class FlowListenerTest {
         runBlocking {
             listener.onFlowStarted(FlowStarted("flow.yaml", "flow", emptyList(), null, now))
             listener.onStepStarted(
-                StepStarted("flow.yaml", 0, null, "commands.0", "tapOn", "Tap on Login", file, 1, now),
+                StepStarted("flow.yaml", 0, null, "/commands/0", "tapOn", "Tap on Login", file, 1, now),
             )
             listener.onStepFinished(
                 StepFinished("flow.yaml", 0, StepOutcome.Passed, null, emptyList(), now),

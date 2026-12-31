@@ -61,6 +61,42 @@ object CommandIds {
      */
     fun subcommand(parentId: String, index: Int): String = "$parentId/$SUBCOMMANDS/${checked(index)}"
 
+    /**
+     * The id of the command a command is inside: the command it is written inside, or for a command of a
+     * subflow, the command that runs the subflow. Null for a command of the top-level flow. During an
+     * execution this is the command whose step is the parent of the command's steps.
+     *
+     * It reads the id only, so it does not say whether a flow has a command there.
+     *
+     * @throws IllegalArgumentException when [id] does not have the form of a command id.
+     */
+    fun parentOf(id: String): String? {
+        val tokens = id.split("/").drop(1)
+        require(id.startsWith("/") && isFlowList(tokens.getOrNull(0)) && indexIn(tokens.getOrNull(1)) != null) {
+            "Not a command id: $id"
+        }
+        var parentLength = 0
+        var next = 2
+        while (next < tokens.size) {
+            val width = segmentWidth(tokens, next)
+            require(width > 0) { "Not a command id: $id" }
+            parentLength = next
+            next += width
+        }
+        return if (parentLength == 0) null else tokens.take(parentLength).joinToString("/", prefix = "/")
+    }
+
+    /** How many tokens the step from one command to a command inside it takes at [at], or 0 if there is no such step. */
+    private fun segmentWidth(tokens: List<String>, at: Int): Int = when {
+        tokens[at] == SUBCOMMANDS && indexIn(tokens.getOrNull(at + 1)) != null -> 2
+        tokens[at] == SUBFLOW && isFlowList(tokens.getOrNull(at + 1)) && indexIn(tokens.getOrNull(at + 2)) != null -> SUBFLOW_WIDTH
+        else -> 0
+    }
+
+    private fun isFlowList(token: String?): Boolean = FlowList.entries.any { it.field == token }
+
+    private const val SUBFLOW_WIDTH = 3
+
     private fun checked(index: Int): Int {
         require(index >= 0) { "A command's index cannot be negative, but was $index" }
         return index
@@ -74,25 +110,29 @@ object CommandIds {
  */
 fun FlowInfo.commandAt(id: String): CommandInfo? {
     if (!id.startsWith("/")) return null
-    return commandIn(this, id.substring(1).split("/"))
-}
-
-private fun commandIn(flow: FlowInfo, tokens: List<String>): CommandInfo? {
-    val list = when (tokens.getOrNull(0)) {
-        CommandIds.FlowList.OnFlowStart.field -> flow.onFlowStart
-        CommandIds.FlowList.Commands.field -> flow.commands
-        CommandIds.FlowList.OnFlowComplete.field -> flow.onFlowComplete
-        else -> return null
+    val tokens = id.split("/").drop(1)
+    var command: CommandInfo? = null
+    var next = 0
+    while (next < tokens.size) {
+        val current = command
+        // Where the next command is looked up: a list of this flow, of the current command's subflow, or the
+        // current command's subcommands. `at` is where the list's index is.
+        val (list, at) = when {
+            current == null -> commandList(this, tokens[next]) to next + 1
+            tokens[next] == CommandIds.SUBFLOW -> commandList(current.subflow, tokens.getOrNull(next + 1)) to next + 2
+            tokens[next] == CommandIds.SUBCOMMANDS -> current.subcommands to next + 1
+            else -> null to next
+        }
+        command = indexIn(tokens.getOrNull(at))?.let { list?.getOrNull(it) } ?: return null
+        next = at + 1
     }
-    val command = indexIn(tokens.getOrNull(1))?.let { list.getOrNull(it) } ?: return null
-    return commandFrom(command, tokens.drop(2))
+    return command
 }
 
-private fun commandFrom(command: CommandInfo, tokens: List<String>): CommandInfo? = when (tokens.firstOrNull()) {
-    null -> command
-    CommandIds.SUBFLOW -> command.subflow?.let { commandIn(it, tokens.drop(1)) }
-    CommandIds.SUBCOMMANDS ->
-        indexIn(tokens.getOrNull(1))?.let { command.subcommands.getOrNull(it) }?.let { commandFrom(it, tokens.drop(2)) }
+private fun commandList(flow: FlowInfo?, name: String?): List<CommandInfo>? = when (name) {
+    CommandIds.FlowList.OnFlowStart.field -> flow?.onFlowStart
+    CommandIds.FlowList.Commands.field -> flow?.commands
+    CommandIds.FlowList.OnFlowComplete.field -> flow?.onFlowComplete
     else -> null
 }
 

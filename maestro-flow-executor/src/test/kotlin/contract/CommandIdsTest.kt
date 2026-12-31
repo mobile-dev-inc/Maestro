@@ -82,6 +82,49 @@ class CommandIdsTest {
         }
     }
 
+    @Test
+    fun `a very deep id resolves without running out of stack`() {
+        val depth = 20_000
+        val innermost = command("innermost")
+        val outermost = (1..depth).fold(innermost) { inside, _ -> command("holds", subcommands = listOf(inside)) }
+        val id = (1..depth).fold("/commands/0") { parentId, _ -> CommandIds.subcommand(parentId, 0) }
+
+        val found = flow(commands = listOf(outermost)).commandAt(id)
+
+        assertThat(found === innermost).isTrue()
+    }
+
+    @Test
+    fun `the parent of a top-level command is null`() {
+        assertThat(CommandIds.parentOf("/commands/0")).isNull()
+        assertThat(CommandIds.parentOf("/onFlowStart/2")).isNull()
+        assertThat(CommandIds.parentOf("/onFlowComplete/10")).isNull()
+    }
+
+    @Test
+    fun `the parent of a subcommand is the command it is written inside`() {
+        assertThat(CommandIds.parentOf("/commands/0/subcommands/1")).isEqualTo("/commands/0")
+        assertThat(CommandIds.parentOf("/commands/0/subcommands/1/subcommands/0")).isEqualTo("/commands/0/subcommands/1")
+    }
+
+    @Test
+    fun `the parent of a subflow's command is the command that runs the subflow`() {
+        assertThat(CommandIds.parentOf("/commands/1/subflow/commands/0")).isEqualTo("/commands/1")
+        assertThat(CommandIds.parentOf("/commands/1/subflow/onFlowStart/0")).isEqualTo("/commands/1")
+        assertThat(CommandIds.parentOf("/commands/1/subflow/commands/0/subcommands/2"))
+            .isEqualTo("/commands/1/subflow/commands/0")
+    }
+
+    @Test
+    fun `the parent of a string that is not a command id is rejected`() {
+        val notIds =
+            listOf("", "/", "1", "commands/0", "/commands", "/commands/x", "/commands/0/subflow", "/commands/0/nope/0", "/a/b/commands/0")
+
+        for (notId in notIds) {
+            assertThrows<IllegalArgumentException> { CommandIds.parentOf(notId) }
+        }
+    }
+
     private fun flow(
         onFlowStart: List<CommandInfo> = emptyList(),
         commands: List<CommandInfo> = emptyList(),
