@@ -31,6 +31,7 @@ Top-level Gradle modules. Code lives under each module's `src/main/`.
 | `maestro-web/`               | Web (browser) driver pieces.                                                                                                                                                                                                                                                             |
 | `maestro-proto/`             | Protobuf definitions shared across modules.                                                                                                                                                                                                                                              |
 | `maestro-test/`              | Cross-module tests that doesn't require devices.                                                                                                                                                                                                                                         |
+| `maestro-flow-contract/`     | The flow executor contract: `FlowExecutor`, `FlowListener`, the types and events they carry, the shared failure codes and output kinds. Test fixtures hold the conformance suite every executor runs against itself. Depends on nothing in the repo.                                     |
 
 ## E2E test fixtures (`e2e/`)
 

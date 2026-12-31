@@ -1,0 +1,25 @@
+schemaVersion: 1
+AppCrashed(code: String, message: String, detail: String?, stepFailure: Failure?)
+Cancelled(code: String, message: String, detail: String?)
+DeviceUnavailable(code: String, message: String, detail: String?)
+Diagnostic(code: String, message: String, file: Path, line: Int, column: Int?)
+ExpectationFailed(code: String, message: String, detail: String?)
+Failed(failure: Failure)
+Failure = AppCrashed | Cancelled | DeviceUnavailable | ExpectationFailed | FlowInvalid | InternalError | ScriptFailed
+FlowExecutionResult(verdict: Verdict, failure: Failure?, outputs: List<Output>)
+FlowFinished(flowId: String, result: FlowExecutionResult, finishedAt: Instant)
+FlowInvalid(code: String, message: String, detail: String?, diagnostics: List<Diagnostic>)
+FlowStarted(flowId: String, name: String, tags: List<String>, appId: String?, startedAt: Instant)
+InternalError(code: String, message: String, detail: String?)
+Output(stepId: String?, kind: String, path: Path)
+OutputWritten(flowId: String, stepId: String?, kind: String, path: Path)
+Passed
+ScriptFailed(code: String, message: String, detail: String?)
+Skipped(reason: String)
+StepFinished(flowId: String, stepId: String, outcome: StepOutcome, failure: Failure?, consoleOutput: List<String>, finishedAt: Instant)
+StepOutcome = Failed | Passed | Skipped | Warned
+StepStarted(flowId: String, stepId: String, parentStepId: String?, commandId: String, name: String, description: String, file: Path, startLine: Int, startedAt: Instant)
+Verdict = enum(Passed, Failed, Errored, Cancelled)
+Warned(failure: Failure)
+failureCodes: expectation_failed, app_crashed, app_unresponsive, flow_invalid, script_threw, script_http_unreachable, device_unavailable, cancelled, internal_error
+outputKinds: screenshot, hierarchy, recording, device_log, step_record

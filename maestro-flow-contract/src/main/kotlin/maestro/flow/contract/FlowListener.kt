@@ -1,0 +1,32 @@
+package maestro.flow.contract
+
+/**
+ * Receives the events of an execution. It has one method per event, and each does nothing unless overridden.
+ *
+ * The rules an executor follows when it calls a listener:
+ *
+ * - **Awaited, in order.** Each call finishes before the executor moves on.
+ * - **Listeners decide nothing.** The methods return nothing. If one throws, the executor logs it and the
+ *   verdict is unchanged.
+ * - **Every event carries the flow id.**
+ * - **Steps pair up.** Every [StepStarted] is followed by exactly one [StepFinished] with the same step id,
+ *   including after a cancel.
+ * - **Step ids increase.** A step id includes a sequence number that increases through the execution.
+ * - **One command, many steps.** A loop gives one step per pass. An executor may also give several steps to
+ *   one command for other reasons, all with that command's id.
+ * - **Outputs arrive before the end.** An [OutputWritten] may come at any point before [FlowFinished]. The
+ *   result's outputs is the complete list.
+ * - **[FlowFinished] always fires,** including after a cancel and for a flow that does not load. For a flow
+ *   that does not load, [FlowStarted] does not fire.
+ */
+interface FlowListener {
+    suspend fun onFlowStarted(event: FlowStarted) = Unit
+
+    suspend fun onStepStarted(event: StepStarted) = Unit
+
+    suspend fun onStepFinished(event: StepFinished) = Unit
+
+    suspend fun onOutputWritten(event: OutputWritten) = Unit
+
+    suspend fun onFlowFinished(event: FlowFinished) = Unit
+}
