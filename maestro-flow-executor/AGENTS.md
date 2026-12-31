@@ -33,7 +33,7 @@ The events and every type they carry are pinned by `src/test/resources/flow-even
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks six rules of the contract, and only these:
+The suite checks seven rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -41,8 +41,9 @@ The suite checks six rules of the contract, and only these:
 4. A throwing listener does not change the verdict.
 5. `execute` throws only a cancellation.
 6. The command ids `readFlow` gives are the ones `execute` reports.
+7. Steps nest under their parents.
 
-The contract has more rules than these six. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these seven. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
 The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It asserts only on the events the executor sends, the results it returns and what `readFlow` says. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
@@ -52,10 +53,10 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 
 | Scenario | The flow |
 |---|---|
-| `Passes` | At least two top-level commands. Every step passes |
+| `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
 | `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute |
-| `LoopOfThreePasses` | One loop command with one command inside it, which executes three times. Every step passes |
-| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes |
+| `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has one step of its own, which is the parent of the three steps inside |
+| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has one step of its own, which is the parent of that use's subflow steps |
 | `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it |
 | `DoesNotLoad` | A flow the executor cannot load, such as one with a command that does not exist |
 
@@ -80,6 +81,10 @@ The suite's listener suspends before it records each event, as a listener that w
 | Command ids match | `command ids match between readFlow and execute` | Every command `readFlow` gives has an id that `commandAt` resolves to that same command. Every command id on a `StepStarted` resolves to a command in what `readFlow` gives, and the step's file and start line are that command's. `readFlow` gives the same ids each time |
 | | `a loop gives one step per pass with the command's id` | The command inside a loop of three passes has three steps, all with its command id |
 | | `a subflow used twice gives two sets of command ids` | The two uses of one subflow file have different command ids, and the execution reports steps for both |
+| Steps nest under their parents | `a loop has one step, which is the parent of the steps inside it` | The loop command has exactly one step, and each of the three steps of the command inside it names that step as its parent |
+| | `a command that runs a subflow has one step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has exactly one step, and each step of the subflow's own commands for that use names it as its parent |
+| | `a top-level step has no parent` | Every step of a flow of plain top-level commands has a null parent |
+| | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished |
 
 Two things follow from how these are checked:
 
@@ -96,6 +101,8 @@ An executor has to cover these in its own tests:
 - Which failure gives which verdict, and the failure codes.
 - That `StepStarted.description` has values filled in.
 - Step outcomes, and that `StepFinished.failure` agrees with the outcome.
+- Hooks: that a hook gets no step of its own, and which parent a hook's commands have. No scenario has hooks.
+- The step and the parent of a retry, and of a command with inline commands. No scenario has one.
 - What the other listeners receive after one listener throws.
 - `lines` and the other options.
 - `readFlow` beyond command ids, files and lines: names, tags, the list of files, warnings.

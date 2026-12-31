@@ -241,6 +241,82 @@ abstract class FlowExecutorConformanceTest<Device> {
             .that(executed intersect second).isNotEmpty()
     }
 
+    @Test
+    fun `a loop has one step, which is the parent of the steps inside it`() {
+        val execution = execute(ConformanceScenario.LoopOfThreePasses)
+
+        val scenario = execution.scenario
+        val loops = harness.executor.readFlow(execution.flowFile).commands.filter { it.subcommands.isNotEmpty() }
+        assertWithMessage("$scenario: the number of top-level commands for which readFlow gives subcommands")
+            .that(loops.size).isEqualTo(1)
+        val loop = loops.single()
+        val loopStep = onlyStepOf(execution, loop, "the loop command")
+
+        val insideIds = loop.subcommands.map { it.id }
+        val parents = execution.stepsStarted.filter { it.commandId in insideIds }.map { it.parentStepId }
+        assertWithMessage("$scenario: the parents of the steps of the command inside the loop. Each must be the loop's step")
+            .that(parents).containsExactlyElementsIn(List(LOOP_PASSES) { loopStep.stepId })
+    }
+
+    @Test
+    fun `a command that runs a subflow has one step, which is the parent of the subflow's steps`() {
+        val execution = execute(ConformanceScenario.SubflowUsedTwice)
+
+        val scenario = execution.scenario
+        val runners = harness.executor.readFlow(execution.flowFile).commands.filter { it.subflow != null }
+        assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
+            .that(runners.size).isEqualTo(2)
+        for ((use, runner) in runners.withIndex()) {
+            val runnerStep = onlyStepOf(execution, runner, "the command that runs the subflow, use ${use + 1}")
+
+            val subflow = checkNotNull(runner.subflow)
+            val insideIds = (subflow.onFlowStart + subflow.commands + subflow.onFlowComplete).map { it.id }
+            val parents = execution.stepsStarted.filter { it.commandId in insideIds }.map { it.parentStepId }
+            assertWithMessage("$scenario: the steps of the subflow's own commands, use ${use + 1}").that(parents).isNotEmpty()
+            assertWithMessage(
+                "$scenario: the parents of the steps of the subflow's own commands, use ${use + 1}. " +
+                    "Each must be the step of the command that runs the subflow, which is ${runnerStep.stepId}",
+            ).that(parents.distinct()).containsExactly(runnerStep.stepId)
+        }
+    }
+
+    @Test
+    fun `a top-level step has no parent`() {
+        val execution = execute(ConformanceScenario.Passes)
+
+        assertWithMessage("${execution.scenario}: the parents of the steps. Every command is top-level, so each must be null")
+            .that(execution.stepsStarted.mapNotNull { it.parentStepId }).isEmpty()
+    }
+
+    @Test
+    fun `a parent is a step that is still open`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            val open = mutableSetOf<Int>()
+            for (event in execution.events) {
+                if (event is StepStarted) {
+                    checkParentIsOpen(execution.scenario, event, open)
+                    open += event.stepId
+                }
+                if (event is StepFinished) open -= event.stepId
+            }
+        }
+    }
+
+    private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {
+        val parent = step.parentStepId ?: return
+        assertWithMessage(
+            "$scenario: step ${step.stepId} names step $parent as its parent. The steps that had started and not finished by then",
+        ).that(open).contains(parent)
+    }
+
+    /** The one step a command must have, as a command that holds other steps. */
+    private fun onlyStepOf(execution: Execution, command: CommandInfo, what: String): StepStarted {
+        val steps = execution.stepsStarted.filter { it.commandId == command.id }
+        assertWithMessage("${execution.scenario}: the number of steps of $what (${command.id}). It must have one step of its own")
+            .that(steps.size).isEqualTo(1)
+        return steps.single()
+    }
+
     /** One execution of a scenario's flow: what the listener saw, and what `execute` returned or threw. */
     private class Execution(
         val scenario: ConformanceScenario,

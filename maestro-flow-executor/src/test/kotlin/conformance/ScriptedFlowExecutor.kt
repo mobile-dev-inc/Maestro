@@ -129,6 +129,18 @@ enum class Fault {
      * each id points at a different command.
      */
     SwapsCommandInfoIds,
+
+    /** Gives the steps inside a loop or a subflow a null parent. */
+    NestedStepsHaveNoParent,
+
+    /** Gives a loop, and a command that runs a subflow, no step of its own. */
+    ContainersHaveNoStep,
+
+    /** Gives each step inside a loop or a subflow its own id as its parent. */
+    ParentNotYetStarted,
+
+    /** Gives each top-level step after the first the step before it as its parent, which has finished by then. */
+    ParentAlreadyFinished,
 }
 
 /**
@@ -328,6 +340,7 @@ private class ScriptRun(
     val flowId = flowFile.id
     private var stepCount = 0
     private var commandCount = 0
+    private var lastTopLevelStepId: Int? = null
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
@@ -402,18 +415,14 @@ private class ScriptRun(
     }
 
     private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
-        val number = stepCount++
-        val stepId = when (fault) {
-            Fault.RepeatsStepIds -> 0
-            Fault.DecreasingStepIds -> DESCENDING_FROM - number
-            Fault.StepIdsStartAtOne -> number + 1
-            Fault.SkipsAStepId -> if (number == 0) 0 else number + 1
-            else -> number
-        }
+        val holdsSteps = command.action == Action.Loop || command.action == Action.Run
+        if (fault == Fault.ContainersHaveNoStep && holdsSteps) return perform(command, parentStepId)
+        val stepId = nextStepId()
         val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
-        emit(StepStarted(flowId, stepId, parentStepId, commandId, command.name, command.text, file, command.line, Instant.now()))
+        val parent = reportedParent(stepId, parentStepId)
+        emit(StepStarted(flowId, stepId, parent, commandId, command.name, command.text, file, command.line, Instant.now()))
         val failure = try {
-            perform(command, stepId)
+            perform(command, if (fault == Fault.NestedStepsHaveNoParent) null else stepId)
         } catch (cancellation: CancellationException) {
             val cancelled = Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
             if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, cancelled), afterCancel = true)
@@ -424,7 +433,25 @@ private class ScriptRun(
         return failure
     }
 
-    private suspend fun perform(command: ScriptCommand, stepId: Int): Failure? = when (command.action) {
+    private fun nextStepId(): Int {
+        val number = stepCount++
+        return when (fault) {
+            Fault.RepeatsStepIds -> 0
+            Fault.DecreasingStepIds -> DESCENDING_FROM - number
+            Fault.StepIdsStartAtOne -> number + 1
+            Fault.SkipsAStepId -> if (number == 0) 0 else number + 1
+            else -> number
+        }
+    }
+
+    private fun reportedParent(stepId: Int, parentStepId: Int?): Int? = when {
+        fault == Fault.ParentNotYetStarted && parentStepId != null -> stepId
+        fault == Fault.ParentAlreadyFinished && parentStepId == null -> lastTopLevelStepId.also { lastTopLevelStepId = stepId }
+        else -> parentStepId
+    }
+
+    /** Does what the command says. [stepId] is the parent of the steps the command holds, if it holds any. */
+    private suspend fun perform(command: ScriptCommand, stepId: Int?): Failure? = when (command.action) {
         Action.Pass -> null
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
         Action.Wait -> {

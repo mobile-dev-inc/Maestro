@@ -52,7 +52,9 @@ class ConformanceSuiteCatchesFaultsTest {
      */
     private val testsThatMustFail: Map<Fault, Set<String>> = mapOf(
         Fault.DropsStepFinished to setOf("steps pair up"),
-        Fault.RepeatsStepIds to setOf("step ids increase", "steps pair up"),
+        // The parent test fails too: when every step has the same id, a step inside a loop that finishes also
+        // closes the id its parent has.
+        Fault.RepeatsStepIds to setOf("step ids increase", "steps pair up", "a parent is a step that is still open"),
         Fault.SkipsFlowFinishedWhenInvalid to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.SkipsFlowFinishedOnCancel to setOf("flow finished always fires", "flow finished fires after a cancel"),
         Fault.ListenerThrowDecidesVerdict to setOf("a throwing listener does not change the verdict"),
@@ -68,14 +70,21 @@ class ConformanceSuiteCatchesFaultsTest {
             "flow finished always fires",
         ),
         Fault.SwallowsCancellation to setOf("execute rethrows a cancellation"),
+        // The two parent tests fail too. They find the steps of the loop and of the commands that run a
+        // subflow by command id, and no step carries those ids.
         Fault.CountsCommandIds to setOf(
             "command ids match between readFlow and execute",
             "a loop gives one step per pass with the command's id",
             "a subflow used twice gives two sets of command ids",
+            LOOP_PARENT,
+            SUBFLOW_PARENT,
         ),
+        // The subflow's parent test fails too: the two uses share ids, so the steps found for one use include
+        // the other's, which have the other use's parent.
         Fault.SharesSubflowIds to setOf(
             "a subflow used twice gives two sets of command ids",
             "command ids match between readFlow and execute",
+            SUBFLOW_PARENT,
         ),
         Fault.DropsEventsWhenCancelled to setOf(
             "steps pair up",
@@ -87,7 +96,9 @@ class ConformanceSuiteCatchesFaultsTest {
             "flow finished always fires",
             "a throwing listener does not change the verdict",
         ),
-        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute"),
+        // The subflow's parent test fails too: the two commands that run the subflow carry each other's ids, so
+        // the step found for one use is the parent of the other use's steps.
+        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute", SUBFLOW_PARENT),
         Fault.ReportsTopLevelFile to setOf("command ids match between readFlow and execute"),
         Fault.SendsFlowFinishedTwice to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.ReturnsDifferentResult to setOf("flow finished always fires"),
@@ -100,6 +111,10 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.StepIdsStartAtOne to setOf("step ids increase"),
         Fault.SkipsAStepId to setOf("step ids increase"),
         Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute"),
+        Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT),
+        Fault.ContainersHaveNoStep to setOf(LOOP_PARENT, SUBFLOW_PARENT),
+        Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open"),
+        Fault.ParentAlreadyFinished to setOf("a top-level step has no parent", "a parent is a step that is still open"),
     )
 
     @Test
@@ -121,7 +136,10 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 11
+        const val RULE_TESTS = 15
+
+        const val LOOP_PARENT = "a loop has one step, which is the parent of the steps inside it"
+        const val SUBFLOW_PARENT = "a command that runs a subflow has one step, which is the parent of the subflow's steps"
     }
 
     /** The outcome of running [FaultyExecutorConformanceSuite]: the tests that ran, and the failed ones' messages. */
