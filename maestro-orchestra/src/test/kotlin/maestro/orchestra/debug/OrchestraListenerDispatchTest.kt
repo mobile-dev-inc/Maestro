@@ -33,6 +33,7 @@ import maestro.orchestra.RunFlowCommand
 import maestro.orchestra.StartRecordingCommand
 import maestro.orchestra.StopRecordingCommand
 import maestro.orchestra.TakeScreenshotCommand
+import maestro.utils.artifacts.BundleLayout
 import okio.Sink
 import okio.buffer
 import org.junit.jupiter.api.Test

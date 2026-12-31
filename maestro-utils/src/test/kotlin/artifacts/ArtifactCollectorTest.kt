@@ -1,9 +1,6 @@
-package maestro.orchestra.debug
+package maestro.utils.artifacts
 
 import com.google.common.truth.Truth.assertThat
-import maestro.MaestroException
-import maestro.orchestra.ArtifactFormat
-import maestro.orchestra.ArtifactKind
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.condition.EnabledOnOs
@@ -132,7 +129,7 @@ class ArtifactCollectorTest {
 
     @Test
     fun `validateCommandPath rejects a blank path`() {
-        val e = assertThrows<MaestroException.InvalidCommand> {
+        val e = assertThrows<InvalidArtifactPathException> {
             ArtifactCollector.validateCommandPath("", "startRecording")
         }
 
@@ -143,7 +140,7 @@ class ArtifactCollectorTest {
     @ParameterizedTest
     @ValueSource(strings = ["logs/screenshots/", "logs\\screenshots\\"])
     fun `validateCommandPath rejects a path that names no file`(path: String) {
-        val e = assertThrows<MaestroException.InvalidCommand> {
+        val e = assertThrows<InvalidArtifactPathException> {
             ArtifactCollector.validateCommandPath(path, "startRecording")
         }
 
@@ -176,13 +173,13 @@ class ArtifactCollectorTest {
         collector.allocateCommandOutput(ArtifactKind.START_SCREEN_RECORDING, absolute, "startRecording", 1)
             .writeText("mp4")
 
-        assertThat(collector.artifactsForStep(1).single().path).isEqualTo("startRecording/clip.mp4")
+        assertThat(collector.artifactsForStep(1).single().relativePath).isEqualTo("startRecording/clip.mp4")
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["../clip.mp4", "login/../../clip.mp4", "/tmp/clip.mp4", "login/.."])
     fun `allocateCommandOutput rejects a path that lands outside the command folder as a flow error`(escaping: String) {
-        val e = assertThrows<MaestroException.InvalidCommand> {
+        val e = assertThrows<InvalidArtifactPathException> {
             ArtifactCollector(tempDir)
                 .allocateCommandOutput(ArtifactKind.START_SCREEN_RECORDING, escaping, "startRecording", null)
         }
@@ -218,12 +215,12 @@ class ArtifactCollectorTest {
         collector.allocateCommandOutput(ArtifactKind.START_SCREEN_RECORDING, viaRealPath, "startRecording", 1)
             .writeText("mp4")
 
-        assertThat(collector.artifactsForStep(1).single().path).isEqualTo("startRecording/clip.mp4")
+        assertThat(collector.artifactsForStep(1).single().relativePath).isEqualTo("startRecording/clip.mp4")
     }
 
     @Test
     fun `allocateCommandOutput rejects a path the filesystem cannot represent as a flow error`() {
-        val e = assertThrows<MaestroException.InvalidCommand> {
+        val e = assertThrows<InvalidArtifactPathException> {
             ArtifactCollector(tempDir)
                 .allocateCommandOutput(ArtifactKind.START_SCREEN_RECORDING, "a\u0000b.mp4", "startRecording", null)
         }

@@ -3,10 +3,10 @@ package maestro.orchestra.debug
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.databind.JsonMappingException
-import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import maestro.orchestra.ArtifactManifest
 import maestro.orchestra.MaestroCommand
+import maestro.utils.artifacts.ArtifactManifestWriter
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path
@@ -70,12 +70,7 @@ object TestOutputWriter {
      * ([ArtifactManifest.SCHEMA_URL]) so it stays self-describing wherever it ends up.
      */
     fun saveManifest(path: Path, manifest: ArtifactManifest) {
-        val tree = bundleMapper.valueToTree<ObjectNode>(manifest)
-        val withSchema = bundleMapper.createObjectNode()
-            .put("\$schema", ArtifactManifest.SCHEMA_URL)
-            .setAll<ObjectNode>(tree)
-        File(path.absolutePathString(), BundleLayout.MANIFEST_JSON)
-            .writeText(bundleWriter.writeValueAsString(withSchema))
+        ArtifactManifestWriter.write(path, manifest)
     }
 
     /**

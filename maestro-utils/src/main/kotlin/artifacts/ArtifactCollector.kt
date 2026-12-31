@@ -1,10 +1,5 @@
-package maestro.orchestra.debug
+package maestro.utils.artifacts
 
-import maestro.MaestroException
-import maestro.orchestra.ArtifactEntry
-import maestro.orchestra.ArtifactFormat
-import maestro.orchestra.ArtifactKind
-import maestro.orchestra.ArtifactManifest
 import java.io.File
 import java.io.IOException
 import java.nio.file.InvalidPathException
@@ -19,10 +14,9 @@ import java.nio.file.Path
  * Layout knowledge — which kinds are folder collections — lives here, the one
  * place the bundle shape is encoded, resolving paths against [BundleLayout].
  *
- * Not thread-safe: assumes Orchestra's single-threaded, synchronous per-flow
- * dispatch (the same invariant the listener relies on).
+ * Not thread-safe: assumes its caller records artifacts from one thread at a time.
  */
-internal class ArtifactCollector(artifactsDir: Path) {
+class ArtifactCollector(artifactsDir: Path) {
 
     private val artifactsDir: Path = artifactsDir.toFile().canonicalFile.toPath()
 
@@ -133,10 +127,10 @@ internal class ArtifactCollector(artifactsDir: Path) {
      * Files from the execution with [sequenceNumber], on disk, deduped by path —
      * so a retry/repeat attempt gets only its own. What commands.json reads.
      */
-    fun artifactsForStep(sequenceNumber: Int): List<CommandArtifact> =
+    fun artifactsForStep(sequenceNumber: Int): List<RecordedArtifact> =
         records.filter { it.sequenceNumber == sequenceNumber && it.fileExists() }
             .distinctBy { it.relativePath }
-            .map { CommandArtifact(it.kind, it.relativePath) }
+            .map { RecordedArtifact(it.kind, it.relativePath) }
 
     /** Collection kinds folded to one folder entry with a member count; everything else 1:1. */
     fun manifest(): ArtifactManifest {
@@ -198,9 +192,12 @@ internal class ArtifactCollector(artifactsDir: Path) {
         private val NON_FILE_NAMES = setOf("", ".", "..")
 
         private fun invalidCommandPath(path: String, commandName: String, reason: String) =
-            MaestroException.InvalidCommand(
+            InvalidArtifactPathException(
                 "Invalid path \"$path\" for $commandName: $reason. " +
                     "If the path comes from a variable, check what it expands to."
             )
     }
 }
+
+/** One file an execution wrote, as [ArtifactCollector.artifactsForStep] reports it: its kind and its path under the artifacts folder. */
+data class RecordedArtifact(val kind: ArtifactKind, val relativePath: String)
