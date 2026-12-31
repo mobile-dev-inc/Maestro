@@ -9,8 +9,8 @@ import java.nio.file.Path
  * @property env the external env for the flow, collected by the caller.
  * @property outputDir the directory the executor writes the execution's files to.
  * @property lines when set, only the top-level commands on these lines execute, and the hooks do not. The
- * lines refer to the top-level file, or to [FlowFile.text] when that is set. A top-level command is included
- * when its first line is in the range.
+ * lines refer to the top-level file, or to [FlowFile.text] when that is set, and the first line is line 1. A
+ * top-level command is included when its first line is in the range.
  * @property appId the app under test, for a flow that names none.
  * @property screenshotEveryStep whether to take a screenshot at every step. A failure's evidence is always
  * captured, whatever this is set to.

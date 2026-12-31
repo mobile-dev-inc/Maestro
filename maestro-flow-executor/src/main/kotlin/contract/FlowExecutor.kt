@@ -68,7 +68,7 @@ class InvalidFlowException(val diagnostics: List<Diagnostic>) : Exception()
  * @property code a short stable string naming the kind of problem.
  * @property message the problem in words, for a person to read.
  * @property file the file the problem is in. For a problem in a subflow, this is the subflow's file.
- * @property line the line in [file].
+ * @property line the line in [file]. The first line of a file is line 1.
  * @property column the column in [line], when the executor knows it.
  */
 data class Diagnostic(val code: String, val message: String, val file: Path, val line: Int, val column: Int?)

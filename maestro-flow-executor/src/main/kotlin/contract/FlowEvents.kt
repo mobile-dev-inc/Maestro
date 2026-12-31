@@ -59,7 +59,7 @@ data class FlowStarted(
  * @property description the command described with values filled in. If evaluating it fails, this is the
  * description as written, and the step's [StepFinished] follows at once.
  * @property file the file the command is written in.
- * @property startLine the command's first line in [file].
+ * @property startLine the command's first line in [file]. The first line of a file is line 1.
  * @property startedAt when the step started.
  */
 data class StepStarted(

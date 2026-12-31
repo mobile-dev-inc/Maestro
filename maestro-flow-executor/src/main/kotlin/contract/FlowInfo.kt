@@ -53,8 +53,8 @@ data class FlowInfo(
  * @property name the command's name, such as `tapOn`.
  * @property description the command described as written, with nothing evaluated.
  * @property file the file the command is written in.
- * @property startLine the command's first line in [file].
- * @property endLine the command's last line in [file].
+ * @property startLine the command's first line in [file]. The first line of a file is line 1.
+ * @property endLine the command's last line in [file], counted the same way.
  * @property subcommands the commands written inside this one, such as the body of a loop or a retry, or the
  * inline commands of a command that runs them as a group.
  * @property subflow set only for a command that runs another flow file. It describes that file.
