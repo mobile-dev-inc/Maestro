@@ -1,0 +1,31 @@
+package maestro.flowexecutor.conformance
+
+/** Runs the conformance suite against the scripted executor as it is meant to be: following the contract. */
+class ScriptedExecutorConformanceTest : FlowExecutorConformanceTest<FakeDevice>() {
+    override fun harness(): ConformanceHarness<FakeDevice> = ScriptedHarness(Fault.None)
+}
+
+/** The scripted executor's flow for each scenario, in its line-based script. */
+class ScriptedHarness(fault: Fault) : ConformanceHarness<FakeDevice> {
+
+    override val executor = ScriptedFlowExecutor(fault)
+
+    override fun device() = FakeDevice()
+
+    override fun flow(scenario: ConformanceScenario): ScenarioFlow = when (scenario) {
+        ConformanceScenario.Passes -> single("pass\npass\n")
+        ConformanceScenario.SecondStepFails -> single("pass\nfail\npass\n")
+        ConformanceScenario.LoopOfThreePasses -> single("loop 3 pass\n")
+        ConformanceScenario.SubflowUsedTwice -> ScenarioFlow(
+            files = mapOf(
+                "flow.script" to "run shared/sub.script\nrun shared/sub.script\n",
+                "shared/sub.script" to "pass\npass\n",
+            ),
+            main = "flow.script",
+        )
+        ConformanceScenario.WaitsUntilCancelled -> single("wait\npass\n")
+        ConformanceScenario.DoesNotLoad -> single("pass\nexplode\n")
+    }
+
+    private fun single(text: String) = ScenarioFlow(files = mapOf("flow.script" to text), main = "flow.script")
+}

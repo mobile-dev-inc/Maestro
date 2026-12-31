@@ -1,0 +1,130 @@
+package maestro.flowexecutor.contract
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import java.time.Instant
+import kotlin.reflect.KClass
+import kotlin.reflect.KType
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.primaryConstructor
+
+/**
+ * Pins the event schema: the five events and every type they carry. The schema is rendered as text by
+ * reflection and compared to a golden file, so a change to it is a deliberate edit of that file.
+ */
+class FlowEventSchemaTest {
+
+    @Test
+    fun `event schema matches the golden file`() {
+        val golden = checkNotNull(javaClass.getResource("/$GOLDEN_FILE")) { "$GOLDEN_FILE is not on the test classpath" }
+            .readText()
+        val rendered = renderSchema()
+
+        assertWithMessage(
+            "The event schema is not what the golden file says. The schema is now:\n\n$rendered\n" +
+                "If this change is intended, update src/test/resources/$GOLDEN_FILE " +
+                "and increase FLOW_EVENT_SCHEMA_VERSION.",
+        ).that(rendered).isEqualTo(golden)
+    }
+
+    @Test
+    fun `events carry only plain data`() {
+        val notPlain = schemaClasses().flatMap { owner ->
+            fieldsOf(owner).flatMap { (field, type) ->
+                classesIn(type)
+                    .filterNot { it in PLAIN_TYPES || it.isContractType() }
+                    .map { "${owner.simpleName}.$field holds ${it.qualifiedName}" }
+            }
+        }
+
+        assertWithMessage("An event may hold only contract types and plain values").that(notPlain).isEmpty()
+    }
+
+    @Test
+    fun `the five events are the schema's roots`() {
+        assertThat(FlowEvent::class.sealedSubclasses.map { it.simpleName })
+            .containsExactly("FlowStarted", "StepStarted", "StepFinished", "OutputWritten", "FlowFinished")
+    }
+
+    @Test
+    fun `StepFinished has exactly these fields`() {
+        assertThat(fieldsOf(StepFinished::class).map { it.first })
+            .containsExactly("flowId", "stepId", "outcome", "failure", "consoleOutput", "finishedAt")
+            .inOrder()
+    }
+
+    @Test
+    fun `the list of failure codes holds every code once`() {
+        assertThat(FailureCodes.all).containsExactlyElementsIn(constantsOf(FailureCodes))
+        assertThat(FailureCodes.all).containsNoDuplicates()
+    }
+
+    @Test
+    fun `the list of output kinds holds every kind once`() {
+        assertThat(OutputKinds.all).containsExactlyElementsIn(constantsOf(OutputKinds))
+        assertThat(OutputKinds.all).containsNoDuplicates()
+    }
+
+    private fun renderSchema(): String {
+        val lines = mutableListOf("schemaVersion: $FLOW_EVENT_SCHEMA_VERSION")
+        lines += schemaClasses().sortedBy { it.simpleName }.map { render(it) }
+        lines += "failureCodes: ${FailureCodes.all.joinToString(", ")}"
+        lines += "outputKinds: ${OutputKinds.all.joinToString(", ")}"
+        return lines.joinToString("\n", postfix = "\n")
+    }
+
+    private fun render(type: KClass<*>): String {
+        val name = type.simpleName
+        return when {
+            type.java.isEnum -> "$name = enum(${type.java.enumConstants.joinToString(", ")})"
+            type.isSealed -> "$name = ${type.sealedSubclasses.mapNotNull { it.simpleName }.sorted().joinToString(" | ")}"
+            type.objectInstance != null -> "$name"
+            else -> "$name(${fieldsOf(type).joinToString(", ") { (field, fieldType) -> "$field: ${render(fieldType)}" }})"
+        }
+    }
+
+    private fun render(type: KType): String {
+        val name = (type.classifier as KClass<*>).simpleName
+        val arguments = type.arguments.mapNotNull { it.type }.map { render(it) }
+        val rendered = if (arguments.isEmpty()) "$name" else "$name<${arguments.joinToString(", ")}>"
+        return if (type.isMarkedNullable) "$rendered?" else rendered
+    }
+
+    /** Every contract class the events reach, starting from the events themselves. */
+    private fun schemaClasses(): Set<KClass<*>> {
+        val reached = linkedSetOf<KClass<*>>()
+        val pending = ArrayDeque<KClass<*>>(FlowEvent::class.sealedSubclasses)
+        while (pending.isNotEmpty()) {
+            val type = pending.removeFirst()
+            if (type.isContractType() && reached.add(type)) {
+                pending.addAll(type.sealedSubclasses)
+                pending.addAll(fieldsOf(type).flatMap { (_, fieldType) -> classesIn(fieldType) })
+            }
+        }
+        return reached
+    }
+
+    /** The primary constructor's parameters, in order. Empty for an enum, an object or an interface. */
+    private fun fieldsOf(type: KClass<*>): List<Pair<String, KType>> {
+        if (type.java.isEnum || type.objectInstance != null) return emptyList()
+        return type.primaryConstructor?.parameters.orEmpty().map { checkNotNull(it.name) to it.type }
+    }
+
+    /** The class a type names, and the classes its type arguments name. */
+    private fun classesIn(type: KType): List<KClass<*>> =
+        listOf(type.classifier as KClass<*>) + type.arguments.mapNotNull { it.type }.flatMap { classesIn(it) }
+
+    private fun KClass<*>.isContractType() = java.packageName == FlowEvent::class.java.packageName
+
+    private fun <T : Any> constantsOf(holder: T): List<String> =
+        holder::class.memberProperties.filter { it.isConst }.map { it.getter.call() as String }
+
+    private companion object {
+        const val GOLDEN_FILE = "flow-event-schema.golden.txt"
+
+        val PLAIN_TYPES =
+            setOf(String::class, Int::class, Boolean::class, List::class, Map::class, Path::class, Instant::class)
+    }
+}
