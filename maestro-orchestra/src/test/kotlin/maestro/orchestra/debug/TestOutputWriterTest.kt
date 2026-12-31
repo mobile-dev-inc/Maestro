@@ -1,6 +1,10 @@
 package maestro.orchestra.debug
 
 import com.google.common.truth.Truth.assertThat
+import maestro.orchestra.ArtifactEntry
+import maestro.orchestra.ArtifactFormat
+import maestro.orchestra.ArtifactKind
+import maestro.orchestra.ArtifactManifest
 import maestro.orchestra.MaestroCommand
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -111,5 +115,53 @@ class TestOutputWriterTest {
         assertThat(TestOutputWriter.emojiFor(CommandStatus.SKIPPED)).isEqualTo("﹖")
         assertThat(TestOutputWriter.emojiFor(CommandStatus.PENDING)).isEqualTo("﹖")
         assertThat(TestOutputWriter.emojiFor(CommandStatus.RUNNING)).isEqualTo("﹖")
+    }
+
+    @Test
+    fun `saveManifest writes exactly these bytes`() {
+        val manifest = ArtifactManifest(
+            entries = listOf(
+                ArtifactEntry(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, "screenshots", count = 2),
+                ArtifactEntry(
+                    ArtifactKind.DEVICE_LOG, ArtifactFormat.TXT, "logs/device.log",
+                    sizeBytes = 5, metadata = mapOf("source" to "emulator"),
+                ),
+            ),
+        )
+
+        TestOutputWriter.saveManifest(tempDir, manifest)
+
+        val written = tempDir.resolve("manifest.json").toFile().readText().replace("\r\n", "\n")
+        assertThat(written).isEqualTo(
+            """
+            {
+              "${'$'}schema" : "https://storage.googleapis.com/maestro-schemas/artifact-manifest/v1.schema.json",
+              "entries" : [ {
+                "kind" : "SCREENSHOT",
+                "format" : "PNG",
+                "relativePath" : "screenshots",
+                "count" : 2
+              }, {
+                "kind" : "DEVICE_LOG",
+                "format" : "TXT",
+                "relativePath" : "logs/device.log",
+                "sizeBytes" : 5,
+                "metadata" : {
+                  "source" : "emulator"
+                }
+              } ]
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `saveManifest leaves entries out of an empty manifest`() {
+        TestOutputWriter.saveManifest(tempDir, ArtifactManifest())
+
+        val written = tempDir.resolve("manifest.json").toFile().readText().replace("\r\n", "\n")
+        assertThat(written).isEqualTo(
+            "{\n  \"\$schema\" : \"https://storage.googleapis.com/maestro-schemas/artifact-manifest/v1.schema.json\"\n}",
+        )
     }
 }

@@ -503,6 +503,36 @@ class OrchestraListenerDispatchTest {
     }
 
     @Test
+    fun `a path that names no file fails with exactly this InvalidCommand`() {
+        val cmd = MaestroCommand(takeScreenshotCommand = TakeScreenshotCommand(path = "shots/"))
+        val orchestra = Orchestra(maestro = mockMaestro(), artifactsDir = tempDir)
+
+        val e = assertThrows<MaestroException.InvalidCommand> { runBlocking { orchestra.runFlow(listOf(cmd)) } }
+
+        assertThat(e.javaClass).isEqualTo(MaestroException.InvalidCommand::class.java)
+        assertThat(e.cause).isNull()
+        assertThat(e.message).isEqualTo(
+            "Invalid path \"shots/\" for takeScreenshot: it names a directory, so there is no file name to write to. " +
+                "If the path comes from a variable, check what it expands to.",
+        )
+    }
+
+    @Test
+    fun `a path that leaves the command's folder fails with exactly this InvalidCommand`() {
+        val cmd = MaestroCommand(startRecordingCommand = StartRecordingCommand(path = "../clip"))
+        val orchestra = Orchestra(maestro = mockMaestro(), artifactsDir = tempDir)
+
+        val e = assertThrows<MaestroException.InvalidCommand> { runBlocking { orchestra.runFlow(listOf(cmd)) } }
+
+        assertThat(e.javaClass).isEqualTo(MaestroException.InvalidCommand::class.java)
+        assertThat(e.cause).isNull()
+        assertThat(e.message).isEqualTo(
+            "Invalid path \"../clip.mp4\" for startRecording: it resolves outside this run's startRecording output folder. " +
+                "If the path comes from a variable, check what it expands to.",
+        )
+    }
+
+    @Test
     fun `takeScreenshot with a parent segment that stays inside its folder writes there`() {
         val cmd = MaestroCommand(takeScreenshotCommand = TakeScreenshotCommand(path = "login/../home"))
         val orchestra = Orchestra(maestro = mockMaestro(), artifactsDir = tempDir)
