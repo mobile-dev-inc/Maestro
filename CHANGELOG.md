@@ -4,6 +4,7 @@
 
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
+- CLI: the token saved by `maestro login` is readable only by your user account; one saved by an earlier version is restricted the next time it is used
 
 ## 2.14.0
 
