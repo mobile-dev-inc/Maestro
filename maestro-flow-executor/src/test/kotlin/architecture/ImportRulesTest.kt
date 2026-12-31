@@ -50,9 +50,7 @@ class ImportRulesTest {
     @Test
     fun `the main sources hold no Java file`() {
         val main = MAIN_SOURCES.parent
-        val javaFiles = Files.walk(main).use { paths -> paths.filter {
-            it.extension == "java"
-        }.map { "${main.relativize(it)}" }.sorted().toList() }
+        val javaFiles = filesIn(main, extension = "java").map { main.relativize(it).toString() }
 
         assertWithMessage("Java files under $main").that(javaFiles).isEmpty()
     }
@@ -77,9 +75,11 @@ class ImportRulesTest {
             .that(forbidden).isEmpty()
     }
 
-    private fun kotlinFilesIn(folder: Path): List<Path> {
+    private fun kotlinFilesIn(folder: Path): List<Path> = filesIn(folder, extension = "kt")
+
+    private fun filesIn(folder: Path, extension: String): List<Path> {
         if (!Files.isDirectory(folder)) return emptyList()
-        return Files.walk(folder).use { paths -> paths.filter { it.extension == "kt" }.sorted().toList() }
+        return Files.walk(folder).use { paths -> paths.filter { it.extension == extension }.sorted().toList() }
     }
 
     /** The names a file imports, without the `import` keyword or an alias. */
