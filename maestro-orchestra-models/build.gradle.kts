@@ -22,6 +22,7 @@ tasks.named("compileKotlin", KotlinCompilationTask::class.java) {
 }
 
 dependencies {
+    api(project(":maestro-utils"))
     implementation(project(":maestro-client"))
     implementation(libs.datafaker)
 
@@ -31,7 +32,6 @@ dependencies {
     testImplementation(libs.junit.jupiter.api)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.google.truth)
-    testImplementation(kotlin("reflect")) // schema-coverage test reflects over the model's fields
 }
 
 tasks.named<Test>("test") {

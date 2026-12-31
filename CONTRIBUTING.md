@@ -163,7 +163,7 @@ If you made changes to the iOS XCUITest driver, rebuild it by running `./maestro
 | `maestro-web` | Web/CDP driver implementation |
 | `maestro-ai` | AI-powered test capabilities |
 | `maestro-test` | `FakeDriver` and testing utilities |
-| `maestro-utils` | Shared utilities |
+| `maestro-utils` | Shared utilities, and the artifact manifest types and schema |
 | `maestro-proto` | Protocol buffer definitions |
 | `e2e` | End-to-end test suites |
 
