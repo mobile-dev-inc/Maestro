@@ -17,10 +17,10 @@ object PickDeviceInteractor {
         deviceIndex: Int? = null,
     ): Device.Connected {
         if (deviceId != null) {
-            return DeviceService.listConnectedDevices()
+            return DeviceService.listConnectedDevices(platform = platform)
                 .find {
                     it.instanceId.equals(deviceId, ignoreCase = true)
-                } ?: throw CliError("Device with id $deviceId is not connected")
+                } ?: throw CliError("Device with id $deviceId is not connected${platform?.let { " as an ${it.description} device" }.orEmpty()}")
         }
 
         return pickDeviceInternal(platform, deviceIndex)
@@ -36,7 +36,7 @@ object PickDeviceInteractor {
 
                     // Snapshot already-connected devices so the freshly launched one can be told
                     // apart from them, avoiding configuring the wrong device (#2209).
-                    val connectedDevices = DeviceService.listConnectedDevices()
+                    val connectedDevices = DeviceService.listConnectedDevices(platform = result.platform)
                         .map { it.instanceId }
                         .toSet()
 
@@ -52,7 +52,7 @@ object PickDeviceInteractor {
     }
 
     private fun pickDeviceInternal(platform: Platform?, selectedIndex: Int? = null): Device {
-        val connectedDevices = DeviceService.listConnectedDevices().withPlatform(platform)
+        val connectedDevices = DeviceService.listConnectedDevices(platform = platform).withPlatform(platform)
 
         val selected = if(selectedIndex != null) {
             selectedIndex
@@ -94,7 +94,7 @@ object PickDeviceInteractor {
             }
             "2" -> {
                 PrintUtils.clearConsole()
-                val availableDevices = DeviceService.listAvailableForLaunchDevices().withPlatform(platform)
+                val availableDevices = DeviceService.listAvailableForLaunchDevices(platform = platform).withPlatform(platform)
                 if (availableDevices.isEmpty()) {
                     throw CliError("No devices available. To proceed, either install Android SDK or Xcode.")
                 }

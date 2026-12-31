@@ -328,16 +328,26 @@ class TestCommand : Callable<Int> {
         return deviceIds.size
     }
 
+    private fun requestedPlatform(): Platform? =
+        (platform ?: parent?.platform)?.takeIf { it.isNotEmpty() }?.let { Platform.fromString(it) }
+
+    /**
+     * Lists the connected devices this run can use, without querying a platform it does not target
+     */
+    internal fun listConnectedDevices(includeWeb: Boolean): List<Device.Connected> =
+        DeviceService.listConnectedDevices(
+            includeWeb = includeWeb,
+            host = parent?.host,
+            port = parent?.port,
+            platform = requestedPlatform(),
+        )
+
     /**
      * Get the list of device IDs that will be used for test execution
      */
     private fun getDeviceIds(plan: ExecutionPlan): List<String> {
         val includeWeb = executionPlanIncludesWebFlow(plan)
-        val connectedDevices = DeviceService.listConnectedDevices(
-            includeWeb = includeWeb,
-            host = parent?.host,
-            port = parent?.port,
-        )
+        val connectedDevices = listConnectedDevices(includeWeb)
         val availableDevices = connectedDevices.map { it.instanceId }.toSet()
         return getPassedOptionsDeviceIds(plan)
             .filter { device -> device in availableDevices }
@@ -369,24 +379,21 @@ class TestCommand : Callable<Int> {
           PrintUtils.warn("Web support is in Beta. We would appreciate your feedback!\n")
         }
 
-        val connectedDevices = DeviceService.listConnectedDevices(
-            includeWeb = includeWeb,
-            host = parent?.host,
-            port = parent?.port,
-        )
+        val connectedDevices = listConnectedDevices(includeWeb)
         val availableDevicesIds = connectedDevices.map { it.instanceId }.toSet()
         val deviceIds = getPassedOptionsDeviceIds(plan)
             .filter { device ->
                 if (device !in availableDevicesIds) {
-                    throw CliError("Device $device was requested, but it is not connected.")
+                    val platformHint = requestedPlatform()?.takeIf { it != Platform.WEB }?.let { " as an ${it.description} device" }.orEmpty()
+                    throw CliError("Device $device was requested, but it is not connected$platformHint.")
                 } else {
                     true
                 }
             }
             .ifEmpty {
-                val platform = platform ?: parent?.platform
+                val platform = requestedPlatform()
                 connectedDevices
-                    .filter { platform == null || it.platform == Platform.fromString(platform) }
+                    .filter { platform == null || it.platform == platform }
                     .map { it.instanceId }.toSet()
             }
             .toList()

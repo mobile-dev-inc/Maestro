@@ -131,7 +131,7 @@ object MaestroSessionManager {
         return block(session)
     }
 
-    private fun selectDevice(
+    internal fun selectDevice(
         host: String?,
         port: Int?,
         driverHostPort: Int?,
@@ -148,7 +148,8 @@ object MaestroSessionManager {
             )
         }
 
-        if (host == null) {
+        // An iOS run never needs the Android host, so it must not probe it.
+        if (host == null || platform == Platform.IOS) {
             val device = PickDeviceInteractor.pickDevice(deviceId, driverHostPort, platform, deviceIndex)
 
             if (device.deviceType == Device.DeviceType.REAL && device.platform == Platform.IOS) {
@@ -451,7 +452,7 @@ object MaestroSessionManager {
         return Maestro.web(isStudio, isHeadless, screenSize)
     }
 
-    private data class SelectedDevice(
+    internal data class SelectedDevice(
         val platform: Platform,
         val device: Device.Connected? = null,
         val host: String? = null,

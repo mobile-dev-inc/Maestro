@@ -194,22 +194,41 @@ object DeviceService {
         includeWeb: Boolean = false,
         host: String? = null,
         port: Int? = null,
+        platform: Platform? = null,
     ): List<Device.Connected> {
-        return listDevices(includeWeb = includeWeb, host, port)
+        return listDevices(includeWeb = includeWeb, host, port, platform)
             .filterIsInstance<Device.Connected>()
     }
 
     fun <T : Device> List<T>.withPlatform(platform: Platform?) =
         filter { platform == null || it.platform == platform }
 
-    fun listAvailableForLaunchDevices(includeWeb: Boolean = false): List<Device.AvailableForLaunch> {
-        return listDevices(includeWeb = includeWeb)
+    fun listAvailableForLaunchDevices(
+        includeWeb: Boolean = false,
+        platform: Platform? = null,
+    ): List<Device.AvailableForLaunch> {
+        return listDevices(includeWeb = includeWeb, platform = platform)
             .filterIsInstance<Device.AvailableForLaunch>()
     }
 
-     fun listDevices(includeWeb: Boolean, host: String? = null, port: Int? = null): List<Device> {
-        return listAndroidDevices(host, port) +
-                listIOSDevices() +
+    /**
+     * Lists devices. When [platform] is set, the other mobile platform is not queried at all, so an
+     * unresponsive Android device cannot block a run that only targets iOS. [includeWeb] alone
+     * decides whether web devices are listed.
+     */
+    fun listDevices(
+        includeWeb: Boolean,
+        host: String? = null,
+        port: Int? = null,
+        platform: Platform? = null,
+    ): List<Device> {
+        val androidDevices =
+            if (platform == null || platform == Platform.ANDROID) listAndroidDevices(host, port) else emptyList()
+        val iosDevices =
+            if (platform == null || platform == Platform.IOS) listIOSDevices() else emptyList()
+
+        return androidDevices +
+                iosDevices +
                 if (includeWeb) {
                     listWebDevices()
                 } else {
