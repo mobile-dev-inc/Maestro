@@ -5,7 +5,6 @@ import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.attribute.PosixFilePermissions
-import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -40,12 +39,12 @@ class ApiKey {
         }
 
         fun setToken(token: String?) {
+            // Restrict the directory first, so the new file is never reachable by other users
+            cachedAuthTokenFile.parent.toFile().mkdirs()
+            restrictToOwner(cachedAuthTokenFile.parent, "rwx------")
             cachedAuthTokenFile.deleteIfExists()
             if (token == null) return
 
-            // Restrict the directory first, so the new file is never reachable by other users
-            cachedAuthTokenFile.parent.createDirectories()
-            restrictToOwner(cachedAuthTokenFile.parent, "rwx------")
             cachedAuthTokenFile.createFile()
             restrictToOwner(cachedAuthTokenFile, "rw-------")
             cachedAuthTokenFile.writeText(token)

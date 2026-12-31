@@ -13,6 +13,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.inputStream
 import kotlin.io.path.setPosixFilePermissions
 import kotlin.io.path.writeText
 
@@ -60,7 +61,10 @@ class ApiKeyTest {
         assertOwnerOnly()
 
         openPermissions()
-        ApiKey.setToken("new")
+        tokenFile.inputStream().bufferedReader().use { alreadyOpen ->
+            ApiKey.setToken("new")
+            assertThat(alreadyOpen.readText()).isEqualTo("old")
+        }
 
         assertOwnerOnly()
         assertThat(ApiKey.getToken()).isEqualTo("new")
