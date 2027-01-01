@@ -46,7 +46,8 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
         return ScreenCapture(screenshotPng = screenshot?.bytes, hierarchyJson = read?.let { hierarchyJson(it, pixels) })
     }
 
-    override suspend fun captureScreenshot(): ByteArray? = captureScreen().screenshotPng
+    /** The screenshot and nothing else: the elements are not read, and neither is the display. */
+    override suspend fun captureScreenshot(): ByteArray? = orNull { device.screen.screenshot() }?.bytes
 
     override suspend fun crash(appId: AppId): AppCrashed? =
         orNull { device.crashOrNull(appId) }?.let { crash ->

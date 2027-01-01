@@ -143,7 +143,9 @@ internal class FlowExecution(
         log = ExecutionLog(ports.clock)
         val job = currentCoroutineContext()[Job]
         val capture = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreen() } }
-        val evidence = EvidenceCaptureListener(capture, ports.artifacts, options.screenshotEveryStep, COMMANDS_OFF_THE_DEVICE)
+        val screenshot = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreenshot() } }
+        val evidence =
+            EvidenceCaptureListener(capture, screenshot, ports.artifacts, options.screenshotEveryStep, COMMANDS_OFF_THE_DEVICE)
         events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
@@ -167,14 +169,14 @@ internal class FlowExecution(
     }
 
     /**
-     * What [ask] gives, or null when the device was still being asked after [capMs] and was cut off there, or
-     * when the caller cancelled before it answered. It is how a shipped listener asks the device: the call is
+     * What [ask] gives, which is null when the device could not give it, or null when the device was still being
+     * asked after [capMs] and was cut off there, or when the caller cancelled before it answered. It is how a shipped listener asks the device: the call is
      * made in [job], so the caller's cancel ends it wherever it was asked from, a listener call included.
      * Once the caller has cancelled, nothing is asked at all.
      *
      * @param job the job of the execution, or null when it has none, and then only the cap ends the call.
      */
-    private suspend fun <T : Any> askedOfTheDevice(job: Job?, capMs: Long, ask: suspend () -> T): T? =
+    private suspend fun <T : Any> askedOfTheDevice(job: Job?, capMs: Long, ask: suspend () -> T?): T? =
         if (job == null) {
             withTimeoutOrNull(capMs) { ask() }
         } else {

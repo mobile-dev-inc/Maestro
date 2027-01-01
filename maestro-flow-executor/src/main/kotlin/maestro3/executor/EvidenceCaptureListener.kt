@@ -30,6 +30,8 @@ import maestro.utils.artifacts.ArtifactKind
  *
  * @param capture asks the device for what is on screen now. It gives null when the device was still being asked
  * at the cap on a capture, and when the caller cancelled the execution meanwhile: nothing is kept then.
+ * @param screenshot asks the device for a screenshot of what is on screen now, and for no hierarchy. It gives
+ * null when [capture] would, and when the device could not take one.
  * @param artifacts where the files go.
  * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
  * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
@@ -39,6 +41,7 @@ import maestro.utils.artifacts.ArtifactKind
  */
 internal class EvidenceCaptureListener(
     private val capture: suspend () -> ScreenCapture?,
+    private val screenshot: suspend () -> ByteArray?,
     private val artifacts: ArtifactSink,
     private val everyStep: Boolean,
     private val commandsOffTheDevice: Set<String>,
@@ -62,7 +65,7 @@ internal class EvidenceCaptureListener(
 
     override suspend fun onStepStarted(event: StepStarted) {
         if (event.name in commandsOffTheDevice) offTheDevice += event.stepId
-        if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
+        if (everyStep) screenshotTaken()?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
     }
 
     /**
@@ -87,11 +90,14 @@ internal class EvidenceCaptureListener(
      * file.
      */
     suspend fun captureAtTheEnd() {
-        if (everyStep && flowStarted) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
+        if (everyStep && flowStarted) screenshotTaken()?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
     }
 
     /** What is on screen now, or null when the device is gone or [capture] gave nothing. */
     private suspend fun captured(): ScreenCapture? = if (deviceGone) null else capture()
+
+    /** A screenshot of what is on screen now, or null when the device is gone or [screenshot] gave nothing. */
+    private suspend fun screenshotTaken(): ByteArray? = if (deviceGone) null else screenshot()
 
     /** Puts what [captured] has in the bundle, as files of the step [stepId] named [name]. */
     private suspend fun keep(captured: ScreenCapture, stepId: Int, name: String) {
