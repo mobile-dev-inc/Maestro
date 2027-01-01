@@ -60,7 +60,7 @@ internal class GraalScripts(
         Engine.newBuilder(JS).useSystemProperties(false).option("engine.WarnInterpreterOnly", "false").build()
     }
 
-    /** Held to read and write [executing] and [closed] together, and to close [engine]. Never while a script executes. */
+    /** Held to read and write [executing], [inUse] and [closed] together, and to close [engine]. Never while a script executes. */
     private val lock = Any()
 
     /** The evaluation that is executing. A stop reads it from another thread. */
@@ -68,12 +68,15 @@ internal class GraalScripts(
     private var executing: Evaluation? = null
     private var closed = false
 
+    /** How many evaluations and syntax checks have a world on [engine] now. GraalJS refuses to close an engine that has one in use. */
+    private var inUse = 0
+
     /** What the last evaluation left for the next. Only the thread that evaluates reads and writes it. */
     private var kept = Kept(output = "{}", copiedText = null)
 
-    override fun syntaxError(source: String): String? {
-        val startedEngine = synchronized(lock) { startedEngine() }
-        return sandboxed(startedEngine, OutputStream.nullOutputStream()).use { context ->
+    /** A close does not end a check that is parsing, which would come back as a syntax error. See [close]. */
+    override fun syntaxError(source: String): String? = onTheEngine { startedEngine ->
+        sandboxed(startedEngine, OutputStream.nullOutputStream()).use { context ->
             try {
                 context.parse(JS, source)
                 null
@@ -102,8 +105,9 @@ internal class GraalScripts(
     }
 
     /**
-     * A script that is still executing is stopped, as by [stop] and with its limit. The engine is closed when no
-     * script is executing: here, or when the script that did not stop in time comes back.
+     * A script that is still executing is stopped, as by [stop] and with its limit. The engine is closed when
+     * nothing is using it: here, or when the script that did not stop in time comes back, or when a syntax check
+     * that was parsing has ended. It never throws for what is still using the engine.
      */
     override fun close() {
         val stillExecuting = synchronized(lock) {
@@ -112,33 +116,44 @@ internal class GraalScripts(
         }
         stillExecuting?.stop()
         http.close()
-        synchronized(lock) { if (executing == null) closeEngine() }
+        synchronized(lock) { if (inUse == 0) closeEngine() }
     }
 
     private fun evaluation(source: String, scope: ScriptScope): ScriptOutcome {
         val evaluation = Evaluation(scope)
-        val startedEngine = synchronized(lock) {
-            executing = evaluation
-            startedEngine()
-        }
-        try {
-            return evaluation.outcome(startedEngine, source)
-        } finally {
+        return onTheEngine(evaluation) { startedEngine ->
             try {
-                evaluation.close()
+                evaluation.outcome(startedEngine, source)
             } finally {
-                synchronized(lock) {
-                    executing = null
-                    if (closed) closeEngine()
-                }
+                evaluation.close()
             }
         }
     }
 
-    /** The engine, started if it was not. Called holding [lock]. */
-    private fun startedEngine(): Engine {
-        check(!closed) { "the script engine is closed" }
-        return engine.value
+    /**
+     * Does [work] with the engine, started if it was not, and counts it as using the engine until it ends. A
+     * close that came meanwhile left the engine open, and whoever is the last to end closes it.
+     *
+     * @param evaluation the evaluation [work] is, which is the one a stop or a close ends until it has ended, or
+     * null when [work] is not one.
+     */
+    private inline fun <T> onTheEngine(evaluation: Evaluation? = null, work: (Engine) -> T): T {
+        val startedEngine = synchronized(lock) {
+            check(!closed) { "the script engine is closed" }
+            engine.value.also {
+                inUse++
+                if (evaluation != null) executing = evaluation
+            }
+        }
+        try {
+            return work(startedEngine)
+        } finally {
+            synchronized(lock) {
+                if (evaluation != null) executing = null
+                inUse--
+                if (closed && inUse == 0) closeEngine()
+            }
+        }
     }
 
     /** Called holding [lock]. Closing an engine that is closed does nothing. */
