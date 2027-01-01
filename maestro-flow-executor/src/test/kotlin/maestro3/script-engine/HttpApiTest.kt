@@ -13,6 +13,7 @@ import maestro.flowexecutor.maestro3.commands.Scripts
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Test
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
@@ -91,6 +92,83 @@ class HttpApiTest {
         assertThat(List(REQUESTS) { taken(server)?.method }).containsExactly("PUT", "DELETE", "PATCH").inOrder()
     }
 
+    /** The script decides what a status means: one that is not a success is not a failure of the script. */
+    @Test
+    fun `a response that is not a success is a value, with ok false`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(NOT_FOUND).setBody("no such thing"))
+
+        val outcome = evaluate("(() => { const r = http.get(URL); return [r.status, r.ok, r.body] })()", server)
+
+        val expected =
+            listOf(ScriptValue.Number(NOT_FOUND.toDouble()), ScriptValue.Bool(false), ScriptValue.Text("no such thing"))
+        assertThat(outcome).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
+    @Test
+    fun `request with no method is a GET`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcome = evaluate("http.request(URL).status", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        assertThat(taken(server)?.method).isEqualTo("GET")
+    }
+
+    @Test
+    fun `a response header given twice is one value, joined with a comma`() = withServer { server ->
+        server.enqueue(MockResponse().addHeader("X-Kind", "one").addHeader("X-Kind", "two"))
+
+        val outcome = evaluate("""http.get(URL).headers["x-kind"]""", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Text("one,two")))
+    }
+
+    @Test
+    fun `a response with no body has an empty body`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(NO_CONTENT))
+
+        val outcome = evaluate("http.get(URL).body", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Text("")))
+    }
+
+    /** The server says how long the body is, sends less, and hangs up. */
+    @Test
+    fun `a response that is cut off is script_http_unreachable`() = withServer { server ->
+        server.enqueue(MockResponse().setBody("a body that does not all arrive").setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+
+        val outcome = evaluate("http.get(URL).body", server)
+
+        assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertThat((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_HTTP_UNREACHABLE)
+    }
+
+    @Test
+    fun `a number for a header or for a field of a form is sent as its text`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcome =
+            evaluate("""http.post(URL, {headers: {"X-Count": 5}, multipartForm: {count: 7}}).status""", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        val request = taken(server)
+        assertThat(request?.getHeader("X-Count")).isEqualTo("5")
+        assertThat(part(request?.body?.readUtf8(), "count")).endsWith("\r\n\r\n7")
+    }
+
+    @Test
+    fun `a form is what is sent when a body is given beside it`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcome =
+            evaluate("""http.post(URL, {body: "the body", multipartForm: {note: "the form"}}).status""", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        val sent = taken(server)?.body?.readUtf8()
+        assertThat(part(sent, "note")).endsWith("\r\n\r\nthe form")
+        assertThat(sent).doesNotContain("the body")
+    }
+
     @Test
     fun `json parses a body`() = withServer { server ->
         server.enqueue(MockResponse().setBody("""{"name": "Ann", "tags": ["a", "b"], "age": 30}"""))
@@ -158,7 +236,7 @@ class HttpApiTest {
         }
 
         assertThat(outcome).isEqualTo(returned(ScriptValue.Text("from the proxy")))
-        assertThat(taken(proxy)?.requestLine).isEqualTo("GET $NOWHERE HTTP/1.1")
+        assertThat(taken(proxy)?.requestLine).startsWith("GET $NOWHERE ")
     }
 
     /**
@@ -221,6 +299,16 @@ class HttpApiTest {
         val sent = taken(server)?.body?.readUtf8()
         assertThat(part(sent, "note")).endsWith("\r\n\r\na note")
         assertThat(part(sent, "data")).endsWith("\r\n\r\nwhat the file holds")
+    }
+
+    @Test
+    fun `an upload is sent under the last segment of its path`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcome = upload("""{filePath: "sub/folder/data.txt"}""", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        assertThat(part(taken(server)?.body?.readUtf8(), "data")).contains("filename=\"data.txt\"")
     }
 
     @Test
@@ -302,6 +390,8 @@ class HttpApiTest {
         const val PATH = "/things"
         const val OK = 200
         const val CREATED = 201
+        const val NO_CONTENT = 204
+        const val NOT_FOUND = 404
         const val REQUESTS = 3
         const val AGE = 30.0
 

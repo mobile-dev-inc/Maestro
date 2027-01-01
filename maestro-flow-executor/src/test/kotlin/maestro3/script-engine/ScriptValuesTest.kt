@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
+import maestro.flowexecutor.maestro3.commands.DevicePlatform
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_API_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
@@ -268,6 +269,49 @@ class ScriptValuesTest {
         assertThat(twice).isEqualTo(returned(ScriptValue.ListOf(listOf(one, one))))
     }
 
+    /** `null` and `undefined` are two values, a whole BigInt is a number, and a list is read item by item. */
+    @Test
+    fun `a script's value is read by its own kind`() = inAnEngine { scripts ->
+        val kinds = mapOf(
+            "null" to ScriptValue.Null,
+            "undefined" to ScriptValue.Undefined,
+            "'text'" to ScriptValue.Text("text"),
+            "1.5" to ScriptValue.Number(ONE_AND_A_HALF),
+            "2n" to ScriptValue.Number(2.0),
+            "false" to ScriptValue.Bool(false),
+            "(() => 1)" to ScriptValue.Other("a function"),
+            "({a: 1})" to ScriptValue.Other("an object"),
+            "[1, [null, undefined]]" to ScriptValue.ListOf(
+                listOf(ScriptValue.Number(1.0), ScriptValue.ListOf(listOf(ScriptValue.Null, ScriptValue.Undefined))),
+            ),
+        )
+
+        kinds.forEach { (script, kind) ->
+            assertWithMessage(script).that(scripts.evaluate(script, scope())).isEqualTo(returned(kind))
+        }
+    }
+
+    @Test
+    fun `what a script printed before it threw comes back with the failure`() = inAnEngine { scripts ->
+        val outcome = scripts.run("""console.log("before"); throw new Error("after")""", scope())
+
+        assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertThat(outcome.console).containsExactly("before")
+    }
+
+    @Test
+    fun `maestro platform is the device's platform, or unknown when there is none`() {
+        val platforms = listOf(DevicePlatform.Android, DevicePlatform.Ios, null).map { platform ->
+            GraalScripts(proxy = null, platform) { _, _ -> null }.use { it.evaluate("maestro.platform", scope()) }
+        }
+
+        assertThat(platforms).containsExactly(
+            returned(ScriptValue.Text("android")),
+            returned(ScriptValue.Text("ios")),
+            returned(ScriptValue.Text("unknown")),
+        ).inOrder()
+    }
+
     /** Reading a list's item can execute the script's own code: here the item is a getter, and it throws. */
     @Test
     fun `a list whose item throws when it is read fails the script`() = inAnEngine { scripts ->
@@ -309,6 +353,7 @@ class ScriptValuesTest {
 
     private companion object {
         const val THIRTY = 30.0
+        const val ONE_AND_A_HALF = 1.5
 
         /** A global the global object does not list among its members. */
         const val NOT_LISTED = "Object.defineProperty(globalThis, 'sticky', {value: 'x', enumerable: false, configurable: true})"

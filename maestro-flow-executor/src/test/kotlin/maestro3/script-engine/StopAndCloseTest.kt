@@ -14,6 +14,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -97,6 +98,40 @@ class StopAndCloseTest {
 
         assertWithMessage("close returned").that(ends(close)).isTrue()
         assertStopped(outcome)
+    }
+
+    @Test
+    fun `a stop when no script is executing does nothing`() = inAnEngine { scripts ->
+        scripts.stop()
+        val first = scripts.evaluate("1 + 1", scope())
+        scripts.stop()
+        val second = scripts.evaluate("1 + 1", scope())
+
+        val two = ScriptOutcome.Returned(ScriptValue.Number(2.0), console = emptyList())
+        assertThat(listOf(first, second)).containsExactly(two, two)
+    }
+
+    @Test
+    fun `closing twice is safe, on an engine that evaluated and on one that never did`() {
+        val evaluated = engine()
+        evaluated.evaluate("1 + 1", scope())
+        evaluated.close()
+        evaluated.close()
+
+        val neverEvaluated = engine()
+        neverEvaluated.close()
+        neverEvaluated.close()
+    }
+
+    /** An engine lives as long as its execution. One that never evaluated would otherwise start a new engine nobody closes. */
+    @Test
+    fun `an evaluation after a close is refused`() {
+        val scripts = engine()
+        scripts.close()
+
+        val thrown = assertThrows<IllegalStateException> { scripts.evaluate("1 + 1", scope()) }
+
+        assertThat(thrown).hasMessageThat().contains("closed")
     }
 
     /**
