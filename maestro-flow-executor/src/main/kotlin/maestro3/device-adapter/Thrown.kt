@@ -1,9 +1,9 @@
 package maestro.flowexecutor.maestro3.deviceadapter
 
-import dev.mobile.devicecore.prototype.api.AppCrashed
 import dev.mobile.devicecore.prototype.api.AppUnresponsive
 import dev.mobile.devicecore.prototype.api.DeviceEnvError
 import dev.mobile.devicecore.prototype.api.InjectionUnavailable
+import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.Failure
@@ -21,23 +21,23 @@ import maestro.flowexecutor.maestro3.commands.TapAtPointStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.interpreter.Performed
 import java.io.IOException
-import maestro.flowexecutor.contract.AppCrashed as CrashFailure
+import dev.mobile.devicecore.prototype.api.AppCrashed as DeviceCoreAppCrashed
 
 /**
  * What [act] gives, or the failure that what device-core threw during [during] is. Each thing device-core is
  * known to throw is caught by its own type: its four typed throws, the reserved `NotImplementedError` and a lost
  * connection. Anything else stays thrown, a cancel included: it is not the device being unavailable.
  *
- * `AppCrashed` here is device-core's exception. The contract's failure of the same name is `CrashFailure`.
+ * `AppCrashed` here is the contract's failure. device-core's exception of the same name is `DeviceCoreAppCrashed`.
  */
 internal inline fun failureIfThrown(during: DeviceStep, act: () -> Performed): Performed =
     try {
         act()
-    } catch (crashed: AppCrashed) {
+    } catch (crashed: DeviceCoreAppCrashed) {
         // device-core's own message tells its caller to ask the crash for the report. A flow's author cannot.
-        failed(CrashFailure(FailureCodes.APP_CRASHED, "${crashed.crash.appId.value} crashed"))
+        failed(AppCrashed(FailureCodes.APP_CRASHED, "${crashed.crash.appId.value} crashed"))
     } catch (unresponsive: AppUnresponsive) {
-        failed(CrashFailure(FailureCodes.APP_UNRESPONSIVE, messageOf(unresponsive)))
+        failed(AppCrashed(FailureCodes.APP_UNRESPONSIVE, messageOf(unresponsive)))
     } catch (unprepared: InjectionUnavailable) {
         failed(ExpectationFailed(Maestro3FailureCodes.SCREEN_UNREADABLE, messageOf(unprepared)))
     } catch (notBuilt: NotImplementedError) {
