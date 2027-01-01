@@ -30,18 +30,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  */
 internal class DeviceCoreAdapter(private val device: Device, override val platform: DevicePlatform?) : StepDevice {
 
-    // Caught wide on purpose: failureOf names what device-core is known to throw, and the rest is rethrown as it is.
-    @Suppress("TooGenericExceptionCaught")
-    override suspend fun perform(step: DeviceStep): Performed =
-        try {
-            performed(step)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (notBuilt: NotImplementedError) {
-            Performed(StepOutcome.Failed(failureOf(notBuilt, step) ?: throw notBuilt))
-        } catch (thrown: Exception) {
-            Performed(StepOutcome.Failed(failureOf(thrown, step) ?: throw thrown))
-        }
+    override suspend fun perform(step: DeviceStep): Performed = failureIfThrown(during = step) { performed(step) }
 
     override suspend fun captureScreen(): ScreenCapture =
         ScreenCapture(

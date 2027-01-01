@@ -9,28 +9,39 @@ import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
+import maestro.flowexecutor.maestro3.interpreter.Performed
 import java.io.IOException
 import maestro.flowexecutor.contract.AppCrashed as CrashFailure
 
 /**
- * The failure that something device-core threw during [during] is, or null when it is nothing device-core is
- * known to throw. The caller rethrows that: it is not the device being unavailable.
+ * What [act] gives, or the failure that what device-core threw during [during] is. Each thing device-core is
+ * known to throw is caught by its own type: its four typed throws, the reserved `NotImplementedError` and a lost
+ * connection. Anything else stays thrown, a cancel included: it is not the device being unavailable.
  *
  * `AppCrashed` here is device-core's exception. The contract's failure of the same name is `CrashFailure`.
  */
-internal fun failureOf(thrown: Throwable, during: DeviceStep): Failure? =
-    when (thrown) {
-        is AppCrashed -> CrashFailure(FailureCodes.APP_CRASHED, messageOf(thrown))
-        is AppUnresponsive -> CrashFailure(FailureCodes.APP_UNRESPONSIVE, messageOf(thrown))
-        is InjectionUnavailable -> ExpectationFailed(Maestro3FailureCodes.SCREEN_UNREADABLE, messageOf(thrown))
-        is NotImplementedError -> FlowInvalid(Maestro3FailureCodes.COMMAND_UNSUPPORTED, messageOf(thrown))
-        is DeviceEnvError -> environmentFailure(thrown, during)
-        is IOException -> DeviceUnavailable(FailureCodes.DEVICE_UNAVAILABLE, messageOf(thrown))
-        else -> null
+internal inline fun failureIfThrown(during: DeviceStep, act: () -> Performed): Performed =
+    try {
+        act()
+    } catch (crashed: AppCrashed) {
+        failed(CrashFailure(FailureCodes.APP_CRASHED, messageOf(crashed)))
+    } catch (unresponsive: AppUnresponsive) {
+        failed(CrashFailure(FailureCodes.APP_UNRESPONSIVE, messageOf(unresponsive)))
+    } catch (unprepared: InjectionUnavailable) {
+        failed(ExpectationFailed(Maestro3FailureCodes.SCREEN_UNREADABLE, messageOf(unprepared)))
+    } catch (notBuilt: NotImplementedError) {
+        failed(FlowInvalid(Maestro3FailureCodes.COMMAND_UNSUPPORTED, messageOf(notBuilt)))
+    } catch (environment: DeviceEnvError) {
+        failed(environmentFailure(environment, during))
+    } catch (lost: IOException) {
+        failed(DeviceUnavailable(FailureCodes.DEVICE_UNAVAILABLE, messageOf(lost)))
     }
+
+private fun failed(failure: Failure): Performed = Performed(StepOutcome.Failed(failure))
 
 private fun environmentFailure(error: DeviceEnvError, during: DeviceStep): Failure =
     when (error) {
