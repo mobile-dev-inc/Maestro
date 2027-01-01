@@ -49,13 +49,16 @@ data class FlowStarted(
  * @property stepId the step's id. The first step of an execution has the id 0, and each step after it has
  * the id of the step before plus one. A step id is unique within one execution only.
  * @property parentStepId the id of the step this one executes inside. Null for a top-level step. A command
- * that holds other commands, such as a loop, a retry or a command that runs a subflow file, gets one step of
- * its own, and that step is the parent of the steps inside it. A hook is a list, not a command, so it gets
- * no step: a command of a top-level hook has a null parent, and a command of a subflow's hook has the step
- * of the command that runs the subflow as its parent.
+ * that holds other commands, such as a loop, a retry or a command that runs a subflow file, gets one step
+ * each time it executes, and that step is the parent of the steps inside it. So a step's parent is always a
+ * step of the command its own command is written inside ([CommandIds.parentOf]), and never a step of its own
+ * command. A pass of a loop and an attempt of a retry get no step. A hook is a list, not a command, so it
+ * gets no step: a command of a top-level hook has a null parent, and a command of a subflow's hook has the
+ * step of the command that runs the subflow as its parent.
  * @property commandId the id of the command this step is an occurrence of, equal to [CommandInfo.id] for
- * that command. One command can have many steps: a command inside a loop gets one step per pass, and an
- * executor may give several steps to one command for other reasons.
+ * that command. A command has one step each time it executes: a command inside a loop gets a new step on
+ * every pass, and one inside a retry on every attempt. A command that is skipped, such as one whose condition
+ * does not hold, also gets one step, which finishes [StepOutcome.Skipped], and the commands it holds get none.
  * @property name the command's name, such as `tapOn`.
  * @property description the command described with values filled in. If evaluating it fails, this is the
  * description as written, and the step's [StepFinished] follows at once.
@@ -79,9 +82,19 @@ data class StepStarted(
  * A step ended. Every [StepStarted] is followed by exactly one of these with the same [stepId], including
  * after a cancel.
  *
- * Two outcomes are fixed. A step that was open when the caller cancelled the flow finishes
- * [StepOutcome.Failed] with a [Cancelled] failure. A loop, retry or subflow step whose child failed finishes
- * [StepOutcome.Failed] with the child's failure.
+ * Three outcomes are fixed. A step that was open when the caller cancelled the flow finishes
+ * [StepOutcome.Failed] with a [Cancelled] failure. A loop, retry or subflow step that fails because a step
+ * inside it failed finishes [StepOutcome.Failed] with that step's failure, unless its own command was told to
+ * carry on after a failure (in Maestro's flow syntax, a command marked optional): then it finishes
+ * [StepOutcome.Warned] with that failure, and the flow carries on. And a step inside a retry whose
+ * command fails finishes [StepOutcome.Failed], with its failure and the usual try at a screenshot, even when
+ * a later attempt passes: the retry's step then finishes [StepOutcome.Passed].
+ *
+ * So a `Failed` step can appear in a flow whose verdict is `Passed`. Only the result's verdict
+ * ([FlowExecutionResult.verdict]) says whether the flow failed.
+ *
+ * [StepOutcome.Warned] always means the same: the command failed and the flow was told to carry on, so later
+ * commands execute and the flow can still pass.
  *
  * The event carries no files. A failure screenshot or hierarchy, when the executor captured one, is an
  * [ArtifactWritten] with the step's id.

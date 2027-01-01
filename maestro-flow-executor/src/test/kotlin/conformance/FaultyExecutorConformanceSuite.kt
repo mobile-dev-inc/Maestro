@@ -15,8 +15,8 @@ class FaultyExecutorConformanceSuite : FlowExecutorConformanceTest<FakeDevice>()
         val mistaken = System.getProperty(MISTAKEN_SCENARIO_PROPERTY)?.let { ConformanceScenario.valueOf(it) }
         return object : ConformanceHarness<FakeDevice> by scripted {
             override fun flow(scenario: ConformanceScenario): ScenarioFlow = when {
-                scenario == ConformanceScenario.SecondStepFails && System.getProperty(NESTED_FAILURE_PROPERTY) != null ->
-                    ScenarioFlow(files = mapOf("flow.script" to "pass\nloop 1 fail\npass\n"), main = "flow.script")
+                scenario.name == System.getProperty(OTHER_FLOW_SCENARIO_PROPERTY) ->
+                    ScenarioFlow(files = mapOf("flow.script" to System.getProperty(OTHER_FLOW_PROPERTY)), main = "flow.script")
                 scenario != mistaken -> scripted.flow(scenario)
                 // A flow that ends without starting a step, so the cancel scenario ends the same way every time.
                 scenario == ConformanceScenario.WaitsUntilCancelled -> scripted.flow(ConformanceScenario.DoesNotLoad)
@@ -36,9 +36,12 @@ class FaultyExecutorConformanceSuite : FlowExecutorConformanceTest<FakeDevice>()
         const val MISTAKEN_SCENARIO_PROPERTY = "maestro.conformance.mistakenScenario"
 
         /**
-         * Optional. When set, the harness's `SecondStepFails` flow fails inside a loop, so its second command
-         * holds another command, which the scenario does not allow.
+         * Optional. The name of a scenario for which the harness supplies the script in [OTHER_FLOW_PROPERTY]
+         * in place of its own, to get that scenario's flow wrong in a particular way.
          */
-        const val NESTED_FAILURE_PROPERTY = "maestro.conformance.nestedFailure"
+        const val OTHER_FLOW_SCENARIO_PROPERTY = "maestro.conformance.otherFlowScenario"
+
+        /** The script for [OTHER_FLOW_SCENARIO_PROPERTY]. */
+        const val OTHER_FLOW_PROPERTY = "maestro.conformance.otherFlow"
     }
 }

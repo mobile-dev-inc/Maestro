@@ -13,9 +13,10 @@ class ScriptedHarness(private val fault: Fault) : ConformanceHarness<FakeDevice>
     override fun device() = FakeDevice()
 
     override fun flow(scenario: ConformanceScenario): ScenarioFlow = when (scenario) {
-        ConformanceScenario.Passes -> single("pass\npass\n")
-        // The first command may retry, as long as it passes.
-        ConformanceScenario.SecondStepFails -> single(if (fault == Fault.FirstCommandRetries) "retry\nfail\npass\n" else "pass\nfail\npass\n")
+        // A command may be skipped, as long as it has its one step.
+        ConformanceScenario.Passes -> single(if (fault == Fault.ACommandIsSkipped) "pass\nskip\npass\n" else "pass\npass\n")
+        // The first command may be a retry whose first attempt fails, as long as the retry passes.
+        ConformanceScenario.SecondStepFails -> single(if (fault == Fault.FirstCommandRetries) "retry flaky\nfail\npass\n" else "pass\nfail\npass\n")
         ConformanceScenario.LoopOfThreePasses -> single("loop 3 pass\n")
         ConformanceScenario.SubflowUsedTwice -> ScenarioFlow(
             files = mapOf(
@@ -26,6 +27,9 @@ class ScriptedHarness(private val fault: Fault) : ConformanceHarness<FakeDevice>
         )
         ConformanceScenario.WaitsUntilCancelled -> single("wait\npass\n")
         ConformanceScenario.DoesNotLoad -> single("pass\nexplode\n")
+        ConformanceScenario.CarriesOnAfterAFailure -> single("pass\nwarn\npass\n")
+        ConformanceScenario.RetryPassesAtSecondAttempt -> single("retry flaky\n")
+        ConformanceScenario.FailsInsideACommand -> single("pass\nloop 1 fail\npass\n")
     }
 
     private fun single(text: String) = ScenarioFlow(files = mapOf("flow.script" to text), main = "flow.script")
