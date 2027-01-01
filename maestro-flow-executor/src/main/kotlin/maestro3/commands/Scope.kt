@@ -44,6 +44,5 @@ internal data class Scope(val script: ScriptScope, val appId: AppId) {
  * @param flowEnv the `env` of the flow's header.
  * @param external what the caller passes in.
  */
-@Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
 internal fun startingEnv(base: Map<String, String>, flowEnv: Map<String, String>, external: Map<String, String>): Map<String, String> =
-    emptyMap()
+    base + flowEnv + external
