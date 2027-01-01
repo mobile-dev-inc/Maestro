@@ -216,6 +216,20 @@ class ScriptValuesTest {
         }
     }
 
+    /**
+     * An `output` written as a number has a first character that is not an object's, and one written as nothing
+     * has no text at all. The script's author did the same thing in both and reads the same message, which is
+     * not JavaScript's error for the engine's own look at a text that is not there.
+     */
+    @Test
+    fun `an output written as nothing fails with the message of one written as something else`() = inAnEngine { scripts ->
+        val messages = listOf("output.toJSON = () => 5", "output.toJSON = () => undefined")
+            .map { leaves -> (scripts.run(leaves, scope()) as? ScriptOutcome.Threw)?.failure?.message }
+
+        assertThat(messages[0]).contains("output")
+        assertThat(messages[1]).isEqualTo(messages[0])
+    }
+
     @Test
     fun `what a script put in output before it threw is kept`() = inAnEngine { scripts ->
         val threw = scripts.run("""output.before = "kept"; throw new Error("after")""", scope())
