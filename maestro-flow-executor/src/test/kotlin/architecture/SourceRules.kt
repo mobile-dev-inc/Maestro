@@ -203,6 +203,9 @@ object SourceRules {
     private val DECLARATION = Regex("""\b(?:class|object|interface)\s+([A-Za-z_]\w*)""")
     private val SUPERTYPE_NAME = Regex("""[\w.]+""")
     private val EXPR_CASE = Regex("""\b(Literal|Script|TextTemplate)\b""")
+    private val EXPR_OR_CASE = Regex("""\b(Expr|Literal|Script|TextTemplate)\b""")
+    private const val YAML_TREE = "maestro3/loader/YamlTree.kt"
+    private const val YAML_EXPR_WHY = "loader/YamlTree.kt reads YAML nodes, so it may read a value and may not name an Expr"
     private val EXPR_FIELD = Regex("""(?:\.|::)\s*(value|source|parts)\b""")
     private val TYPE_TEST_BEFORE = Regex("""\bis\s+$""")
     private val EVALUATOR_FILES =
@@ -316,12 +319,19 @@ object SourceRules {
      * The loader may import a case under its own name and call its constructor, and nothing else. A value built
      * that way has an inferred type, which this rule cannot follow, so the loader may also not read a property
      * called `value`, `source` or `parts` of anything.
+     *
+     * `loader/YamlTree.kt` is the other way round. It reads YAML nodes, whose text is a property called `value`,
+     * so it may read those three. In exchange it may not name `Expr` or a case of it at all, not even to
+     * construct one.
      */
     fun exprReadOutsideEvaluator(file: SourceFile): List<String> {
         if (!file.path.startsWith(MAESTRO3_FOLDER) || file.path in EVALUATOR_FILES) return emptyList()
         val code = SourceText.withoutCommentsAndStrings(file.text)
         if (!file.path.startsWith("maestro3/loader/")) {
             return EXPR_CASE.findAll(code).map { line(file, it.value, code, it.range.first, EXPR_WHY) }.toList()
+        }
+        if (file.path == YAML_TREE) {
+            return EXPR_OR_CASE.findAll(code).map { line(file, it.value, code, it.range.first, YAML_EXPR_WHY) }.toList()
         }
 
         val imports = IMPORT_IN_CODE.findAll(code).toList()
