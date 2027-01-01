@@ -3,13 +3,16 @@ package maestro.flowexecutor.maestro3.behavior
 import com.google.common.truth.Truth.assertThat
 import dev.mobile.devicecore.prototype.api.AppId
 import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
@@ -18,6 +21,9 @@ import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
+import maestro.flowexecutor.maestro3.commands.ScriptOutcome
+import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.TapAtPointStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
@@ -303,5 +309,64 @@ class ExprTest {
 
         assertThat(execution.events.filterIsInstance<FlowStarted>().map { it.appId }).containsExactly("com.x")
         assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.x")))
+    }
+
+    /** Each script inside text goes through the conversion table by itself: the word `undefined` is never typed. */
+    @Test
+    fun `a script inside text that gives nothing types nothing`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: "user ${'$'}{N}"
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        val finished = execution.events.filterIsInstance<StepFinished>()
+        assertThat(execution.steps).containsExactly(StepSummary("inputText \"user \${N}\"", Failed, VALUE_INVALID))
+        assertThat(finished.single().failure).isInstanceOf(FlowInvalid::class.java)
+        val message = finished.single().failure?.message.orEmpty().replace("`", "").lowercase()
+        assertThat(message).contains("text")
+        assertThat(message).contains("\${n}")
+        assertThat(device.steps).isEmpty()
+    }
+
+    @Test
+    fun `a number from a script inside text is written out as text`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: "total ${'$'}{1 + 1} of ${'$'}{0.5 * 5}"
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(InputTextStep("total 2 of 2.5"))
+    }
+
+    /** The script did not throw: the engine did. That is not the flow's failure, and it is still the step's. */
+    @Test
+    fun `a throw from the script engine that is not the script's fails the step as an internal error`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{NAME}
+            - tapOn: After
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, ports = { it.copy(scripts = ScriptsThatThrow(it.scripts)) })
+
+        assertThat(execution.steps).containsExactly(StepSummary("inputText \${NAME}", Failed, INTERNAL_ERROR))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(device.steps).isEmpty()
+    }
+
+    /** The script engine it is given, except that evaluating a value throws what no script threw. */
+    private class ScriptsThatThrow(real: Scripts) : Scripts by real {
+        override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = error("the engine broke")
     }
 }

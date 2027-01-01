@@ -549,6 +549,29 @@ class ReadFlowTest {
         }
     }
 
+    /** The workspace root is reached through a link, so a file's real path is not under the root the caller gave. */
+    @Test
+    fun `files lists each file under the workspace root as given`() {
+        val files = mapOf(
+            "flow.yaml" to "appId: com.example\n---\n- runScript: top.js\n- runFlow: flows/sub.yaml",
+            "top.js" to "output.top = 1",
+            "flows/sub.yaml" to "- runScript: ../scripts/setup.js",
+            "scripts/setup.js" to "output.setup = 1",
+        )
+
+        inWorkspace(files) { real ->
+            inWorkspace(emptyMap(), links = mapOf("workspace" to real)) { elsewhere ->
+                val root = elsewhere.resolve("workspace")
+                val underRoot = { file: Path -> if (file.startsWith(root)) root.relativize(file).joinToString("/") else "$file" }
+
+                val info = Maestro3FlowExecutor().readFlow(FlowFile(root.resolve("flow.yaml"), root))
+
+                assertThat(info.files.map(underRoot)).containsExactly("top.js", "flows/sub.yaml", "scripts/setup.js")
+                assertThat(info.commands.last().subflow?.files?.map(underRoot)).containsExactly("scripts/setup.js")
+            }
+        }
+    }
+
     @Test
     fun `a subflow's files are its own`() {
         val flow = """

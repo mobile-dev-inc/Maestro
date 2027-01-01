@@ -6,9 +6,11 @@ import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
@@ -168,5 +170,45 @@ class LaunchAppTest {
 
         assertThat(execution.steps).containsExactly(StepSummary("launchApp com.example", Warned, APP_LAUNCH_FAILED))
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** No one script gave the blank text, so only the text they make together can be refused. */
+    @Test
+    fun `an app id that scripts put together and that comes out blank is the flow's mistake too`() {
+        val flow = """
+            appId: ${'$'}{A}${'$'}{B}
+            ---
+            - launchApp
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, env = mapOf("A" to " ", "B" to " "))
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.failure).isInstanceOf(FlowInvalid::class.java)
+        assertThat(execution.failure?.code).isEqualTo(VALUE_INVALID)
+        assertThat(execution.events.filterIsInstance<FlowFinished>()).hasSize(1)
+        assertThat(execution.events.filterIsInstance<FlowStarted>()).isEmpty()
+        assertThat(device.steps).isEmpty()
+    }
+
+    @Test
+    fun `launchApp refuses an app that scripts put together and that comes out blank`() {
+        val flow = """
+            appId: com.example
+            ---
+            - launchApp: ${'$'}{A}${'$'}{B}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, env = mapOf("A" to " ", "B" to " "))
+
+        assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to VALUE_INVALID)
+        val failure = execution.events.filterIsInstance<StepFinished>().single().failure
+        assertThat(failure).isInstanceOf(FlowInvalid::class.java)
+        val message = failure?.message.orEmpty().replace("`", "").lowercase()
+        assertThat(message).contains("appid")
+        assertThat(message).contains("blank")
+        assertThat(device.steps).isEmpty()
     }
 }

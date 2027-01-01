@@ -305,6 +305,34 @@ class CrashAndCancelTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
     }
 
+    /** The same for a script written in a value: it is stopped where it is, and the execution ends cancelled. */
+    @Test
+    fun `a cancel stops a script in a value that never returns`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{http.get(URL), (() => { while (true) {} })()}
+        """
+        val cancel = Cancel()
+        val device = FakeDevice()
+
+        val execution = MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    cancel.now()
+                    return MockResponse().setResponseCode(200)
+                }
+            }
+
+            execute(flow, device, env = mapOf("URL" to server.url("/").toString()), cancel = cancel)
+                .also { assertThat(server.requestCount).isEqualTo(1) }
+        }
+
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(device.steps).isEmpty()
+    }
+
     /** `optional` absorbs an expectation that failed. A cancel is not one: the step is `Failed`, not `Warned`. */
     @Test
     fun `an optional step in flight at a cancel is cancelled, not warned`() {
