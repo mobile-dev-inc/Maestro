@@ -41,9 +41,6 @@ internal object Maestro3FailureCodes {
     /** `DeviceUnavailable`: the connection to the device failed. */
     const val DEVICE_TRANSPORT_FAILED = "device_transport_failed"
 
-    /** `InternalError`: the caller set an execution option that is not built yet. */
-    const val OPTION_NOT_BUILT = "option_not_built"
-
     /** `InternalError`: the proxy the caller gave for script HTTP cannot be used. */
     const val SCRIPT_PROXY_UNUSABLE = "script_proxy_unusable"
 
