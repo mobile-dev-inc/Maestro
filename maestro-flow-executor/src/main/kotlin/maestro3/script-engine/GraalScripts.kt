@@ -358,7 +358,8 @@ internal class GraalScripts(
          *
          * `keep` gives what is carried to the next evaluation: the JSON text of `output` and the copied text. It
          * reads the `output` and `maestro` objects made here, whatever the script made of the globals with those
-         * names, and throws when `output` is not written as an object.
+         * names, and throws when `output` is not written as an object: as something else, or as nothing, which
+         * has no first character to read.
          */
         val SET_UP: Source = Source.newBuilder(
             JS,
@@ -385,7 +386,7 @@ internal class GraalScripts(
                     isUndefined: (value) => value === undefined,
                     keep() {
                         const text = stringify(output)
-                        if (typeof text !== "string" || text[0] !== "{") throw new TypeError("it is not written as an object")
+                        if (text[0] !== "{") throw new TypeError("it is not written as an object")
                         const copied = maestro.copiedText
                         return [text, typeof copied === "string" ? copied : null]
                     },
