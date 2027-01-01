@@ -31,7 +31,7 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             Resolved.Missing -> flowFile.text
             Resolved.Outside -> null
         }
-        val decodeFile = { written: String, file: Path -> decode(written, file, scriptSyntax) { files.mentioningFile(it) } }
+        val decodeFile = { written: String, file: Path -> decode(written, file, scriptSyntax, files.mentioningFile(file)) }
         val decoded = text?.let { decodeFile(it, flowFile.path) } ?: Decoded(null, listOf(problem(flowFile, notRead(found))))
         val flow = decoded.flow ?: return LoadResult.Invalid(decoded.diagnostics)
 

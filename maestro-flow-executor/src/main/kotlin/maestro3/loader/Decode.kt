@@ -26,18 +26,19 @@ internal class Decoded(val flow: Flow?, val diagnostics: List<Diagnostic>)
  * Decodes the text of one flow file into a flow. It reads no file and executes nothing. It does not stop at the
  * first problem: a command with a problem is left out and the ones beside it are still decoded.
  *
- * @param file the file the text is from. A path the flow writes is resolved from it, and not checked or read.
+ * @param file the file the text is from, which is where each problem and each command is said to be. A path
+ * the flow writes is kept as written: nothing here joins it to this one.
  * @param scriptSyntax checks each `${...}`.
- * @param mentioning makes the value a path is later resolved from, for the flow file and each script file.
+ * @param mentioningFile the flow file, as what a path written in it is resolved from.
  */
-internal fun decode(text: String, file: Path, scriptSyntax: ScriptSyntax, mentioning: (Path) -> MentioningFile): Decoded =
+internal fun decode(text: String, file: Path, scriptSyntax: ScriptSyntax, mentioningFile: MentioningFile): Decoded =
     when (val parsed = parseYaml(text, file)) {
         is YamlParse.Problem -> Decoded(null, listOf(parsed.problem))
-        is YamlParse.Documents -> Decoding(file, scriptSyntax, mentioning).flow(parsed.documents)
+        is YamlParse.Documents -> Decoding(file, scriptSyntax, mentioningFile).flow(parsed.documents)
     }
 
 /** One decode of one file: it collects the problems as it goes. */
-internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val mentioning: (Path) -> MentioningFile) {
+internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val mentioningFile: MentioningFile) {
     private val problems = mutableListOf<Diagnostic>()
 
     /** How many problems have been found so far. */
@@ -76,7 +77,7 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
             file = file,
         )
         keys.reportUnclaimed()
-        return Flow(decoded, commands(commands), files = emptyList(), mentioningFile = mentioning(file))
+        return Flow(decoded, commands(commands), files = emptyList(), mentioningFile = mentioningFile)
     }
 
     /** The commands in [list]. One that has a problem is left out. */

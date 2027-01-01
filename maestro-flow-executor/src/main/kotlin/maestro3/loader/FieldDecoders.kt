@@ -29,7 +29,6 @@ import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
 import maestro.flowexecutor.maestro3.commands.TextType
 import maestro.flowexecutor.maestro3.commands.ValueType
 import maestro.flowexecutor.maestro3.commands.valueInvalidMessage
-import java.nio.file.Path
 
 /**
  * The shared field decoders, over the keys written at one place in a flow: under a command, in the header,
@@ -196,7 +195,8 @@ internal class FieldDecoders(
 
     /**
      * What a `runFlow` executes: the flow file under the key [file], or the commands under the key [commands].
-     * The file's path is resolved from the flow that writes it and is not checked or read here.
+     * The file's path is kept as written. Nothing here resolves it, checks it or reads it: until the loader
+     * links the flow, the reference's path is the file it is written in.
      */
     fun flowToRun(file: String, commands: String): FlowToRun? {
         val inFile = path(file)
@@ -206,7 +206,7 @@ internal class FieldDecoders(
                 problem("$owner takes a file or `$commands`, not both")
                 null
             }
-            wrote(file) -> inFile?.let { (written, path) -> FlowToRun.InFile(SubflowRef(path, written)) }
+            wrote(file) -> inFile?.let { FlowToRun.InFile(SubflowRef(decoding.file, it)) }
             wrote(commands) -> inline?.let { FlowToRun.Inline(it) }
             else -> {
                 problem("$owner needs a file or `$commands`")
@@ -216,21 +216,21 @@ internal class FieldDecoders(
     }
 
     /**
-     * The script file under the key [name]. Its path is resolved from the flow that writes it and is not checked
-     * here, and the file is not read: its text is empty until the loader links the flow.
+     * The script file under the key [name]. Its path is kept as written. Nothing here resolves it, checks it
+     * or reads it: until the loader links the flow, the script is the file it is written in, with no text.
      */
     fun scriptFile(name: String): ScriptFile? =
-        path(needed(name))?.let { (written, path) -> ScriptFile(path, written, source = "", mentioningFile = decoding.mentioning(path)) }
+        path(needed(name))?.let { ScriptFile(decoding.file, it, source = "", mentioningFile = decoding.mentioningFile) }
 
-    /** The path under the key [name], as written and resolved from the flow file. A path is never a script. */
-    private fun path(name: String): Pair<String, Path>? {
+    /** The path under the key [name], as written. A path is never a script. */
+    private fun path(name: String): String? {
         val node = take(name) ?: return null
         val written = plain(node, name, TextType) ?: return null
         if (partsOf(written).any { it is Part.Code }) {
             problem("a file path is read when the flow loads, so `$name` cannot be a script", node)
             return null
         }
-        return written to decoding.file.resolveSibling(written).normalize()
+        return written
     }
 
     /** The variables under the key [name], each a name and text. */
