@@ -26,7 +26,7 @@ class ArtifactWriter(
     fun beforeManifest(action: suspend () -> Unit) = Unit
 
     override suspend fun write(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String, bytes: ByteArray): ArtifactWrite =
-        ArtifactWrite.Rejected("not built")
+        ArtifactWrite.NameRejected("not built")
 
     override suspend fun finish(): ArtifactManifest = ArtifactManifest()
 

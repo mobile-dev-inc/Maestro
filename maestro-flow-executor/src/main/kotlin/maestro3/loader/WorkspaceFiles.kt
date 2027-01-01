@@ -22,6 +22,10 @@ class WorkspaceFiles(root: Path) {
     /**
      * Where [reference] leads.
      *
+     * The top-level flow file, which no file mentions, is found the same way: `resolve(from = flowFile.path,
+     * reference = flowFile.path.toString())`. A path that is not relative is taken as it is, and it is still
+     * held to the root, so this is also what rejects a flow file outside the workspace. There is no other read.
+     *
      * @param from the file that mentions it. It need not be a file on disk: unsaved text has a path too.
      * @param reference the path as written.
      */

@@ -56,7 +56,7 @@ fun interface Clock {
 /** Where a file the execution produces goes. The artifact writer implements it. */
 interface ArtifactSink {
     /**
-     * Puts one file in the bundle.
+     * Puts one file in the bundle. It throws when the file cannot be written.
      *
      * @param stepId the step the file belongs to, or null when it belongs to the whole flow.
      * @param name the file's name without an extension, as a flow may give it.
@@ -77,9 +77,11 @@ sealed interface ArtifactWrite {
     data class Written(val relativePath: String) : ArtifactWrite
 
     /**
-     * The file was not written.
+     * The name the flow gave the file is not one a file may have, so nothing was written. It is the flow's
+     * fault and nothing else is reported this way: a file that could not be written for any other reason, an
+     * I/O error included, is thrown by [ArtifactSink.write] and never returned.
      *
-     * @property reason why, in words.
+     * @property reason what is wrong with the name, in words.
      */
-    data class Rejected(val reason: String) : ArtifactWrite
+    data class NameRejected(val reason: String) : ArtifactWrite
 }
