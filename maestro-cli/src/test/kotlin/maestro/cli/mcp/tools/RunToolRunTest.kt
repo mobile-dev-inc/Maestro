@@ -9,7 +9,13 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -37,7 +43,6 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
 import kotlin.io.path.exists
 
 /**
@@ -87,7 +92,9 @@ class RunToolRunTest {
         return Files.writeString(file, content)
     }
 
-    private fun run(arguments: JsonObjectBuilder.() -> Unit): CallToolResult = RunTool.handle(
+    private fun run(arguments: JsonObjectBuilder.() -> Unit): CallToolResult = runBlocking { call(arguments) }
+
+    private suspend fun call(arguments: JsonObjectBuilder.() -> Unit): CallToolResult = RunTool.handle(
         CallToolRequest(
             CallToolRequestParams(
                 name = "run",
@@ -99,9 +106,9 @@ class RunToolRunTest {
         ),
         executor,
         SequentialFlowSuiteRunner(),
-    ) { deviceId, block ->
+    ) { deviceId ->
         devicesAskedFor += deviceId
-        block(mockk<Maestro>(relaxed = true))
+        mockk<Maestro>(relaxed = true)
     }
 
     private fun CallToolResult.text() = (content.single() as TextContent).text
@@ -254,6 +261,73 @@ class RunToolRunTest {
     }
 
     @Test
+    fun `a file named twice runs twice, with a result and an output folder each time`() {
+        // Given
+        flow("login.yaml")
+
+        // When
+        val result = run {
+            putJsonArray("files") {
+                add("login.yaml")
+                add("login.yaml")
+            }
+        }
+
+        // Then
+        assertThat(result.isError).isFalse()
+        assertThat(executedFlows()).containsExactly("login.yaml", "login.yaml")
+        val json = result.json()
+        assertThat(json["total_flows"]!!.jsonPrimitive.content).isEqualTo("2")
+        assertThat(json["total_commands_executed"]!!.jsonPrimitive.content).isEqualTo("4")
+        assertThat(json["results"]!!.jsonArray.map { it.jsonObject["file"]!!.jsonPrimitive.content })
+            .containsExactly(workspace.resolve("login.yaml").toString(), workspace.resolve("login.yaml").toString())
+        assertThat(executor.executed.map { it.second.outputDir })
+            .containsExactly(debugOutput.resolve("login"), debugOutput.resolve("login-2")).inOrder()
+    }
+
+    @Test
+    fun `a named file runs whatever it is called, also when a folder search would leave it out`() {
+        // Given: a flow that is not named like a YAML file, and one named like a workspace config.
+        flow("steps.txt")
+        flow("config.yaml")
+        flow("login.yaml")
+
+        // When
+        val result = run {
+            putJsonArray("files") {
+                add("steps.txt")
+                add("config.yaml")
+                add("login.yaml")
+            }
+        }
+
+        // Then
+        assertThat(result.isError).isFalse()
+        assertThat(executedFlows()).containsExactly("steps.txt", "config.yaml", "login.yaml").inOrder()
+        assertThat(result.json()["total_flows"]!!.jsonPrimitive.content).isEqualTo("3")
+    }
+
+    @Test
+    fun `a folder named among the files is not searched, and is an error that names it`() {
+        // Given
+        flow("login.yaml")
+        flow("more/checkout.yaml")
+
+        // When
+        val result = run {
+            putJsonArray("files") {
+                add("login.yaml")
+                add("more")
+            }
+        }
+
+        // Then
+        assertThat(result.isError).isTrue()
+        assertThat(result.text()).startsWith("1 flow does not load:\nmore:")
+        assertThat(executor.executed).isEmpty()
+    }
+
+    @Test
     fun `a file that is missing is named, and nothing is executed`() {
         // Given
         flow("login.yaml")
@@ -396,11 +470,41 @@ class RunToolRunTest {
         }
 
         // When
-        val calls = (1..3).map { thread { run { putJsonArray("files") { add("login.yaml") } } } }
-        calls.forEach { it.join() }
+        runBlocking(Dispatchers.Default) {
+            (1..3).map { async { call { putJsonArray("files") { add("login.yaml") } } } }.awaitAll()
+        }
 
         // Then
         assertThat(executor.executed).hasSize(3)
         assertThat(mostAtOnce.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `a call that is cancelled while it waits for its turn stops waiting, and never executes`() {
+        // Given: a first call that is executing until it is let go.
+        flow("login.yaml")
+        flow("checkout.yaml")
+        val firstIsExecuting = CompletableDeferred<Unit>()
+        val letFirstFinish = CompletableDeferred<Unit>()
+        executor.whileExecuting = {
+            firstIsExecuting.complete(Unit)
+            letFirstFinish.await()
+        }
+
+        runBlocking(Dispatchers.Default) {
+            val first = async { call { putJsonArray("files") { add("login.yaml") } } }
+            firstIsExecuting.await()
+            val second = async { call { putJsonArray("files") { add("checkout.yaml") } } }
+            delay(200)
+
+            // When
+            second.cancelAndJoin()
+
+            // Then
+            assertThat(second.isCancelled).isTrue()
+            letFirstFinish.complete(Unit)
+            assertThat(first.await().isError).isFalse()
+        }
+        assertThat(executedFlows()).containsExactly("login.yaml")
     }
 }

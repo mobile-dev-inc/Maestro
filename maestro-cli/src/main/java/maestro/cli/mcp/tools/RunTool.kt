@@ -2,7 +2,11 @@ package maestro.cli.mcp.tools
 
 import io.modelcontextprotocol.kotlin.sdk.types.*
 import io.modelcontextprotocol.kotlin.sdk.server.RegisteredTool
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import maestro.Maestro
 import maestro.cli.mcp.McpMaestroSessionManager
@@ -12,6 +16,7 @@ import maestro.cli.util.FlowEnv
 import maestro.cli.util.FlowLoadErrors
 import maestro.cli.util.WorkingDirectory
 import maestro.cli.util.WorkspaceRoot
+import maestro.flowexecutor.contract.Diagnostic
 import maestro.flowexecutor.contract.FlowExecutor
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInfo
@@ -26,6 +31,7 @@ import maestro.flowrunner.FlowSuiteConfig
 import maestro.flowrunner.FlowSuiteListener
 import maestro.flowrunner.FlowSuiteLoadException
 import maestro.flowrunner.FlowSuiteRunner
+import maestro.flowrunner.InvalidFlowsException
 import maestro.flowrunner.SequentialFlowSuiteRunner
 import maestro.flowrunner.Workspace
 import maestro.flowrunner.FlowResult as SuiteFlowResult
@@ -34,8 +40,6 @@ import maestro.orchestra.yaml.YamlCommandReader
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
 import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.readText
 
@@ -47,9 +51,10 @@ object RunTool {
     private const val INLINE_FLOW_FILE_NAME = "maestro-flow.yaml"
 
     // One executor for the server's whole life. Its executions must not overlap, and a client can send a
-    // second call before the first one answers, so a call waits here for the one before it.
+    // second call before the first one answers, so a call waits here for the one before it, whichever
+    // device each is for. A call that is cancelled while it waits stops waiting.
     private val executor: FlowExecutor<Maestro> by lazy { Maestro2FlowExecutor() }
-    private val oneExecutionAtATime = ReentrantLock()
+    private val oneExecutionAtATime = Mutex()
     private const val TOOL_DESCRIPTION = """
         Simulate user interactions with a mobile device by running raw Maestro commands or Maestro flow files.
 
@@ -67,6 +72,9 @@ object RunTool {
         `env` is optional in all modes and injects environment variables available to the flow.
 
         Syntax is validated as part of this call; no separate pre-check is needed.
+
+        Calls run one at a time. A call made while another is still running waits for it to finish,
+        also when the two are for different devices.
 
         Some commands require arguments and fail to parse when written bare. `assertScreenshot`
         needs a name (e.g. `assertScreenshot: home_screen` or `assertScreenshot: { path: home_screen }`);
@@ -90,43 +98,46 @@ object RunTool {
     }
 
     /** Runs what the request asks for on the device the session manager has for it. */
-    internal fun handle(
+    internal suspend fun handle(
         request: CallToolRequest,
         sessionManager: McpMaestroSessionManager,
-    ): CallToolResult = handle(request, executor, SequentialFlowSuiteRunner()) { deviceId, block ->
-        sessionManager.withSession(deviceId) { session -> block(session.maestro) }
+    ): CallToolResult = handle(request, executor, SequentialFlowSuiteRunner()) { deviceId ->
+        sessionManager.withSession(deviceId) { session -> session.maestro }
     }
 
     /**
      * @param executor reads and executes the flows.
      * @param runner runs the flows of `files` and `dir` one after another.
-     * @param withDevice calls its block with the device that has the given id.
+     * @param deviceFor connects to the device that has the given id, or returns the connection it has.
      */
-    internal fun handle(
+    internal suspend fun handle(
         request: CallToolRequest,
         executor: FlowExecutor<Maestro>,
         runner: FlowSuiteRunner,
-        withDevice: (deviceId: String, block: (Maestro) -> RunResult) -> RunResult,
+        deviceFor: (deviceId: String) -> Maestro,
     ): CallToolResult {
         val args = when (val parsed = RunToolArgs.parse(request.arguments)) {
             is ParseResult.Failure -> return errorResult(parsed.message)
             is ParseResult.Success -> parsed.args
         }
 
+        // Reading flows shares nothing between calls, so it is done before the call waits for its turn.
+        val flows = ReadFlows(executor)
+        val executable = try {
+            resolveExecutable(args.input, flows)
+        } catch (e: FlowInputException) {
+            return errorResult(e.message ?: "Invalid input")
+        } catch (e: ValidationError) {
+            return errorResult(e.message ?: "Invalid workspace")
+        }
+
         return try {
             val result = oneExecutionAtATime.withLock {
-                val flows = ReadFlows(executor)
-                val executable = try {
-                    resolveExecutable(args.input, flows)
-                } catch (e: FlowInputException) {
-                    return errorResult(e.message ?: "Invalid input")
-                } catch (e: ValidationError) {
-                    return errorResult(e.message ?: "Invalid workspace")
-                }
-                withDevice(args.deviceId) { maestro ->
-                    val run = Run(args.deviceId, maestro, flows, args.env)
+                // Connecting to a device and driving it block their thread.
+                withContext(Dispatchers.IO) {
+                    val run = Run(args.deviceId, deviceFor(args.deviceId), flows, args.env)
                     when (executable) {
-                        is Executable.Inline -> runInline(run, executable.flowFile)
+                        is Executable.Inline -> runInline(run, executable.flowFile, executable.flow)
                         is Executable.Suite -> runSuite(run, runner, executable.suite)
                     }
                 }
@@ -136,18 +147,16 @@ object RunTool {
                 content = listOf(TextContent(result.payload.toString())),
                 isError = !result.success,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorResult("Failed to run flow: ${e.message}")
         }
     }
 
     private fun resolveExecutable(input: RunInput, flows: ReadFlows): Executable = when (input) {
-        is RunInput.InlineYaml -> Executable.Inline(inlineFlowFile(input.yaml))
-        is RunInput.Files -> {
-            val paths = resolveFiles(input.paths)
-            // Files are run as they are named: no config chooses among them or orders them.
-            Executable.Suite(loadSuite(FlowSuiteConfig(), flows, within = paths))
-        }
+        is RunInput.InlineYaml -> inlineFlow(input.yaml, flows)
+        is RunInput.Files -> Executable.Suite(filesAsNamed(resolveFiles(input.paths), flows))
         is RunInput.Directory -> Executable.Suite(loadDirectory(input.path, input.includeTags, input.excludeTags, flows))
     }
 
@@ -193,24 +202,43 @@ object RunTool {
      * Inline YAML is a flow whose text is given and whose file is never written. The file is named in the
      * server's working directory, so what the flow refers to is found from there.
      */
-    private fun inlineFlowFile(yaml: String): FlowFile {
+    private fun inlineFlow(yaml: String, flows: ReadFlows): Executable.Inline {
         val path = WorkingDirectory.baseDir.toPath().toAbsolutePath().resolve(INLINE_FLOW_FILE_NAME)
-        return FlowFile(path = path, workspaceRoot = WorkspaceRoot.of(listOf(path)), text = yaml)
-    }
-
-    private fun runInline(run: Run, flowFile: FlowFile): RunResult {
+        val flowFile = FlowFile(path = path, workspaceRoot = WorkspaceRoot.of(listOf(path)), text = yaml)
         val flow = try {
-            run.flows.readFlow(flowFile)
+            flows.readFlow(flowFile)
         } catch (e: InvalidFlowException) {
             // Each problem with its place, as the errors for `files` and `dir` give them.
             val problems = e.diagnostics.joinToString("\n") {
                 "${it.file}:${it.line}${it.column?.let { column -> ":$column" }.orEmpty()}: ${it.message}"
             }.ifEmpty { e.message.orEmpty() }
-            throw FlowDidNotPass(FlowLoadErrors.withRoot(problems, e.diagnostics, flowFile.workspaceRoot))
+            throw FlowInputException("Failed to run flow: " + FlowLoadErrors.withRoot(problems, e.diagnostics, flowFile.workspaceRoot))
         }
-        val result = runBlocking {
-            run.flows.execute(flowFile, run.maestro, run.optionsFor(flowFile), listOf(run.viewerListener(inlineFlow = flowFile)))
+        return Executable.Inline(flowFile, flow)
+    }
+
+    /**
+     * The files as they were named: each one is a flow, in the order given, as many times as it was named.
+     * No config chooses among them or orders them, and nothing about a file's name or shape leaves it out.
+     * They are all read before any runs, so the error for files that do not load names every one of them.
+     */
+    private fun filesAsNamed(paths: List<Path>, flows: ReadFlows): FlowSuite {
+        val root = WorkspaceRoot.of(paths)
+        val flowFiles = paths.map { FlowFile(path = it, workspaceRoot = root) }
+        val broken = LinkedHashMap<FlowFile, List<Diagnostic>>()
+        flowFiles.distinct().forEach { flowFile ->
+            try {
+                flows.readFlow(flowFile)
+            } catch (e: InvalidFlowException) {
+                broken[flowFile] = e.diagnostics
+            }
         }
+        if (broken.isNotEmpty()) throw FlowInputException(FlowLoadErrors.message(InvalidFlowsException(broken), root))
+        return FlowSuite(otherFlows = flowFiles)
+    }
+
+    private suspend fun runInline(run: Run, flowFile: FlowFile, flow: FlowInfo): RunResult {
+        val result = run.flows.execute(flowFile, run.maestro, run.optionsFor(flowFile), listOf(run.viewerListener(inlineFlow = flowFile)))
         if (result.verdict != Verdict.Passed) {
             throw FlowDidNotPass(result.failure?.message ?: "Unknown error")
         }
@@ -226,17 +254,15 @@ object RunTool {
         )
     }
 
-    private fun runSuite(run: Run, runner: FlowSuiteRunner, suite: FlowSuite): RunResult {
+    private suspend fun runSuite(run: Run, runner: FlowSuiteRunner, suite: FlowSuite): RunResult {
         val listener = run.viewerListener(inlineFlow = null)
-        val suiteResult = runBlocking {
-            runner.run(
-                suite = suite,
-                executor = run.flows,
-                device = run.maestro,
-                optionsFor = run::optionsFor,
-                listeners = listOf(object : FlowSuiteListener, FlowListener by listener {}),
-            )
-        }
+        val suiteResult = runner.run(
+            suite = suite,
+            executor = run.flows,
+            device = run.maestro,
+            optionsFor = run::optionsFor,
+            listeners = listOf(object : FlowSuiteListener, FlowListener by listener {}),
+        )
         // An ordered flow that was not run after one before it failed is left out, as it has no result.
         val results = suiteResult.flows.filterIsInstance<SuiteFlowResult.Executed>().map { executed ->
             val file = executed.flowFile.path.toFile().absolutePath
@@ -328,7 +354,7 @@ object RunTool {
     internal data class RunResult(val payload: JsonObject, val success: Boolean)
 
     private sealed interface Executable {
-        data class Inline(val flowFile: FlowFile) : Executable
+        data class Inline(val flowFile: FlowFile, val flow: FlowInfo) : Executable
         data class Suite(val suite: FlowSuite) : Executable
     }
 
@@ -395,7 +421,7 @@ object RunTool {
 
     private class FlowInputException(message: String) : RuntimeException(message)
 
-    /** An inline flow that did not load or did not pass. Its message is what the call answers. */
+    /** An inline flow that did not pass. Its message is what the call answers. */
     private class FlowDidNotPass(message: String) : RuntimeException(message)
 }
 
