@@ -5,6 +5,7 @@ import dev.mobile.devicecore.prototype.api.Actionability
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.Crash
 import dev.mobile.devicecore.prototype.api.Device
+import dev.mobile.devicecore.prototype.api.Display
 import dev.mobile.devicecore.prototype.api.ElementEvidence
 import dev.mobile.devicecore.prototype.api.EvidenceSource
 import dev.mobile.devicecore.prototype.api.FingerDirection
@@ -12,6 +13,7 @@ import dev.mobile.devicecore.prototype.api.FoundVia
 import dev.mobile.devicecore.prototype.api.ImageFormat
 import dev.mobile.devicecore.prototype.api.Keyboard
 import dev.mobile.devicecore.prototype.api.LaunchOptions
+import dev.mobile.devicecore.prototype.api.Orientation
 import dev.mobile.devicecore.prototype.api.Outcome
 import dev.mobile.devicecore.prototype.api.PresentState
 import dev.mobile.devicecore.prototype.api.Resolution
@@ -35,7 +37,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * `NotImplementedError`.
  *
  * With nothing set, every tap and every typing acts, every wait reaches its state, the app launches and has not
- * crashed, a screenshot is a PNG of one pixel, and the screen holds no elements.
+ * crashed, a screenshot is a PNG of one pixel, the display is one device coordinate wide and high, so that a
+ * device coordinate is a pixel, and the screen holds no elements.
  */
 class RecordingDevice : Device {
     private val recorded = CopyOnWriteArrayList<String>()
@@ -43,7 +46,7 @@ class RecordingDevice : Device {
     /**
      * The calls made, in order, each as it would be written: `screen.tap(<the element or the point>)`,
      * `screen.waitFor(<the element>)`, `keyboard.type(hello)`, `launchApp(com.example)`, `screen.screenshot()`,
-     * `screen.elements()`, `crashOrNull(com.example)`. An element or a point is written as its `toString()`.
+     * `screen.display()`, `screen.elements()`, `crashOrNull(com.example)`. An element or a point is written as its `toString()`.
      */
     val calls: List<String>
         get() = recorded.toList()
@@ -68,6 +71,9 @@ class RecordingDevice : Device {
 
     /** What `screen.screenshot()` answers. */
     var screenshotAnswers: suspend () -> Screenshot = { Screenshot(PNG_1X1, ImageFormat.PNG, widthPx = 1, heightPx = 1) }
+
+    /** What `screen.display()` answers: the display's size in device coordinates. */
+    var displayAnswers: suspend () -> Display = { Display(width = 1, height = 1, orientation = Orientation.PORTRAIT) }
 
     /** What `screen.elements()` answers. */
     var elementsAnswers: suspend () -> ScreenRead = { ScreenRead.Elements(emptyList()) }
@@ -123,6 +129,11 @@ class RecordingDevice : Device {
         override suspend fun screenshot(): Screenshot {
             recorded += "screen.screenshot()"
             return screenshotAnswers()
+        }
+
+        override suspend fun display(): Display {
+            recorded += "screen.display()"
+            return displayAnswers()
         }
 
         override suspend fun elements(): ScreenRead {

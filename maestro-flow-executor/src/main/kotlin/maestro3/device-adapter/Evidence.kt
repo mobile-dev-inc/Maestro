@@ -4,7 +4,6 @@ import dev.mobile.devicecore.prototype.api.ActionEvidence
 import dev.mobile.devicecore.prototype.api.Actionability
 import dev.mobile.devicecore.prototype.api.EvidenceSource
 import dev.mobile.devicecore.prototype.api.Outcome
-import dev.mobile.devicecore.prototype.api.Rect
 import dev.mobile.devicecore.prototype.api.Resolution
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
 import dev.mobile.devicecore.prototype.api.Signal
@@ -14,11 +13,18 @@ import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
 import maestro.flowexecutor.maestro3.interpreter.Point
 import maestro.flowexecutor.maestro3.interpreter.StepEvidence
 
-/** What an act on an element found on the screen, from what device-core reports of the act. */
-internal fun stepEvidence(action: ActionEvidence): StepEvidence =
+/**
+ * What an act on an element found on the screen, from what device-core reports of the act.
+ *
+ * @param pixels turns device-core's coordinates into pixels, or null when that cannot be done. The element has
+ * to have bounds in pixels, so there is none without it.
+ */
+internal fun stepEvidence(action: ActionEvidence, pixels: Pixels?): StepEvidence =
     StepEvidence(
-        element = action.actedOn?.let { box ->
-            elementEvidence(box, tapPoint = action.injectPoint?.let { Point(x = it.x, y = it.y) }, action.actionability)
+        element = pixels?.let {
+            action.actedOn?.let { box ->
+                elementEvidence(pixels.bounds(box), tapPoint = action.injectPoint?.let(pixels::point), action.actionability)
+            }
         },
         waitedMs = action.waitedMs,
         notFoundReason = when (val outcome = action.outcome) {
@@ -31,10 +37,16 @@ internal fun stepEvidence(action: ActionEvidence): StepEvidence =
 /**
  * What a wait's last look saw, from what device-core reports of the wait. The element is there when device-core
  * gives its bounds, whether the wait was for it to be there or to be gone. A wait taps nothing.
+ *
+ * @param pixels as for an act.
  */
-internal fun stepEvidence(state: StateEvidence): StepEvidence =
+internal fun stepEvidence(state: StateEvidence, pixels: Pixels?): StepEvidence =
     StepEvidence(
-        element = state.seen.bounds.value?.let { box -> elementEvidence(box, tapPoint = null, state.seen.actionability) },
+        element = pixels?.let {
+            state.seen.bounds.value?.let { box ->
+                elementEvidence(pixels.bounds(box), tapPoint = null, state.seen.actionability)
+            }
+        },
         waitedMs = state.waitedMs,
         notFoundReason = when (val lastLook = state.seen.resolution) {
             is Resolution.Absent -> notFoundReason(lastLook.selector)
@@ -43,9 +55,9 @@ internal fun stepEvidence(state: StateEvidence): StepEvidence =
         },
     )
 
-private fun elementEvidence(box: Rect, tapPoint: Point?, flags: Actionability): ElementEvidence =
+private fun elementEvidence(bounds: Bounds, tapPoint: Point?, flags: Actionability): ElementEvidence =
     ElementEvidence(
-        bounds = Bounds(x = box.x, y = box.y, width = box.width, height = box.height),
+        bounds = bounds,
         tapPoint = tapPoint,
         attached = flags.attached.measured(),
         visible = flags.visible.measured(),

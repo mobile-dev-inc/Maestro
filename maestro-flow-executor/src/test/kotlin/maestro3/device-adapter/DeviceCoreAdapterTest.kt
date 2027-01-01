@@ -7,14 +7,18 @@ import dev.mobile.devicecore.prototype.api.AbsentVia
 import dev.mobile.devicecore.prototype.api.Actionability
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.Crash
+import dev.mobile.devicecore.prototype.api.Display
 import dev.mobile.devicecore.prototype.api.EvidenceSource
 import dev.mobile.devicecore.prototype.api.FoundVia
+import dev.mobile.devicecore.prototype.api.ImageFormat
+import dev.mobile.devicecore.prototype.api.Orientation
 import dev.mobile.devicecore.prototype.api.Outcome
 import dev.mobile.devicecore.prototype.api.Rect
 import dev.mobile.devicecore.prototype.api.Resolution
 import dev.mobile.devicecore.prototype.api.ResolvedChannel
 import dev.mobile.devicecore.prototype.api.ScreenElement
 import dev.mobile.devicecore.prototype.api.ScreenRead
+import dev.mobile.devicecore.prototype.api.Screenshot
 import dev.mobile.devicecore.prototype.api.SearchedSurface
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
 import dev.mobile.devicecore.prototype.api.SelectorWithState
@@ -325,6 +329,115 @@ class DeviceCoreAdapterTest {
         assertThat(performed.evidence).isEqualTo(StepEvidence(chosen, waitedMs = 120, notFoundReason = null))
     }
 
+    /** Android: device-core's coordinates are the screenshot's pixels already. */
+    @Test
+    fun `at 1 pixel to a device coordinate, evidence's bounds and tap point are device-core's numbers`() {
+        pixelsPerDeviceCoordinate(1)
+        device.tapAnswers = { element ->
+            RecordingDevice.acted(element.toString()).copy(injectPoint = DevicePoint(x = 60, y = 40), actedOn = BOX)
+        }
+
+        val chosen = perform(TapOnStep(element(text = "A"))).evidence?.element
+
+        assertThat(chosen?.bounds).isEqualTo(Bounds(x = 10, y = 20, width = 100, height = 40))
+        assertThat(chosen?.tapPoint).isEqualTo(Point(x = 60, y = 40))
+    }
+
+    /** iOS: device-core's coordinates are points, and a phone's screenshot has 3 pixels to the point. */
+    @Test
+    fun `at 3 pixels to a device coordinate, evidence's bounds and tap point are three times device-core's numbers`() {
+        pixelsPerDeviceCoordinate(3)
+        device.tapAnswers = { element ->
+            RecordingDevice.acted(element.toString()).copy(injectPoint = DevicePoint(x = 60, y = 40), actedOn = BOX)
+        }
+
+        val chosen = perform(TapOnStep(element(text = "A"))).evidence?.element
+
+        assertThat(chosen?.bounds).isEqualTo(Bounds(x = 30, y = 60, width = 300, height = 120))
+        assertThat(chosen?.tapPoint).isEqualTo(Point(x = 180, y = 120))
+    }
+
+    @Test
+    fun `at 3 pixels to a device coordinate, a wait's evidence has its bounds in pixels too`() {
+        pixelsPerDeviceCoordinate(3)
+        device.waitAnswers = { asked ->
+            lastLook(asked, REACHED, Resolution.Resolved(ResolvedChannel.TEXT), box = BOX, waitedMs = 120)
+        }
+
+        val seen = perform(AssertVisibleStep(element(text = "A"))).evidence?.element
+
+        assertThat(seen?.bounds).isEqualTo(Bounds(x = 30, y = 60, width = 300, height = 120))
+    }
+
+    @Test
+    fun `at 3 pixels to a device coordinate, the hierarchy's bounds are in pixels`() {
+        pixelsPerDeviceCoordinate(3)
+        device.elementsAnswers = { ScreenRead.Elements(listOf(PAY)) }
+
+        val hierarchy = runBlocking { adapter.captureScreen() }.hierarchyJson
+
+        val bounds = JSON.readTree(hierarchy)["elements"][0]["bounds"]
+        assertThat(bounds).isEqualTo(JSON.readTree("""{"x": 60, "y": 360, "width": 240, "height": 120}"""))
+    }
+
+    /**
+     * Two devices the pixels cannot be worked out on: one that has not built `display`, and one whose screenshot
+     * is not the shape of its display, which device-core refuses to map. The tap landed all the same.
+     */
+    @Test
+    fun `evidence has no element when the pixels cannot be worked out, and the step keeps its outcome`() {
+        val notBuilt: suspend () -> Display = { throw NotImplementedError("Screen.display isn't built for this platform yet") }
+        val anotherShape: suspend () -> Display = { Display(width = 100, height = 50, orientation = Orientation.PORTRAIT) }
+
+        listOf(notBuilt, anotherShape).forEach { display ->
+            device.displayAnswers = display
+            device.tapAnswers = { element ->
+                RecordingDevice.acted(element.toString())
+                    .copy(actionability = FLAGS, injectPoint = DevicePoint(x = 60, y = 40), waitedMs = 120, actedOn = BOX)
+            }
+
+            val performed = perform(TapOnStep(element(text = "A")))
+
+            assertThat(performed.outcome).isEqualTo(StepOutcome.Passed)
+            assertThat(performed.evidence).isEqualTo(StepEvidence(element = null, waitedMs = 120, notFoundReason = null))
+        }
+    }
+
+    @Test
+    fun `the hierarchy keeps its elements and has no bounds when the pixels cannot be worked out`() {
+        device.displayAnswers = { throw NotImplementedError("Screen.display isn't built for this platform yet") }
+        device.elementsAnswers = { ScreenRead.Elements(listOf(PAY)) }
+
+        val hierarchy = runBlocking { adapter.captureScreen() }.hierarchyJson
+
+        val expected = """
+            {"elements": [{"text": "Pay", "label": null, "placeholder": null, "id": null, "bounds": null, "insideOf": [0]}]}
+        """
+        assertThat(JSON.readTree(hierarchy)).isEqualTo(JSON.readTree(expected))
+    }
+
+    /**
+     * The scale is the device's and does not change, so one screenshot and one read of the display serve every
+     * step after. A step with no bounds to convert asks for neither: `a tap on an element` holds that.
+     */
+    @Test
+    fun `the pixels to a device coordinate are worked out once for all the steps`() {
+        device.tapAnswers = { element -> RecordingDevice.acted(element.toString()).copy(actedOn = BOX) }
+
+        repeat(2) { perform(TapOnStep(element(text = "A"))) }
+
+        assertThat(device.calls.count { it == "screen.display()" }).isEqualTo(1)
+        assertThat(device.calls.count { it == "screen.screenshot()" }).isEqualTo(1)
+    }
+
+    /** A capture has a screenshot already, and takes no second one to learn its size. */
+    @Test
+    fun `a capture of the screen works out the pixels from its own screenshot`() {
+        runBlocking { adapter.captureScreen() }
+
+        assertThat(device.calls).containsExactly("screen.screenshot()", "screen.elements()", "screen.display()").inOrder()
+    }
+
     /**
      * device-core's own records give a blocked tap the flags it read and no box, so the case after this one is
      * what a device gives today. Its evidence type can carry the box, and the element is there when it does.
@@ -562,6 +675,12 @@ class DeviceCoreAdapterTest {
 
     private fun perform(step: DeviceStep): Performed = runBlocking { adapter.perform(step) }
 
+    /** A display of 100 by 200 device coordinates whose screenshot is [scale] times that in pixels. */
+    private fun pixelsPerDeviceCoordinate(scale: Int) {
+        device.displayAnswers = { Display(width = 100, height = 200, orientation = Orientation.PORTRAIT) }
+        device.screenshotAnswers = { Screenshot(PNG_1X1, ImageFormat.PNG, widthPx = 100 * scale, heightPx = 200 * scale) }
+    }
+
     /**
      * What a wait answers when it ended as [outcome] and its last look saw [saw]. With a [box], the element is
      * there and its flags are [FLAGS]; with none, device-core measured nothing of it.
@@ -602,6 +721,17 @@ class DeviceCoreAdapterTest {
             enabled = Signal(false, EvidenceSource.UNAVAILABLE),
             hittable = Signal(true, EvidenceSource.INFERRED),
             stable = Signal(false, EvidenceSource.MEASURED),
+        )
+
+        /** A button inside the first element of a screen. */
+        val PAY = ScreenElement(
+            text = "Pay",
+            label = null,
+            placeholder = null,
+            id = null,
+            bounds = Rect(x = 20, y = 120, width = 80, height = 40),
+            insideOf = listOf(0),
+            actionability = FLAGS,
         )
 
         /** [BOX] and [FLAGS] as a wait's evidence gives them. A wait taps nothing, so there is no tap point. */
