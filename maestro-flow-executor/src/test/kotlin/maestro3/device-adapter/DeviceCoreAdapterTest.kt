@@ -274,6 +274,29 @@ class DeviceCoreAdapterTest {
         assertThat(reasons[0]).isNotEqualTo(reasons[1])
     }
 
+    /**
+     * device-core does not always say why nothing was found: a strategy that has not built that part leaves it
+     * null. The reason then cannot be either of the other two, since each of those claims something of the selector.
+     */
+    @Test
+    fun `an absent element device-core says nothing more of has a reason of its own`() {
+        val reasons = listOf(null, 0, 1).map { matched ->
+            device.tapAnswers = { element ->
+                val absent = Outcome.Absent(
+                    AbsentVia.CAP_WHILE_QUIET,
+                    capMs = element.withinMs,
+                    selector = matched?.let { SelectorEvidence(element.selector, matched = it) },
+                )
+                RecordingDevice.acted(element.toString()).copy(outcome = absent)
+            }
+            perform(TapOnStep(element(text = "A"))).evidence?.notFoundReason
+        }
+
+        assertThat(reasons[0]).isNotEmpty()
+        assertThat(reasons[0]).isNotEqualTo(reasons[1])
+        assertThat(reasons[0]).isNotEqualTo(reasons[2])
+    }
+
     @Test
     fun `a failed assertion's evidence names the selector that nothing matched`() {
         val element = element(id = "save", timeoutMs = 9000)
