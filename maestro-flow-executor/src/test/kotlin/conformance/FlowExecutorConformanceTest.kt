@@ -26,9 +26,11 @@ import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.commandAt
+import maestro.utils.artifacts.ArtifactKind
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.fail
 import org.junit.jupiter.api.io.TempDir
@@ -371,6 +373,43 @@ abstract class FlowExecutorConformanceTest<Device> {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
             assertWithMessage("${execution.scenario}: the workspace after the execution, against the workspace before it")
                 .that(execution.workspaceAfter).isEqualTo(execution.workspaceBefore)
+        }
+    }
+
+    @Test
+    fun `every listed file is announced once before FlowFinished`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            // With no FlowFinished there is no manifest to read, and that rule's own tests say so.
+            val manifest = execution.reported?.artifacts ?: continue
+            val announced = execution.events.takeWhile { it !is FlowFinished }
+                .filterIsInstance<ArtifactWritten>().map { it.relativePath }
+
+            // Compared as lists: a listed file with no ArtifactWritten, one with two, and an ArtifactWritten for a
+            // path the manifest does not list all fail here. A folder entry lists every file under its folder.
+            assertWithMessage("${execution.scenario}: the paths announced by ArtifactWritten before FlowFinished, against the files the manifest lists")
+                .that(announced).containsExactlyElementsIn(Bundle.listedFiles(execution.outputDir, manifest))
+        }
+    }
+
+    /**
+     * The scenarios have one step that fails without being cancelled: the second step of
+     * [ConformanceScenario.SecondStepFails], whose command looks at the screen. The fake device can give a
+     * screenshot, so the executor's capture works and the screenshot must be announced.
+     */
+    @Test
+    fun `a failed step has a screenshot`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            val stepsWithScreenshot = execution.events.filterIsInstance<ArtifactWritten>()
+                .filter { it.kind == ArtifactKind.SCREENSHOT }.mapNotNull { it.stepId }
+            val failedSteps = execution.events.filterIsInstance<StepFinished>().filter { finished ->
+                val failure = (finished.outcome as? StepOutcome.Failed)?.failure
+                // A step the caller cancelled did not fail, and the device may be gone.
+                failure != null && failure !is Cancelled
+            }
+            for (finished in failedSteps) {
+                assertWithMessage("${execution.scenario}: the steps with an ArtifactWritten of kind SCREENSHOT. Step ${finished.stepId} failed and must be one")
+                    .that(stepsWithScreenshot).contains(finished.stepId)
+            }
         }
     }
 

@@ -130,7 +130,8 @@ class ConformanceSuiteCatchesFaultsTest {
         // pass besides its own, and the steps of that pass may have it as their parent.
         Fault.LoopHasAStepPerPass to emptySet(),
         Fault.ParentFinishesBeforeChild to setOf("a parent is a step that is still open"),
-        Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel"),
+        // The artifact test fails too: the log is listed, and it was not announced before FlowFinished.
+        Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel", ANNOUNCED),
         Fault.InvalidFlowHasNoDiagnostics to setOf("a flow that does not load still finishes"),
         Fault.InvalidFlowHasWrongFailure to setOf("a flow that does not load still finishes"),
         Fault.WritesNoManifest to setOf(MANIFEST),
@@ -142,6 +143,14 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.WritesAnUncountedFile to setOf(LISTED),
         Fault.WritesIntoTheWorkspace to setOf(WORKSPACE),
         Fault.ChangesAWorkspaceFile to setOf(WORKSPACE),
+        Fault.DoesNotAnnounceTheLog to setOf(ANNOUNCED),
+        Fault.AnnouncesTheLogTwice to setOf(ANNOUNCED),
+        Fault.AlsoAnnouncesAnAbsolutePath to setOf(ANNOUNCED),
+        // Two tests fail, and both should: the screenshot is a file under a listed folder that nobody announced,
+        // and the failed step has no ArtifactWritten of its own.
+        Fault.DoesNotAnnounceTheScreenshot to setOf(ANNOUNCED, SCREENSHOT),
+        Fault.TakesNoFailureScreenshot to setOf(SCREENSHOT),
+        Fault.FailureScreenshotHasNoStep to setOf(SCREENSHOT),
     )
 
     @Test
@@ -163,10 +172,12 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 19
+        const val RULE_TESTS = 21
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val ANNOUNCED = "every listed file is announced once before FlowFinished"
+        const val SCREENSHOT = "a failed step has a screenshot"
         const val LISTED = "every file in the output directory is listed and every listed file exists"
         const val WORKSPACE = "the workspace is unchanged"
         const val MANIFEST = "the manifest is written and is the result's artifacts"

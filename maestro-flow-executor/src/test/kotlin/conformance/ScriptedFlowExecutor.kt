@@ -159,7 +159,7 @@ enum class Fault {
     /** Sends the `StepFinished` of the last step inside a loop or a subflow after its parent's. */
     ParentFinishesBeforeChild,
 
-    /** Sends an `ArtifactWritten` after `FlowFinished`. */
+    /** Sends the log's one `ArtifactWritten` after `FlowFinished` instead of before it. */
     SendsEventAfterFlowFinished,
 
     /** Gives the `FlowInvalid` of a flow that does not load no diagnostics. */
@@ -197,6 +197,24 @@ enum class Fault {
 
     /** Appends a line break to the flow's own file. */
     ChangesAWorkspaceFile,
+
+    /** Sends no `ArtifactWritten` for `logs/maestro.log`. */
+    DoesNotAnnounceTheLog,
+
+    /** Sends the log's `ArtifactWritten` twice. */
+    AnnouncesTheLogTwice,
+
+    /** Besides the log's `ArtifactWritten`, sends one more whose `relativePath` is the log's absolute path. */
+    AlsoAnnouncesAnAbsolutePath,
+
+    /** Writes and records a failed step's screenshot, so its folder entry counts it, but sends no `ArtifactWritten` for it. */
+    DoesNotAnnounceTheScreenshot,
+
+    /** Writes and announces no screenshot for a failed step. */
+    TakesNoFailureScreenshot,
+
+    /** Announces the failed step's screenshot with a null step id. */
+    FailureScreenshotHasNoStep,
 }
 
 /**
@@ -214,7 +232,7 @@ enum class Fault {
  * Anything else is a problem at that line, and the flow does not load.
  *
  * Every execution writes a real artifact bundle into the output directory, through the collector and the
- * manifest writer that every executor shares: a log, a screenshot for each step that fails, and
+ * manifest writer that every executor shares: a log, a screenshot for each `fail` step, and
  * `manifest.json`. The screenshot is a text file with a picture's name, since the device has no screen. The
  * output directory must exist.
  */
@@ -413,6 +431,7 @@ private class ScriptRun(
     private val openSteps = ArrayDeque<Int>()
     private var heldBack: StepFinished? = null
     private var screenshotCount = 0
+    private var announcedLate: ArtifactWritten? = null
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
@@ -453,7 +472,21 @@ private class ScriptRun(
      */
     private suspend fun write(kind: ArtifactKind, format: ArtifactFormat, relativePath: String, stepId: Int?, afterCancel: Boolean = false) {
         collector.allocate(kind, format, relativePath).writeText("$kind of $flowId\n")
-        emit(ArtifactWritten(flowId, stepId, kind, relativePath), afterCancel)
+        announce(ArtifactWritten(flowId, stepId, kind, relativePath), afterCancel)
+    }
+
+    /** Sends a file's `ArtifactWritten`. The faults change whether, when and how often the log's one goes out. */
+    private suspend fun announce(event: ArtifactWritten, afterCancel: Boolean) {
+        val isLog = event.kind == ArtifactKind.MAESTRO_LOG
+        when {
+            isLog && fault == Fault.DoesNotAnnounceTheLog -> Unit
+            isLog && fault == Fault.SendsEventAfterFlowFinished -> announcedLate = event
+            else -> emit(event, afterCancel)
+        }
+        if (isLog && fault == Fault.AnnouncesTheLogTwice) emit(event, afterCancel)
+        if (isLog && fault == Fault.AlsoAnnouncesAnAbsolutePath) {
+            emit(event.copy(relativePath = outputDir.resolve(event.relativePath).toAbsolutePath().toString()), afterCancel)
+        }
     }
 
     /**
@@ -481,12 +514,7 @@ private class ScriptRun(
             val flowFinished = FlowFinished(flowId, result, finishedAt = Instant.now())
             emit(flowFinished, afterCancel)
             if (fault == Fault.SendsFlowFinishedTwice) emit(flowFinished, afterCancel)
-            if (fault == Fault.SendsEventAfterFlowFinished) {
-                emit(
-                    ArtifactWritten(flowId, stepId = null, kind = ArtifactKind.MAESTRO_LOG, relativePath = "logs/maestro.log"),
-                    afterCancel,
-                )
-            }
+            announcedLate?.let { emit(it, afterCancel) }
         }
         if (fault == Fault.ReturnsDifferentResult) {
             val extra = ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, "logs/crash.txt")
@@ -505,11 +533,20 @@ private class ScriptRun(
         }
     }
 
-    /** Captures the screen for a step that failed, before the step's `StepFinished`. */
+    /**
+     * Captures the screen for a `fail` step, before the step's `StepFinished`. `fail` stands for a command that
+     * looks at the screen, and the capture always works here.
+     */
     private suspend fun takeFailureScreenshot(stepId: Int) {
+        if (fault == Fault.TakesNoFailureScreenshot) return
         screenshotCount += 1
         val name = "step-${screenshotCount.toString().padStart(SCREENSHOT_DIGITS, '0')}${BundleLayout.SCREENSHOT_EXTENSION}"
-        write(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, "${BundleLayout.STEP_SCREENSHOTS_DIR}/$name", stepId)
+        val path = "${BundleLayout.STEP_SCREENSHOTS_DIR}/$name"
+        if (fault == Fault.DoesNotAnnounceTheScreenshot) {
+            collector.allocate(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, path).writeText("Nobody hears of this file\n")
+            return
+        }
+        write(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, path, if (fault == Fault.FailureScreenshotHasNoStep) null else stepId)
         if (fault == Fault.WritesAnUncountedFile) {
             val extra = "${BundleLayout.STEP_SCREENSHOTS_DIR}/extra${BundleLayout.SCREENSHOT_EXTENSION}"
             Files.writeString(outputDir.resolve(extra), "The collector does not know this file\n")
@@ -570,7 +607,7 @@ private class ScriptRun(
         } finally {
             openSteps.removeLast()
         }
-        if (failure != null) takeFailureScreenshot(stepId)
+        if (command.action == Action.Fail) takeFailureScreenshot(stepId)
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
         if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
         return failure

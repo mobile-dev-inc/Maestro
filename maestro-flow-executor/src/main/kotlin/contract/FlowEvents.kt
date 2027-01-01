@@ -79,7 +79,8 @@ data class StepStarted(
  * A step ended. Every [StepStarted] is followed by exactly one of these with the same [stepId], including
  * after a cancel.
  *
- * The event carries no files. A failure screenshot or hierarchy is an [ArtifactWritten] with the step's id.
+ * The event carries no files. A failure screenshot or hierarchy, when the executor captured one, is an
+ * [ArtifactWritten] with the step's id.
  *
  * @property stepId the id of the step that ended.
  * @property outcome how the step ended.
@@ -102,8 +103,13 @@ data class StepFinished(
  * ([FlowExecutionResult.artifacts]), once the file is complete and before [FlowFinished].
  *
  * This is where a file's step is. The manifest folds the files of many steps into one entry, a folder with a
- * count, so it cannot say which step a file belongs to. A failed step's screenshot is one of these, with that
- * step's id.
+ * count, so it cannot say which step a file belongs to. Such an entry lists every file under its folder, and
+ * each of those files gets its own event.
+ *
+ * When a step that looks at the screen fails, the executor tries to capture a screenshot. If it gets one, the
+ * manifest lists it and one of these announces it, with the kind [ArtifactKind.SCREENSHOT] and that step's id.
+ * If the capture itself fails, the step's failure is still reported and nothing is listed. A command that
+ * does not look at the screen needs no screenshot, and neither does a cancelled step.
  *
  * @property stepId the id of the step the file belongs to, or null for a file that belongs to the whole
  * execution.
