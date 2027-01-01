@@ -1,0 +1,155 @@
+package maestro.flowexecutor.maestro3.commands
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import dev.mobile.devicecore.prototype.api.Ratio
+import dev.mobile.devicecore.prototype.api.ScreenPoint
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Bool
+import maestro.flowexecutor.maestro3.commands.ScriptValue.ListOf
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Null
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Number
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Text
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Undefined
+import org.junit.jupiter.api.Test
+
+/**
+ * The one conversion table: what each value type takes from a script's result or a YAML literal, and what it
+ * refuses. The rows are the syntax doc's table under "Types", plus the range each type holds.
+ *
+ * A case about a refusal first shows the type taking a value. A type that refused everything would otherwise
+ * pass it.
+ */
+class ConversionTableTest {
+
+    @Test
+    fun `a number is taken from a number or from text that is a number`() {
+        assertThat(MillisType.from(Number(5000.0))).isEqualTo(Parsed.Ok(5000L))
+        assertThat(MillisType.from(Text("5000"))).isEqualTo(Parsed.Ok(5000L))
+        assertThat(WholeNumberType.from(Number(3.0))).isEqualTo(Parsed.Ok(3))
+        assertThat(WholeNumberType.from(Text("3"))).isEqualTo(Parsed.Ok(3))
+    }
+
+    @Test
+    fun `a number is refused from text that is not one, a boolean, undefined and null`() {
+        assertThat(MillisType.from(Number(5000.0))).isEqualTo(Parsed.Ok(5000L))
+
+        listOf(Text("abc"), Bool(true), Undefined, Null).forEach { value ->
+            assertWithMessage("a time in milliseconds from $value").that(MillisType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+            assertWithMessage("a whole number from $value").that(WholeNumberType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `a whole number refuses a fraction`() {
+        assertThat(WholeNumberType.from(Number(2.0))).isEqualTo(Parsed.Ok(2))
+
+        assertThat(WholeNumberType.from(Number(2.5))).isInstanceOf(Parsed.Bad::class.java)
+        assertThat(WholeNumberType.from(Text("2.5"))).isInstanceOf(Parsed.Bad::class.java)
+    }
+
+    @Test
+    fun `milliseconds refuse a negative number`() {
+        assertThat(MillisType.from(Number(0.0))).isEqualTo(Parsed.Ok(0L))
+
+        assertThat(MillisType.from(Number(-1.0))).isInstanceOf(Parsed.Bad::class.java)
+        assertThat(MillisType.from(Text("-1"))).isInstanceOf(Parsed.Bad::class.java)
+    }
+
+    @Test
+    fun `a boolean is taken from a boolean or from the text true or false`() {
+        assertThat(BoolType.from(Bool(true))).isEqualTo(Parsed.Ok(true))
+        assertThat(BoolType.from(Bool(false))).isEqualTo(Parsed.Ok(false))
+        assertThat(BoolType.from(Text("true"))).isEqualTo(Parsed.Ok(true))
+        assertThat(BoolType.from(Text("false"))).isEqualTo(Parsed.Ok(false))
+    }
+
+    @Test
+    fun `a boolean is refused from other text, a number and undefined`() {
+        assertThat(BoolType.from(Bool(true))).isEqualTo(Parsed.Ok(true))
+
+        listOf(Text("yes"), Number(1.0), Undefined).forEach { value ->
+            assertWithMessage("a boolean from $value").that(BoolType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `text is taken from text or from a number, written without a trailing zero`() {
+        assertThat(TextType.from(Text("a"))).isEqualTo(Parsed.Ok("a"))
+        assertThat(TextType.from(Number(5.0))).isEqualTo(Parsed.Ok("5"))
+        assertThat(TextType.from(Number(5.5))).isEqualTo(Parsed.Ok("5.5"))
+    }
+
+    @Test
+    fun `text is refused from a boolean, undefined, null and a list`() {
+        assertThat(TextType.from(Text("a"))).isEqualTo(Parsed.Ok("a"))
+
+        listOf(Bool(true), Undefined, Null, ListOf(listOf(Text("a")))).forEach { value ->
+            assertWithMessage("text from $value").that(TextType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `text that must not be blank refuses blank text`() {
+        assertThat(NonBlankTextType.from(Text("com.example"))).isEqualTo(Parsed.Ok("com.example"))
+
+        assertThat(NonBlankTextType.from(Text("  "))).isInstanceOf(Parsed.Bad::class.java)
+        assertThat(NonBlankTextType.from(Text(""))).isInstanceOf(Parsed.Bad::class.java)
+    }
+
+    @Test
+    fun `a named value is taken in any case`() {
+        val direction = NamedType(Direction.entries)
+
+        assertThat(direction.from(Text("left"))).isEqualTo(Parsed.Ok(Direction.LEFT))
+        assertThat(direction.from(Text("Left"))).isEqualTo(Parsed.Ok(Direction.LEFT))
+        assertThat(direction.from(Text("LEFT"))).isEqualTo(Parsed.Ok(Direction.LEFT))
+    }
+
+    @Test
+    fun `an unknown name is refused with a message that lists the names`() {
+        val refused = NamedType(Direction.entries).from(Text("sideways"))
+
+        assertThat(refused).isInstanceOf(Parsed.Bad::class.java)
+        val message = (refused as Parsed.Bad).message.lowercase()
+        assertThat(message).contains("left")
+        assertThat(message).contains("right")
+        assertThat(message).contains("up")
+        assertThat(message).contains("down")
+    }
+
+    @Test
+    fun `a point is taken from a list of two percent strings`() {
+        assertThat(PointType.from(ListOf(listOf(Text("50%"), Text("50%"))))).isEqualTo(Parsed.Ok(ScreenPoint(Ratio(0.5), Ratio(0.5))))
+        assertThat(PointType.from(ListOf(listOf(Text("0%"), Text("100%"))))).isEqualTo(Parsed.Ok(ScreenPoint(Ratio(0.0), Ratio(1.0))))
+    }
+
+    @Test
+    fun `a point is refused from a comma string, a percent out of range and a list of three`() {
+        assertThat(PointType.from(ListOf(listOf(Text("50%"), Text("50%"))))).isEqualTo(Parsed.Ok(ScreenPoint(Ratio(0.5), Ratio(0.5))))
+
+        listOf(
+            Text("50%,50%"),
+            ListOf(listOf(Text("150%"), Text("50%"))),
+            ListOf(listOf(Text("50%"), Text("50%"), Text("50%"))),
+        ).forEach { value ->
+            assertWithMessage("a point from $value").that(PointType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `a point of bare numbers is refused with a message that says to write a percent`() {
+        val refused = PointType.from(ListOf(listOf(Number(50.0), Number(50.0))))
+
+        assertThat(refused).isInstanceOf(Parsed.Bad::class.java)
+        assertThat((refused as Parsed.Bad).message).contains("\"50%\"")
+    }
+
+    @Test
+    fun `the message for a bad value names the key, what it takes and the script that gave nothing`() {
+        assertThat(valueInvalidMessage("timeout", MillisType, "TIMEOUT", Undefined))
+            .isEqualTo("`timeout` takes a number, and \${TIMEOUT} gave nothing")
+    }
+
+    /** The names of a field that takes one of a fixed list, such as a direction. */
+    private enum class Direction { LEFT, RIGHT, UP, DOWN }
+}
