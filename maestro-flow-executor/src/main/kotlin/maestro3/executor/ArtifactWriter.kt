@@ -11,6 +11,9 @@ import java.nio.file.Path
  * Puts the files an execution produces in the bundle, lists each in the manifest, and announces each once it is
  * complete. It is the only code that writes to the output directory.
  *
+ * Constructing one touches no file and cannot throw: the output directory is first used by [write], [finish]
+ * or [writeManifestOnly], so the execution builds it before it is ready to catch anything.
+ *
  * Not built yet: every file is rejected as "not built", and the manifest is empty and is not written.
  *
  * @param outputDir the execution's output directory, which exists and is empty.

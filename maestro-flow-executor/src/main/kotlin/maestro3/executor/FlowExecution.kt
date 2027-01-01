@@ -17,35 +17,39 @@ import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
 import maestro.utils.artifacts.ArtifactManifest
 
 /** The interpreter's four interfaces, for one execution. */
-data class ExecutionPorts(val device: StepDevice, val scripts: Scripts, val clock: Clock, val artifacts: ArtifactSink)
+internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts, val clock: Clock, val artifacts: ArtifactSink)
 
 /**
- * One execution of one flow: it loads the flow, executes it through the interpreter, and always ends with a
- * result, a manifest and `FlowFinished`.
+ * One execution of one flow on one device: it loads the flow, executes it through the interpreter, and always
+ * ends with a result, a manifest and `FlowFinished`.
  *
- * The ports are built in one place, [ports], and handed to [execute]. `Maestro3FlowExecutor` hands them over
- * as built. A test may put a port of its own over one of them first.
+ * Its ports are built once, as [ports], the first time they are asked for. Building them opens no file,
+ * starts no script engine and cannot throw: whatever can fail happens inside [execute], which turns it into a
+ * result. There is one clock, the one in the ports [execute] is given: it stamps every event, and the
+ * interpreter reads it.
  *
  * Not built yet: [execute] sends no event and ends `Errored` with "not built".
  *
  * @param listeners the caller's listeners, in the order given.
- * @param clock the time every event is stamped with.
+ * @param clock the clock [ports] holds.
+ * @param device the device the flow is executed on.
  */
 @Suppress("UnusedPrivateProperty") // Not built yet. The constructor is the class's final one.
 internal class FlowExecution(
     private val flowFile: FlowFile,
     private val options: FlowOptions,
     private val listeners: List<FlowListener>,
-    private val clock: Clock,
+    clock: Clock,
+    device: StepDevice,
 ) {
 
     /**
-     * The ports this execution uses on [device]: the script engine, reading a script's uploads through the
+     * The ports of this execution: the device, the script engine, reading a script's uploads through the
      * workspace's files, the clock, and the artifact writer over the output directory.
      */
-    fun ports(device: StepDevice): ExecutionPorts {
+    val ports: ExecutionPorts by lazy {
         val workspaceFiles = WorkspaceFiles(flowFile.workspaceRoot)
-        return ExecutionPorts(
+        ExecutionPorts(
             device = device,
             scripts = GraalScripts(options.scriptHttpProxy, device.platform) { scope, reference ->
                 workspaceFiles.readBytes(scope.mentioningFile, reference)
@@ -61,6 +65,6 @@ internal class FlowExecution(
      * after `FlowFinished`.
      */
     @Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
-    suspend fun execute(ports: ExecutionPorts, caps: Caps = Caps()): FlowExecutionResult =
+    suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult =
         FlowExecutionResult(Verdict.Errored, InternalError(FailureCodes.INTERNAL_ERROR, "not built"), ArtifactManifest())
 }

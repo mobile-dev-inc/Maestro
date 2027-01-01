@@ -35,8 +35,6 @@ class Maestro3FlowExecutor(
         device: Device,
         options: FlowOptions,
         listeners: List<FlowListener>,
-    ): FlowExecutionResult {
-        val execution = FlowExecution(flowFile, options, listeners, clock)
-        return execution.execute(execution.ports(DeviceCoreAdapter(device, platformOf(device))))
-    }
+    ): FlowExecutionResult =
+        FlowExecution(flowFile, options, listeners, clock, DeviceCoreAdapter(device, platformOf(device))).execute()
 }

@@ -64,16 +64,19 @@ data class StepSummary(val description: String, val outcome: Ended, val failureC
  * @property events every event the first listener received, in order.
  * @property evidence the evidence each step gave, by step id. A step that gave none is not a key.
  * @property outputFiles every file in the output directory, as a path from it with `/` between segments, sorted.
- * @property outsideOutput everything that appeared beside the output directory, in the folder the harness made
- * to hold it, as a path from that folder. A file that left the output directory by a `..` lands there. Empty
- * when the execution wrote only where it may.
+ * @property outsideOutput everything that appeared outside the output directory, in the folder the harness made
+ * to hold it, as a path from that folder (the output directory is `bundle/output` there). A file that left the
+ * output directory by one `..` or by two lands there; one that climbs further is not seen. Empty when the
+ * execution wrote only where it may.
  * @property manifest `manifest.json` as it is on disk, or null when there is none.
  * @property manifestJson the text of `manifest.json`, or null when there is none.
  * @property workspaceUnchanged whether every file, folder and link of the workspace is as it was before.
  * @property rethrewCancellation whether a `CancellationException` came out of the execution.
+ * @property returned what `execute` returned, or null when it rethrew a cancellation. [verdict] and [failure]
+ * are then those of `FlowFinished`.
  */
 @Suppress("LongParameterList") // One value per thing a case may ask about.
-class Execution(
+internal class Execution(
     val steps: List<StepSummary>,
     val verdict: Verdict,
     val failure: Failure?,
@@ -85,6 +88,7 @@ class Execution(
     val manifestJson: String?,
     val workspaceUnchanged: Boolean,
     val rethrewCancellation: Boolean,
+    val returned: FlowExecutionResult?,
 )
 
 /**
@@ -107,13 +111,13 @@ class Cancel {
 /**
  * Executes a flow, given as text, on a fake device, and gives back what a case can ask about. It enters where
  * `Maestro3FlowExecutor.execute` does once it has wrapped its device: the same `FlowExecution`, with the ports
- * that builds. So the loader, the evaluator, the interpreter, the script engine and the artifact writer are
+ * it built. So the loader, the evaluator, the interpreter, the script engine and the artifact writer are
  * the real ones, unless the case itself puts something over a port with [ports].
  *
  * The flow is written as `flow.yaml` in a workspace made for this call, with [files] and [links] beside it. The
- * output directory is a folder named `output`, empty, inside another folder made for this call, so a file that
- * leaves the output directory can be seen. All of it is gone when this returns, so a `Path` in what comes back
- * names a file that is no longer there.
+ * output directory is a folder named `output`, empty, two folders down (`bundle/output`) inside a folder made
+ * for this call, so a file that leaves the output directory by one `..` or by two can be seen. All of it is
+ * gone when this returns, so a `Path` in what comes back names a file that is no longer there.
  *
  * It waits 30 seconds for the execution to end and fails the test when it has not.
  *
@@ -132,7 +136,7 @@ class Cancel {
  * port that counts or holds up a call over the real one: `{ it.copy(scripts = Counting(it.scripts)) }`.
  */
 @Suppress("LongParameterList") // Every parameter but the flow has a default, and a case names the few it sets.
-fun execute(
+internal fun execute(
     flow: String,
     device: FakeDevice = FakeDevice(),
     files: Map<String, String> = emptyMap(),
@@ -147,7 +151,7 @@ fun execute(
     ports: (ExecutionPorts) -> ExecutionPorts = { it },
 ): Execution = inWorkspace(files + (FLOW_FILE to flow), links) { workspace ->
     inWorkspace(emptyMap()) { outputParent ->
-        val outputDir = Files.createDirectory(outputParent.resolve(OUTPUT_DIR))
+        val outputDir = Files.createDirectories(outputParent.resolve(OUTPUT_DIR))
         val before = snapshot(workspace)
         val running = CoroutineScope(Dispatchers.Default + Job())
         cancel.bind { running.cancel() }
@@ -161,8 +165,9 @@ fun execute(
                         options = options(FlowOptions(env = env, outputDir = outputDir)),
                         listeners = listOf(collector) + listeners,
                         clock = Clock { Instant.now() },
+                        device = device,
                     )
-                    flowExecution.execute(ports(flowExecution.ports(device)), caps)
+                    flowExecution.execute(ports(flowExecution.ports), caps)
                 },
             )
         }
@@ -190,11 +195,14 @@ fun execute(
             events = collector.events,
             evidence = collector.evidence,
             outputFiles = Bundle.filesIn(outputDir).sorted(),
-            outsideOutput = snapshot(outputParent).keys.filterNot { it == OUTPUT_DIR || it.startsWith("$OUTPUT_DIR/") }.sorted(),
+            outsideOutput = snapshot(outputParent).keys.filterNot {
+                it == OUTPUT_PARENT || it == OUTPUT_DIR || it.startsWith("$OUTPUT_DIR/")
+            }.sorted(),
             manifest = if (hasManifest) Bundle.readManifest(outputDir) else null,
             manifestJson = if (hasManifest) Files.readString(manifestFile) else null,
             workspaceUnchanged = snapshot(workspace) == before,
             rethrewCancellation = thrown is CancellationException,
+            returned = outcome.getOrNull(),
         )
     }
 }
@@ -339,6 +347,7 @@ private class CollectingListener(private val onEvent: (FlowEvent) -> Unit) : Flo
 }
 
 private const val FLOW_FILE = "flow.yaml"
-private const val OUTPUT_DIR = "output"
+private const val OUTPUT_PARENT = "bundle"
+private const val OUTPUT_DIR = "$OUTPUT_PARENT/output"
 private const val LIMIT_MS = 30_000L
 private const val MS_PER_SECOND = 1_000

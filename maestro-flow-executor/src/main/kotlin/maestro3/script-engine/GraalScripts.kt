@@ -11,11 +11,14 @@ import java.net.URI
 /**
  * The script port over GraalJS, sandboxed: a script reaches nothing of the host but the API it is given.
  *
+ * Constructing one starts nothing and cannot throw: no JavaScript engine exists and no proxy is checked until
+ * the first call, so the execution builds it before it is ready to catch anything.
+ *
  * Not built yet: every script parses, and evaluating or executing one fails as "not built".
  *
  * @param proxy the proxy a script's HTTP requests go through, or null for none.
  * @param platform what a script reads as `maestro.platform`.
- * @param readFile the bytes of a file a script uploads, by the scope the script was given and the path as the
+ * @param readFile the bytes of a file a script uploads, by what the script was given and the path as the
  * script writes it, or null when the script may not have it. The engine opens no file and resolves no path.
  */
 @Suppress("UnusedPrivateProperty", "UnusedParameter") // Not built yet. The signatures are the final ones.
