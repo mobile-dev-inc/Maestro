@@ -11,6 +11,7 @@ import dev.mobile.devicecore.prototype.api.EvidenceSource
 import dev.mobile.devicecore.prototype.api.InjectionUnavailable
 import dev.mobile.devicecore.prototype.api.Outcome
 import dev.mobile.devicecore.prototype.api.Resolution
+import dev.mobile.devicecore.prototype.api.ResolvedChannel
 import dev.mobile.devicecore.prototype.api.SearchedSurface
 import dev.mobile.devicecore.prototype.api.Sourced
 import dev.mobile.devicecore.prototype.api.StateEvidence
@@ -75,6 +76,57 @@ class OutcomeMappingTest {
 
         assertFailure(TAP, ExpectationFailed::class, ELEMENT_NOT_FOUND)
         assertFailure(SEE, ExpectationFailed::class, ELEMENT_NOT_FOUND)
+    }
+
+    /**
+     * A wait that timed out is one code whatever its last look saw, and the message says which it was. The
+     * evidence is built from the same look, so the two agree.
+     */
+    @Test
+    fun `an assertion that timed out with nothing found says the element was not found`() {
+        device.waitAnswers = { timedOut(it.toString(), capMs = it.withinMs, Resolution.Absent(SearchedSurface.WHOLE_SCREEN)) }
+
+        val failure = failureOf(SEE)
+
+        assertThat(failure.code).isEqualTo(ELEMENT_NOT_FOUND)
+        assertThat(failure.message.lowercase()).contains("not found")
+        assertThat(failure.message).contains("5000 ms")
+    }
+
+    /** `SEE` waits for the element to stop moving, which is what an assertion asks for unless the flow says otherwise. */
+    @Test
+    fun `an assertion that timed out on an element still moving says it was found and was not still`() {
+        device.waitAnswers = { timedOut(it.toString(), capMs = it.withinMs, Resolution.Resolved(ResolvedChannel.TEXT)) }
+
+        val failure = failureOf(SEE)
+
+        assertThat(failure.code).isEqualTo(ELEMENT_NOT_FOUND)
+        assertThat(failure.message.lowercase()).contains("was found")
+        assertThat(failure.message.lowercase()).contains("not still")
+        assertThat(failure.message.lowercase()).doesNotContain("not found")
+    }
+
+    @Test
+    fun `an assertion that timed out on an element that is not on screen says it was found and was not visible`() {
+        device.waitAnswers = { timedOut(it.toString(), capMs = it.withinMs, Resolution.Resolved(ResolvedChannel.TEXT)) }
+
+        val failure = failureOf(AssertVisibleStep(element(text = "A", stable = false)))
+
+        assertThat(failure.code).isEqualTo(ELEMENT_NOT_FOUND)
+        assertThat(failure.message.lowercase()).contains("was found")
+        assertThat(failure.message.lowercase()).contains("not visible")
+        assertThat(failure.message.lowercase()).doesNotContain("not found")
+    }
+
+    @Test
+    fun `an assertion that timed out on several elements says how many matched`() {
+        device.waitAnswers = { timedOut(it.toString(), capMs = it.withinMs, Resolution.Ambiguous(count = 3)) }
+
+        val failure = failureOf(SEE)
+
+        assertThat(failure.code).isEqualTo(ELEMENT_NOT_FOUND)
+        assertThat(failure.message.lowercase()).contains("3 elements matched")
+        assertThat(failure.message.lowercase()).doesNotContain("not found")
     }
 
     @Test
@@ -202,12 +254,17 @@ class OutcomeMappingTest {
     }
 
     private fun assertFailure(step: DeviceStep, type: KClass<out Failure>, code: String) {
+        val failure = failureOf(step)
+
+        assertWithMessage("the failure of $step").that(failure).isInstanceOf(type.java)
+        assertWithMessage("the code of $step's failure").that(failure.code).isEqualTo(code)
+    }
+
+    private fun failureOf(step: DeviceStep): Failure {
         val outcome = outcomeOf(step)
 
         assertWithMessage("the outcome of $step").that(outcome).isInstanceOf(StepOutcome.Failed::class.java)
-        val failure = (outcome as StepOutcome.Failed).failure
-        assertWithMessage("the failure of $step").that(failure).isInstanceOf(type.java)
-        assertWithMessage("the code of $step's failure").that(failure.code).isEqualTo(code)
+        return (outcome as StepOutcome.Failed).failure
     }
 
     private fun outcomeOf(step: DeviceStep): StepOutcome = runBlocking { adapter.perform(step) }.outcome
