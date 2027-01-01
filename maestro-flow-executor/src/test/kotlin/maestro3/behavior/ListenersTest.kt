@@ -15,6 +15,7 @@ import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowEvent
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
@@ -422,11 +423,13 @@ class ListenersTest {
         """
         val device = FakeDevice()
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancelAt = { it is StepFinished })
+        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val execution = execute(flow, device, options = everyStep, cancelAt = { it is StepFinished })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
-        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" }).containsExactly("captureScreen", "perform").inOrder()
+        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
+            .containsExactly("captureScreen", "perform").inOrder()
         assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
     }
 
@@ -602,7 +605,9 @@ class ListenersTest {
         val execution = execute(flow)
         val log = maestroLogOf(flow)
 
-        val written = execution.events.filterIsInstance<ArtifactWritten>().filter { it.kind != ArtifactKind.MAESTRO_LOG }.map { it.relativePath }
+        val written = execution.events.filterIsInstance<ArtifactWritten>()
+            .filter { it.kind != ArtifactKind.MAESTRO_LOG }
+            .map { it.relativePath }
         assertThat(written).hasSize(1)
         assertThat(log.filter { it.contains(written.single()) }).hasSize(1)
     }
