@@ -6,7 +6,9 @@ import dev.mobile.devicecore.prototype.api.absent
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -308,6 +310,59 @@ class RunFlowTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
 
+    /** Both hold and the commands execute; then each in turn does not, and they do not. The looks stop at the first that fails. */
+    @Test
+    fun `a condition with two keys holds only when both hold`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                when:
+                  visible: Cookies
+                  notVisible: Offer
+                commands:
+                  - tapOn: Accept
+        """
+        val cookies = AssertVisibleStep(element(text = "Cookies", timeoutMs = 0, stable = false))
+        val offer = AssertNotVisibleStep(selector(text = "Offer").absent(0))
+        val bothHold = FakeDevice()
+        val offerStillThere =
+            FakeDevice(offer to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
+        val noCookies = FakeDevice(cookies to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
+
+        val executed = execute(flow, bothHold)
+        val skippedForTheSecond = execute(flow, offerStillThere)
+        val skippedForTheFirst = execute(flow, noCookies)
+
+        assertThat(bothHold.steps).containsExactly(cookies, offer, TapOnStep(element(text = "Accept"))).inOrder()
+        assertThat(executed.steps.map { it.outcome }).containsExactly(Passed, Passed).inOrder()
+        assertThat(offerStillThere.steps).containsExactly(cookies, offer).inOrder()
+        assertThat(skippedForTheSecond.steps.map { it.outcome }).containsExactly(Skipped)
+        assertThat(noCookies.steps).containsExactly(cookies)
+        assertThat(skippedForTheFirst.steps.map { it.outcome }).containsExactly(Skipped)
+    }
+
+    @Test
+    fun `a condition whose true key is false does not look at the device`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                when:
+                  visible: Cookies
+                  true: ${'$'}{1 > 2}
+                commands:
+                  - tapOn: Accept
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Skipped)
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
     @Test
     fun `env adds no step and shifts no command id`() {
         val withEnv = """
@@ -379,6 +434,53 @@ class RunFlowTest {
         execute(flow, device, files = mapOf("sub.yaml" to sub))
 
         assertThat(device.steps).containsExactly(InputTextStep("sub y"))
+    }
+
+    @Test
+    fun `a value in runFlow's env can read one written before it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                env:
+                  WHO: world
+                  GREETING: hello ${'$'}{WHO}
+                commands:
+                  - inputText: ${'$'}{GREETING}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(InputTextStep("hello world"))
+    }
+
+    @Test
+    fun `a value in a subflow's env that cannot be evaluated fails the runFlow step and nothing of the subflow executes`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: sub.yaml
+            - tapOn: After
+        """
+        val sub = """
+            env:
+              GREETING: ${'$'}{missing.name}
+            onFlowStart:
+              - tapOn: S
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - inputText: ${'$'}{GREETING}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, files = mapOf("sub.yaml" to sub))
+
+        assertThat(execution.steps).containsExactly(StepSummary("runFlow sub.yaml", Failed, SCRIPT_THREW))
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.failure).isInstanceOf(ScriptFailed::class.java)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
     @Test
