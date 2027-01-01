@@ -370,13 +370,23 @@ private fun scriptValue(node: Positioned): ScriptValue = when (node) {
     is PositionedMap -> ScriptValue.Other("a map")
 }
 
-/** [text] as the text and the scripts in it, in the order written. A `${` that is never closed is text. */
+/**
+ * [text] as the text and the scripts in it, in the order written. A `${` that is never closed is text. It is a
+ * loop and not a function that calls itself, because a value can hold any number of scripts.
+ */
 private fun partsOf(text: String): List<Part> {
-    val open = text.indexOf("\${")
-    val close = if (open < 0) -1 else closingBrace(text, from = open + 2)
-    if (close < 0) return listOfNotNull(text.takeIf { it.isNotEmpty() }?.let { Part.Text(it) })
-    val before = listOfNotNull(text.substring(0, open).takeIf { it.isNotEmpty() }?.let { Part.Text(it) })
-    return before + Part.Code(text.substring(open + 2, close)) + partsOf(text.substring(close + 1))
+    val parts = mutableListOf<Part>()
+    var read = 0
+    while (read < text.length) {
+        val open = text.indexOf("\${", read)
+        val close = if (open < 0) -1 else closingBrace(text, from = open + 2)
+        if (close < 0) break
+        if (open > read) parts += Part.Text(text.substring(read, open))
+        parts += Part.Code(text.substring(open + 2, close))
+        read = close + 1
+    }
+    if (read < text.length) parts += Part.Text(text.substring(read))
+    return parts
 }
 
 /** Where the brace that closes a script is, counting the braces the script itself opens, or -1. */
