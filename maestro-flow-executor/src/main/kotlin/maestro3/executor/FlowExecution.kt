@@ -74,7 +74,6 @@ internal class FlowExecution(
     /**
      * The ports of this execution: the device, the script engine, reading a script's uploads through the
      * workspace's files, the clock, and the artifact writer over the output directory.
-     *
      */
     val ports: ExecutionPorts by lazy {
         val workspaceFiles = WorkspaceFiles(flowFile.workspaceRoot)

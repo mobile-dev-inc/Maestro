@@ -49,7 +49,8 @@ internal class ArtifactWriter(
      * The file is listed and its bytes are written where a thread may block, and not on the caller's dispatcher.
      *
      * A cancel neither stops a write nor comes between its parts: once the file is listed, its bytes are written
-     * and it is announced, whoever cancelled meanwhile. So a cancel cannot leave a file that is listed and was
+     * and it is announced, whoever cancelled meanwhile. Called from inside a listener, the announcement waits
+     * for the event that listener is handling, and is sent before that event's sender moves on. So a cancel cannot leave a file that is listed and was
      * never announced, or one that was announced and is not listed. Coming back from the other dispatcher is
      * where a cancel would otherwise be seen, so the write and the announcement are in one block no cancel ends.
      */

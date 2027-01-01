@@ -53,7 +53,7 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
         line.put("stepIndex", event.stepId)
         line.put("backendId", BACKEND_ID)
         line.putObject("command").put("type", commandOf.remove(event.stepId))
-        line.put("verdict", verdict(event.outcome))
+        line.put("verdict", traceVerdict(event.outcome))
         val element = evidenceOf.remove(event.stepId)?.element
         if (element != null) {
             val bounds = element.bounds
@@ -73,7 +73,7 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
      * The flow goes on after a step that was skipped or ended with a warning, so each is a `PASS`. A failure
      * that is not the app's doing, a device that is gone or a throw inside Maestro, is an `ERROR`.
      */
-    private fun verdict(outcome: StepOutcome): String = when (outcome) {
+    private fun traceVerdict(outcome: StepOutcome): String = when (outcome) {
         is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> "PASS"
         is StepOutcome.Failed -> when (outcome.failure) {
             is DeviceUnavailable, is InternalError -> "ERROR"
