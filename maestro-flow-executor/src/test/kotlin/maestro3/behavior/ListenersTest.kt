@@ -155,6 +155,23 @@ class ListenersTest {
         )
     }
 
+    /** Stopping what the flow left open can change the screen, a recording's overlay for one, so the capture comes first. */
+    @Test
+    fun `a failed step's screen is captured before anything is stopped`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        execute(flow, device)
+
+        assertThat(device.calls).containsExactly("perform", "captureScreen", "stopOpen", "crash").inOrder()
+    }
+
     @Test
     fun `a cancelled step gets none`() {
         val flow = """
