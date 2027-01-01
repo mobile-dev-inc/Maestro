@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.executor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
 import maestro.flowexecutor.contract.Failure
@@ -22,6 +23,7 @@ import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.interpreter.Events
 import maestro.flowexecutor.maestro3.interpreter.Interpreter
 import maestro.flowexecutor.maestro3.interpreter.StepDevice
+import maestro.flowexecutor.maestro3.interpreter.cancelledByCaller
 import maestro.flowexecutor.maestro3.interpreter.capped
 import maestro.flowexecutor.maestro3.interpreter.cutOffUnless
 import maestro.flowexecutor.maestro3.interpreter.verdictOf
@@ -43,8 +45,6 @@ internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts,
  * Its ports are built once, as [ports], the first time they are asked for. Building them opens no file,
  * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
  * one in the ports [execute] is given: it stamps every event and every line of the log.
- *
- * Not built yet: a cancel is not reported.
  *
  * @param listeners the caller's listeners, in the order given.
  * @param clock the clock [ports] holds.
@@ -102,8 +102,13 @@ internal class FlowExecution(
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
      *
-     * Nothing is thrown from here: a throw where no step is open is the execution's failure, an `InternalError`,
-     * and the rest of the ending follows it.
+     * Nothing is thrown from here but the caller's own cancel: a throw where no step is open is the execution's
+     * failure, an `InternalError`, and the rest of the ending follows it.
+     *
+     * The caller has cancelled when the job this is called in is cancelled, and that is asked once, when the
+     * script engine has been closed. The execution then ends `Cancelled` whatever else failed, and once
+     * `FlowFinished` has been sent the caller's cancellation is thrown on. A cancel that lands later than that
+     * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -117,7 +122,10 @@ internal class FlowExecution(
             val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
-        return ended(executed ?: closed, ports.artifacts, caps)
+        val cancelled = job.isCancelled
+        val result = ended(if (cancelled) cancelledByCaller() else executed ?: closed, ports.artifacts, caps)
+        if (cancelled) job.ensureActive()
+        return result
     }
 
     /**
