@@ -6,16 +6,17 @@ import dev.mobile.devicecore.prototype.api.SelectorWithState
 import dev.mobile.devicecore.prototype.api.State
 import kotlinx.coroutines.CancellationException
 import maestro.flowexecutor.contract.AppCrashed
+import maestro.flowexecutor.contract.FailureCodes
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.DevicePlatform
+import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
 import maestro.flowexecutor.maestro3.commands.TapAtPointStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
-import maestro.flowexecutor.contract.StepOutcome
-import maestro.flowexecutor.maestro3.commands.DevicePlatform
-import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.interpreter.Performed
 import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
 import maestro.flowexecutor.maestro3.interpreter.StepDevice
@@ -24,13 +25,13 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * The device port over a device-core device. It is the only code that calls device-core: it maps each step onto
  * device-core and what device-core answers onto a step outcome.
  *
- * Not built yet: no crash is reported.
- *
  * @param device the connected device.
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
  */
 internal class DeviceCoreAdapter(private val device: Device, override val platform: DevicePlatform?) : StepDevice {
 
+    // Caught wide on purpose: failureOf names what device-core is known to throw, and the rest is rethrown as it is.
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun perform(step: DeviceStep): Performed =
         try {
             performed(step)
@@ -48,8 +49,16 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
             hierarchyJson = orNull { hierarchyJson(device.screen.elements()) },
         )
 
-    @Suppress("UnusedParameter") // Not built yet.
-    override suspend fun crash(appId: AppId): AppCrashed? = null
+    override suspend fun crash(appId: AppId): AppCrashed? =
+        orNull {
+            device.crashOrNull(appId)?.let { crash ->
+                AppCrashed(
+                    code = FailureCodes.APP_CRASHED,
+                    message = "${appId.value} crashed",
+                    detail = crash.report(CRASH_REPORT_WAIT_MS),
+                )
+            }
+        }
 
     override suspend fun stopOpen() = Unit
 
@@ -75,13 +84,18 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
             ask()
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (notBuilt: NotImplementedError) {
+        } catch (ignoredNotBuilt: NotImplementedError) {
             null
-        } catch (thrown: Exception) {
+        } catch (ignored: Exception) {
             null
         }
 
     /** Waits in device-core for [element] to be in its state. There is no waiting here. */
     private suspend fun waited(element: SelectorWithState<State>): Performed =
         Performed(outcomeOf(device.screen.waitFor(element), waitedFor = element.state))
+
+    private companion object {
+        /** How long the crash check waits for the platform to write its report. */
+        const val CRASH_REPORT_WAIT_MS = 10_000L
+    }
 }
