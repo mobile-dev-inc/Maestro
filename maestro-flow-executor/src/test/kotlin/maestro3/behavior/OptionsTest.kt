@@ -67,6 +67,21 @@ class OptionsTest {
     }
 
     /**
+     * A URI takes any number for a port. In turn: one past the last port there is, and 0, which is no port a
+     * proxy can be reached on.
+     */
+    @Test
+    fun `a script proxy whose port is out of range ends the execution before the first step`() {
+        listOf(URI("http://proxy.example.com:65536"), URI("http://proxy.example.com:0")).forEach { proxy ->
+            val device = FakeDevice()
+
+            val execution = execute(FLOW, device, options = { it.copy(scriptHttpProxy = proxy) })
+
+            assertEndedBeforeTheFirstStep(execution, device, SCRIPT_PROXY_UNUSABLE)
+        }
+    }
+
+    /**
      * The same for each option that ends an execution: no step, an `InternalError` with the option's code, the
      * verdict `Errored`, `FlowFinished` sent and the manifest written. Whether `FlowStarted` fired is not held:
      * the contract withholds it only for a flow that does not load, and says nothing of an option.
