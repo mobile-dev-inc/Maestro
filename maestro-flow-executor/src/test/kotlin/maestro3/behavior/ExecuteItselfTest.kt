@@ -4,14 +4,21 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import maestro.flowexecutor.conformance.Bundle
+import maestro.flowexecutor.contract.ArtifactWritten
+import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Scripts
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.executor.FlowExecution
 import maestro.flowexecutor.maestro3.interpreter.Clock
 import org.junit.jupiter.api.Test
@@ -48,6 +55,33 @@ class ExecuteItselfTest {
         assertThat(after.heard.lastOrNull()).isEqualTo("FlowFinished")
         assertThat(execution.hasManifest).isTrue()
         assertThat(execution.closes).isAtLeast(1)
+    }
+
+    /**
+     * Evidence capture writes the failed step's files while it handles `StepFinished`, so their announcements
+     * are waiting when the listener after it throws from that same event.
+     */
+    @Test
+    fun `an Error a listener throws from an event does not keep back the events that were waiting for it, nor FlowFinished`() {
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        val unfinished = object : FlowListener {
+            override suspend fun onStepFinished(event: StepFinished) = TODO()
+        }
+        val after = Noting()
+
+        val execution = executeItself(ONE_TAP, device, listeners = listOf(unfinished, after))
+
+        assertThat(execution.thrown).isInstanceOf(NotImplementedError::class.java)
+        assertThat(after.heard).containsAtLeast(
+            "StepFinished",
+            "screenshots/step-000.png",
+            "screen-hierarchy/step-000.json",
+            "FlowFinished",
+        ).inOrder()
+        assertThat(after.heard.lastOrNull()).isEqualTo("FlowFinished")
+        assertThat(execution.hasManifest).isTrue()
     }
 
     @Test
@@ -111,7 +145,7 @@ class ExecuteItselfTest {
         }
     }
 
-    /** Keeps the name of every event it hears, in order. */
+    /** Keeps the name of every event it hears, in order, and for a file that was written its path. */
     private class Noting : FlowListener {
         private val events = CopyOnWriteArrayList<String>()
 
@@ -120,6 +154,14 @@ class ExecuteItselfTest {
 
         override suspend fun onStepStarted(event: StepStarted) {
             events += "StepStarted"
+        }
+
+        override suspend fun onStepFinished(event: StepFinished) {
+            events += "StepFinished"
+        }
+
+        override suspend fun onArtifactWritten(event: ArtifactWritten) {
+            events += event.relativePath
         }
 
         override suspend fun onFlowFinished(event: FlowFinished) {
