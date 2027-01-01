@@ -120,7 +120,8 @@ internal class FlowExecution(
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. The screenshot of
-     * the screen as the flow left it comes just before it.
+     * the screen as the flow left it comes just before it, unless the caller has cancelled: nothing is captured
+     * after a cancel.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -131,10 +132,6 @@ internal class FlowExecution(
         val evidence =
             EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs)
         events = Events(flowFile.id, listOf(evidence) + listeners, ports.clock, log::line)
-        writer.beforeManifest { evidence.captureAtTheEnd() }
-        writer.beforeManifest {
-            writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
-        }
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
@@ -142,6 +139,10 @@ internal class FlowExecution(
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
         val cancelled = job?.isCancelled == true
+        if (!cancelled) writer.beforeManifest { evidence.captureAtTheEnd() }
+        writer.beforeManifest {
+            writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
+        }
         val result = ended(cancelled, executed.then(closed), ports.artifacts, caps)
         error?.let { throw it }
         if (cancelled) job?.ensureActive()
