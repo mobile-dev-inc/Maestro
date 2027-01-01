@@ -132,6 +132,34 @@ class StopAndCloseTest {
         }
     }
 
+    /**
+     * As the case above, and the read function then gives the file: the script goes on to send its request, to a
+     * server that never answers, after the stop has given up. Nobody is left to end that request, so the engine
+     * has to end it because a stop was asked for.
+     */
+    @Test
+    fun `a request sent after a stop gave up is ended`() = withSilentServer { server ->
+        val letGo = CountDownLatch(1)
+        val scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
+            started.countDown()
+            while (runCatching { letGo.await() }.isFailure) Unit
+            "what the file holds".toByteArray()
+        }
+        try {
+            val outcome = onAnotherThread { scripts.evaluate(UPLOAD, scope(server)) }
+            awaitStarted()
+            val stop = onAnotherThread { scripts.stop() }
+            assertWithMessage("stop returned").that(ends(stop)).isTrue()
+
+            letGo.countDown()
+
+            assertStopped(outcome)
+        } finally {
+            letGo.countDown()
+            onAnotherThread { scripts.close() }
+        }
+    }
+
     /** The evaluation ended, as a script that failed and gave no value. */
     private fun assertStopped(outcome: CompletableFuture<ScriptOutcome>) {
         assertWithMessage("the evaluation ended").that(ends(outcome)).isTrue()
