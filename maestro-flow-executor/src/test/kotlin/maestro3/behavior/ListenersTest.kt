@@ -818,7 +818,8 @@ class ListenersTest {
             - assertVisible: A
         """
         val device = FakeDevice()
-        device.evidence = { StepEvidence(ElementEvidence(Bounds(10, 20, 30, 40), null, true, true, null, null, true), 120, null) }
+        val notTapped = ElementEvidence(Bounds(10, 20, 30, 40), tapPoint = null, true, true, null, null, true)
+        device.evidence = { StepEvidence(notTapped, 120, null) }
         val trace = StringBuilder()
 
         execute(flow, device, listeners = listOf(stepTraceListener(trace)))
