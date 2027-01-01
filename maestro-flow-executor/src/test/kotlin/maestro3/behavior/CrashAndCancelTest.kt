@@ -305,13 +305,16 @@ class CrashAndCancelTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
     }
 
-    /** The same for a script written in a value: it is stopped where it is, and the execution ends cancelled. */
+    /**
+     * The same for a script written in a value, and the script catches what its cancelled request throws before
+     * it goes round its loop, so the request failing is not what ends it.
+     */
     @Test
     fun `a cancel stops a script in a value that never returns`() {
         val flow = """
             appId: com.example
             ---
-            - inputText: ${'$'}{http.get(URL), (() => { while (true) {} })()}
+            - inputText: ${'$'}{(() => { try { http.get(URL) } catch (e) {} while (true) {} })()}
         """
         val cancel = Cancel()
         val device = FakeDevice()
