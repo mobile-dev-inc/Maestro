@@ -1,0 +1,190 @@
+package maestro.flowexecutor.maestro3.scriptengine
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_HTTP_UNREACHABLE
+import maestro.flowexecutor.maestro3.commands.MentioningFile
+import maestro.flowexecutor.maestro3.commands.ScriptOutcome
+import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.ScriptValue
+import maestro.flowexecutor.maestro3.commands.Scripts
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.jupiter.api.Test
+import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+/**
+ * The `http` object and the `json` function a script is given, against an HTTP server on this machine. A script
+ * reads the server's address from the variable `URL`.
+ */
+class HttpApiTest {
+
+    @Test
+    fun `get returns status, body and headers`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(CREATED).setBody("hello").setHeader("X-Kind", "greeting"))
+
+        // A header's name is in lower case, as 2.x gives it.
+        val outcome = evaluate(
+            """(() => { const r = http.get(URL); return [r.status, r.ok, r.body, r.headers["x-kind"]] })()""",
+            server,
+        )
+
+        val expected = listOf(
+            ScriptValue.Number(CREATED.toDouble()),
+            ScriptValue.Bool(true),
+            ScriptValue.Text("hello"),
+            ScriptValue.Text("greeting"),
+        )
+        assertThat(outcome).isEqualTo(returned(ScriptValue.ListOf(expected)))
+        val request = taken(server)
+        assertThat(request?.method).isEqualTo("GET")
+        assertThat(request?.path).isEqualTo(PATH)
+    }
+
+    @Test
+    fun `post sends a body and headers`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val script = """http.post(URL, {body: "the payload", headers: {"X-Token": "secret"}}).status"""
+
+        val outcome = evaluate(script, server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        val request = taken(server)
+        assertThat(request?.method).isEqualTo("POST")
+        assertThat(request?.body?.readUtf8()).isEqualTo("the payload")
+        assertThat(request?.getHeader("X-Token")).isEqualTo("secret")
+    }
+
+    @Test
+    fun `put, delete and request reach the server with their method`() = withServer { server ->
+        repeat(REQUESTS) { server.enqueue(MockResponse().setResponseCode(OK)) }
+        val calls = listOf("""http.put(URL, {body: "b"})""", "http.delete(URL)", """http.request(URL, {method: "PATCH", body: "b"})""")
+            .joinToString(prefix = "[", postfix = "]") { "$it.status" }
+
+        val outcome = evaluate(calls, server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.ListOf(List(REQUESTS) { ScriptValue.Number(OK.toDouble()) })))
+        assertThat(List(REQUESTS) { taken(server)?.method }).containsExactly("PUT", "DELETE", "PATCH").inOrder()
+    }
+
+    @Test
+    fun `json parses a body`() = withServer { server ->
+        server.enqueue(MockResponse().setBody("""{"name": "Ann", "tags": ["a", "b"], "age": 30}"""))
+
+        val script = """(() => { const parsed = json(http.get(URL).body); return [parsed.name, parsed.tags[1], parsed.age] })()"""
+
+        val outcome = evaluate(script, server)
+
+        val expected = listOf(ScriptValue.Text("Ann"), ScriptValue.Text("b"), ScriptValue.Number(AGE))
+        assertThat(outcome).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
+    /** The port is one a server has just given up, so nothing answers on it. */
+    @Test
+    fun `a request that gets no response is script_http_unreachable`() {
+        val closed = MockWebServer().let { server ->
+            server.start()
+            server.url(PATH).toString().also { server.shutdown() }
+        }
+
+        val outcome = newEngine().use { it.evaluate("http.get(URL).status", scope(closed)) }
+
+        assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertThat((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_HTTP_UNREACHABLE)
+    }
+
+    /**
+     * The address the script asks for is one no server has, so the answer can only have come from the proxy,
+     * which is a second server on this machine. A proxy is asked for the whole address, not the path alone.
+     */
+    @Test
+    fun `requests go through the proxy when one is given`() = withServer { proxy ->
+        proxy.enqueue(MockResponse().setBody("from the proxy"))
+        val proxyUri = URI("http://${proxy.hostName}:${proxy.port}")
+
+        val outcome = GraalScripts(proxyUri, platform = null) { _, _ -> null }.use { scripts ->
+            scripts.evaluate("http.get(URL).body", scope(NOWHERE))
+        }
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Text("from the proxy")))
+        assertThat(taken(proxy)?.requestLine).isEqualTo("GET $NOWHERE HTTP/1.1")
+    }
+
+    /** No file called `data.txt` exists: what is sent can only be what the read function returned. */
+    @Test
+    fun `a file upload sends what the read function gives`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+        val asked = CopyOnWriteArrayList<Pair<ScriptScope, String>>()
+        val given = scope(server.url(PATH).toString())
+        val scripts = GraalScripts(proxy = null, platform = null) { scope, reference ->
+            asked += scope to reference
+            "what the read function gave".toByteArray()
+        }
+
+        val outcome = scripts.use { it.evaluate(UPLOAD.format("data.txt"), given) }
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        assertThat(asked).containsExactly(given to "data.txt")
+        val request = taken(server)
+        assertThat(request?.method).isEqualTo("POST")
+        assertThat(request?.getHeader("Content-Type")).startsWith("multipart/form-data")
+        assertThat(request?.body?.readUtf8()).contains("what the read function gave")
+    }
+
+    /**
+     * An engine that sent nothing at all would pass this, so the same engine first uploads a file the read
+     * function gives. The refused upload then fails the script and no second request arrives.
+     */
+    @Test
+    fun `an upload the read function refuses fails the script`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+        server.enqueue(MockResponse().setResponseCode(OK))
+        val address = scope(server.url(PATH).toString())
+        val scripts = GraalScripts(proxy = null, platform = null) { _, reference ->
+            if (reference == "allowed.txt") "allowed".toByteArray() else null
+        }
+
+        scripts.use {
+            assertWithMessage("an upload the read function gives, before one it refuses")
+                .that(it.evaluate(UPLOAD.format("allowed.txt"), address)).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+
+            val refused = it.evaluate(UPLOAD.format("refused.txt"), address)
+
+            assertThat(refused).isInstanceOf(ScriptOutcome.Threw::class.java)
+            assertThat(server.requestCount).isEqualTo(1)
+        }
+    }
+
+    /** Evaluates [script] in a new engine, with [server]'s address as the variable `URL`. */
+    private fun evaluate(script: String, server: MockWebServer): ScriptOutcome =
+        newEngine().use { it.evaluate(script, scope(server.url(PATH).toString())) }
+
+    private fun newEngine(): Scripts = GraalScripts(proxy = null, platform = null) { _, _ -> null }
+
+    private fun scope(url: String) = ScriptScope(env = mapOf("URL" to url), mentioningFile = object : MentioningFile {})
+
+    private fun returned(value: ScriptValue) = ScriptOutcome.Returned(value, console = emptyList())
+
+    /** The next request [server] received, or null when none arrives in a second. */
+    private fun taken(server: MockWebServer): RecordedRequest? = server.takeRequest(1, TimeUnit.SECONDS)
+
+    private fun withServer(use: (MockWebServer) -> Unit) = MockWebServer().use(use)
+
+    private companion object {
+        const val PATH = "/things"
+        const val OK = 200
+        const val CREATED = 201
+        const val REQUESTS = 3
+        const val AGE = 30.0
+
+        /** An address no server has: `.invalid` is a name that never resolves. */
+        const val NOWHERE = "http://flows.invalid/things"
+
+        /** A script that uploads the file `%s` and gives the response's status. 2.x's shape for an upload. */
+        const val UPLOAD = """http.post(URL, {multipartForm: {data: {filePath: "%s"}}}).status"""
+    }
+}

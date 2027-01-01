@@ -307,19 +307,19 @@ The second is a spike call that follows what 2.x's code does.
 | A script cannot look up a Java class | Design, Scope and scripts | SandboxTest | `Java type fails` |
 | A script cannot load another script | Design, Scope and scripts | SandboxTest | `load fails` |
 | A script cannot load a module | Design, Scope and scripts | SandboxTest | `require fails` |
-| A script cannot read a file | Design, Scope and scripts | SandboxTest | `reading a file fails` |
+| A script cannot read a file. The case tries `read` and `readbuffer`, the two functions GraalJS has for it | Design, Scope and scripts | SandboxTest | `reading a file fails` |
 | A script cannot read the process env | Design, Scope and scripts | SandboxTest | `process env is not readable` |
 | A script cannot read a system property | Design, Scope and scripts | SandboxTest | `a system property is not readable` |
 | The engine exposes only the listed methods: a host object's class is not reachable from a script | Design, Scope and scripts | SandboxTest | `a host object's class is not reachable` |
 | The sandbox does not stop plain JS | Design, Scope and scripts | SandboxTest | `a plain expression still evaluates` |
-| `http.get` gives the response's status, body and headers | 2.x, decided on purpose: the script `http` API | HttpApiTest | `get returns status, body and headers` |
+| `http.get` gives the response's status, body and headers. A header's name is in lower case, and `ok` is there beside `status`, as in 2.x | 2.x, decided on purpose: the script `http` API | HttpApiTest | `get returns status, body and headers` |
 | `http.post` sends the body and headers it is given | 2.x, decided on purpose: the script `http` API | HttpApiTest | `post sends a body and headers` |
 | `http.put`, `http.delete` and `http.request` reach the server with their method | 2.x, decided on purpose: the script `http` API | HttpApiTest | `put, delete and request reach the server with their method` |
 | `json` parses a response body | 2.x, decided on purpose: the script `json` function | HttpApiTest | `json parses a body` |
 | An `http` call that got no response is a `ScriptFailed` with the code `script_http_unreachable` | Design, Failures | HttpApiTest | `a request that gets no response is script_http_unreachable` |
 | Script HTTP goes through the proxy when the caller gives one | Design, Scope and scripts | HttpApiTest | `requests go through the proxy when one is given` |
 | The engine does not open an uploaded file; it sends what the read function it was given returns | Design, Scope and scripts | HttpApiTest | `a file upload sends what the read function gives` |
-| An upload the read function refuses fails the script | Design, Scope and scripts | HttpApiTest | `an upload the read function refuses fails the script` |
+| An upload the read function refuses fails the script. The case holds the failure to its type and to no code: none is chosen yet | Design, Scope and scripts | HttpApiTest | `an upload the read function refuses fails the script` |
 | A JS string comes back as text | Syntax doc, Types | ScriptValuesTest | `a string comes back as Text` |
 | A JS number comes back as a number | Syntax doc, Types | ScriptValuesTest | `a number comes back as Number` |
 | A JS boolean comes back as a boolean | Syntax doc, Types | ScriptValuesTest | `a boolean comes back as Bool` |

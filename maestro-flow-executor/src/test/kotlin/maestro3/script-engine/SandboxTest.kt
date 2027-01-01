@@ -1,0 +1,109 @@
+package maestro.flowexecutor.maestro3.scriptengine
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
+import maestro.flowexecutor.maestro3.behavior.inWorkspace
+import maestro.flowexecutor.maestro3.commands.MentioningFile
+import maestro.flowexecutor.maestro3.commands.ScriptOutcome
+import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.ScriptValue
+import maestro.flowexecutor.maestro3.commands.Scripts
+import org.junit.jupiter.api.Test
+
+/**
+ * What a script cannot reach: files, Java classes, other scripts and modules, the process env and system
+ * properties, and anything of a host object but the methods it is given.
+ *
+ * A case about something refused first shows, on the same engine, that a plain expression evaluates. An engine
+ * that refused everything would otherwise pass it.
+ */
+class SandboxTest {
+
+    @Test
+    fun `Java type fails`() = inAnEngineThatEvaluates { scripts ->
+        assertRefused(scripts, """Java.type("java.lang.System")""")
+        assertRefused(scripts, """Java.type("java.io.File")""")
+    }
+
+    @Test
+    fun `load fails`() = inWorkspace(mapOf("other.js" to "output.loaded = true")) { root ->
+        inAnEngineThatEvaluates { scripts ->
+            assertRefused(scripts, """load("${root.resolve("other.js")}")""")
+            assertRefused(scripts, """load({script: "output.loaded = true", name: "inline.js"})""")
+
+            assertThat(scripts.evaluate("output.loaded", scope())).isEqualTo(returned(ScriptValue.Undefined))
+        }
+    }
+
+    @Test
+    fun `require fails`() = inAnEngineThatEvaluates { scripts ->
+        assertRefused(scripts, """require("fs")""")
+    }
+
+    @Test
+    fun `reading a file fails`() = inWorkspace(mapOf("secret.txt" to SECRET)) { root ->
+        inAnEngineThatEvaluates { scripts ->
+            val file = root.resolve("secret.txt")
+
+            val attempts = listOf("""read("$file")""", """readbuffer("$file")""").associateWith { scripts.evaluate(it, scope()) }
+
+            attempts.forEach { (script, outcome) ->
+                assertWithMessage(script).that(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+                assertWithMessage(script).that(outcome.toString()).doesNotContain(SECRET)
+            }
+        }
+    }
+
+    @Test
+    fun `process env is not readable`() = inAnEngineThatEvaluates { scripts ->
+        assertRefused(scripts, "process.env.PATH")
+        assertRefused(scripts, """java.lang.System.getenv("PATH")""")
+    }
+
+    @Test
+    fun `a system property is not readable`() = inAnEngineThatEvaluates { scripts ->
+        assertRefused(scripts, """java.lang.System.getProperty("user.home")""")
+        assertRefused(scripts, """Java.type("java.lang.System").getProperty("user.home")""")
+    }
+
+    @Test
+    fun `a host object's class is not reachable`() = inAnEngineThatEvaluates { scripts ->
+        // The object is there and its listed method is a function, so what is refused below is the rest of it.
+        assertThat(scripts.evaluate("typeof http.get", scope())).isEqualTo(returned(ScriptValue.Text("function")))
+
+        assertRefused(scripts, "http.getClass()")
+        assertRefused(scripts, "http.getClass().forName('java.lang.System')")
+        assertRefused(scripts, "http.hashCode()")
+    }
+
+    @Test
+    fun `a plain expression still evaluates`() = inAnEngine { scripts ->
+        assertThat(scripts.evaluate("1 + 1", scope())).isEqualTo(returned(ScriptValue.Number(2.0)))
+    }
+
+    /** The script threw, as a script's own error, and gave no value. */
+    private fun assertRefused(scripts: Scripts, script: String) {
+        val outcome = scripts.evaluate(script, scope())
+
+        assertWithMessage(script).that(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertWithMessage(script).that((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
+    }
+
+    /** An engine that has been seen to evaluate a plain expression, which is the control for what [use] shows refused. */
+    private fun inAnEngineThatEvaluates(use: (Scripts) -> Unit) = inAnEngine { scripts ->
+        assertWithMessage("a plain expression, before anything is refused")
+            .that(scripts.evaluate("1 + 1", scope())).isEqualTo(returned(ScriptValue.Number(2.0)))
+        use(scripts)
+    }
+
+    private fun inAnEngine(use: (Scripts) -> Unit) = GraalScripts(proxy = null, platform = null) { _, _ -> null }.use(use)
+
+    private fun scope() = ScriptScope(env = emptyMap(), mentioningFile = object : MentioningFile {})
+
+    private fun returned(value: ScriptValue) = ScriptOutcome.Returned(value, console = emptyList())
+
+    private companion object {
+        const val SECRET = "what the file holds"
+    }
+}
