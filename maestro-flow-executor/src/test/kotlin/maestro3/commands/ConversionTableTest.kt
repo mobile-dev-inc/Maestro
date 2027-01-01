@@ -405,6 +405,30 @@ class ConversionTableTest {
         }
     }
 
+    /**
+     * Two kinds of number where the shortest text is not the exact value rounded half up. Below a power of two
+     * the next number is half as far away as the one above, so the shortest text that reads back can be the
+     * further of the two candidates. And a value exactly halfway between two texts goes to the even one.
+     */
+    @Test
+    fun `a power of two and a number halfway between two texts are printed as JavaScript prints them`() {
+        assertThat(TextType.from(Number(0.1 + 0.2))).isEqualTo(Parsed.Ok("0.30000000000000004"))
+
+        val printed = mapOf(
+            Math.scalb(1.0, -1017) to "7.120236347223045e-307",
+            Math.scalb(1.0, -1022) to "2.2250738585072014e-308",
+            Math.scalb(1.0, 60) to "1152921504606847000",
+            Math.scalb(1.0, 50) + 0.25 to "1125899906842624.2",
+            Math.scalb(1.0, 51) + 0.5 to "2251799813685248.5",
+            Double.MIN_VALUE to "5e-324",
+            Double.MAX_VALUE to "1.7976931348623157e+308",
+        )
+
+        val written = printed.keys.associateWith { TextType.from(Number(it)) }
+
+        assertThat(written).containsExactlyEntriesIn(printed.mapValues { (_, text) -> Parsed.Ok(text) })
+    }
+
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
         assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
