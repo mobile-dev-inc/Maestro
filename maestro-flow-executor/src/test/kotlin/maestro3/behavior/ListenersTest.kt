@@ -535,7 +535,10 @@ class ListenersTest {
         assertThat(reading.lines.filter { it.contains("listener", ignoreCase = true) }).isEmpty()
     }
 
-    /** As the case before this one, for the screenshot from before a step: the step is open, so it ends as cancelled. */
+    /**
+     * As the case before this one, for the screenshot from before a step: the step is open, so it ends as cancelled.
+     * The device is not asked to do the step: the cancel came before it was.
+     */
     @Test
     fun `a cancel while the screen before a step is captured stops the capture, and the step ends cancelled`() {
         val flow = """
@@ -556,6 +559,8 @@ class ListenersTest {
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
         assertThat(device.captures).isEqualTo(1)
+        assertThat(device.calls.filter { it == "perform" }).isEmpty()
+        assertThat(device.steps).isEmpty()
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
         assertThat(execution.rethrewCancellation).isTrue()
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
