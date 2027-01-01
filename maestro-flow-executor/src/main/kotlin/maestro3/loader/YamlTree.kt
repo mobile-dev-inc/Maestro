@@ -127,7 +127,7 @@ private class Nesting {
  * How much a node stands for once every alias in it is written out.
  *
  * @property values how many values, lists and maps, counted up to one past the limit.
- * @property depth how deep it nests.
+ * @property depth how many lists and maps deep it nests. One value is not a level.
  */
 private class Size(val values: Long, val depth: Int)
 
@@ -149,7 +149,8 @@ private fun sizeOf(root: Node): Size {
             notMeasured.isEmpty() -> {
                 val measured = inside.mapNotNull { sizes[it] }
                 val values = (1 + measured.sumOf { it.values }).coerceAtMost(MOST_VALUES + 1)
-                sizes[node] = Size(values, 1 + (measured.maxOfOrNull { it.depth } ?: 0))
+                val level = if (node is ScalarNode) 0 else 1
+                sizes[node] = Size(values, level + (measured.maxOfOrNull { it.depth } ?: 0))
                 open.remove(node)
                 toMeasure.removeLast()
             }
@@ -274,7 +275,7 @@ private fun Mark?.line(): Int = if (this == null) 1 else line + 1
 /** The column of [this], counted from 1, or null for a position the library did not give. */
 private fun Mark?.column(): Int? = this?.let { it.column + 1 }
 
-/** How many lists and maps deep a flow file may go: about 25 commands inside each other. */
+/** How many lists and maps deep a flow file may go: about 32 commands inside each other, at three levels each. */
 private const val MOST_NESTING = 100
 
 /** How many documents a flow file may have: a header and the commands. */
