@@ -706,9 +706,9 @@ class ListenersTest {
 
     /**
      * What is held is the order of the listeners for one event: when the caller's listener is given the failed
-     * step's `StepFinished`, evidence capture has had it already, and has asked the device for the screen. When
-     * the `ArtifactWritten` for that screenshot reaches the caller, before or after this `StepFinished`, is not
-     * said by either document, and is not held.
+     * step's `StepFinished`, evidence capture has had it already, and has asked the device for the screen. The
+     * `ArtifactWritten` for that screenshot reaches the caller after this `StepFinished`, which is another case's
+     * to hold: `a file evidence capture writes for an event is announced after that event`.
      */
     @Test
     fun `the shipped listeners are called before the caller's`() {
