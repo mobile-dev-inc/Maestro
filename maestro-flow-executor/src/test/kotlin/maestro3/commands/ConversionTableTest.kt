@@ -8,6 +8,7 @@ import maestro.flowexecutor.maestro3.commands.ScriptValue.Bool
 import maestro.flowexecutor.maestro3.commands.ScriptValue.ListOf
 import maestro.flowexecutor.maestro3.commands.ScriptValue.Null
 import maestro.flowexecutor.maestro3.commands.ScriptValue.Number
+import maestro.flowexecutor.maestro3.commands.ScriptValue.Other
 import maestro.flowexecutor.maestro3.commands.ScriptValue.Text
 import maestro.flowexecutor.maestro3.commands.ScriptValue.Undefined
 import org.junit.jupiter.api.Test
@@ -167,7 +168,7 @@ class ConversionTableTest {
         assertThat(WholeNumberType.from(Number(2147483647.0))).isEqualTo(Parsed.Ok(Int.MAX_VALUE))
         assertThat(WholeNumberType.from(Text("2147483647"))).isEqualTo(Parsed.Ok(Int.MAX_VALUE))
 
-        // The first is a script's result and the second is how the loader gives a literal too long for YAML to type.
+        // The numbers are what a script gives, and what YAML types a run of digits as. The text is an env variable.
         listOf(Number(2147483648.0), Number(1e30), Text("2147483648"), Text("99999999999999999999")).forEach { value ->
             assertWithMessage("a whole number from $value").that(WholeNumberType.from(value)).isInstanceOf(Parsed.Bad::class.java)
         }
@@ -290,6 +291,64 @@ class ConversionTableTest {
         assertSays(message, "timeout takes a number")
         assertSays(message, "less than 0")
         assertThat(message).doesNotContain("gave")
+    }
+
+    @Test
+    fun `a percentage without its sign is refused`() {
+        assertThat(PercentType.from(Text("50%"))).isEqualTo(Parsed.Ok(50.0))
+
+        listOf("50", "50.0", "%50").forEach { text ->
+            assertWithMessage("a percentage from \"$text\"").that(PercentType.from(Text(text))).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `no field takes an object or a function, and the message says which it was`() {
+        assertThat(TextType.from(Text("a"))).isEqualTo(Parsed.Ok("a"))
+        val types = listOf(
+            TextType, NonBlankTextType, WholeNumberType, MillisType, BoolType, PercentType, PointType, NamedType(Direction.entries),
+        )
+
+        listOf(Other("an object"), Other("a function")).forEach { value ->
+            types.forEach { type ->
+                val refused = type.from(value)
+
+                assertWithMessage("${type.takes} from ${value.what}").that(refused).isInstanceOf(Parsed.Bad::class.java)
+                assertSays(valueInvalidMessage("key", type, "VALUE", value, refused as Parsed.Bad), "gave ${value.what}")
+            }
+        }
+    }
+
+    @Test
+    fun `a boolean is refused from true or false written in another case`() {
+        assertThat(BoolType.from(Text("true"))).isEqualTo(Parsed.Ok(true))
+        assertThat(BoolType.from(Text("false"))).isEqualTo(Parsed.Ok(false))
+
+        listOf("True", "TRUE", "False", "FALSE", " true").forEach { text ->
+            assertWithMessage("a boolean from \"$text\"").that(BoolType.from(Text(text))).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `a named value is refused from anything that is not text`() {
+        val direction = NamedType(Direction.entries)
+        assertThat(direction.from(Text("left"))).isEqualTo(Parsed.Ok(Direction.LEFT))
+
+        listOf(Number(0.0), Bool(true), ListOf(listOf(Text("left"))), Undefined, Null, Other("an object")).forEach { value ->
+            assertWithMessage("a direction from $value").that(direction.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `a point is refused for its second percentage as for its first`() {
+        assertThat(PointType.from(ListOf(listOf(Text("50%"), Text("50%"))))).isEqualTo(Parsed.Ok(ScreenPoint(Ratio(0.5), Ratio(0.5))))
+
+        listOf(Text("150%"), Text("-1%"), Text("50"), Number(50.0), Undefined).forEach { second ->
+            val point = ListOf(listOf(Text("50%"), second))
+            assertWithMessage("a point from $point").that(PointType.from(point)).isInstanceOf(Parsed.Bad::class.java)
+        }
+        val bareNumber = PointType.from(ListOf(listOf(Text("50%"), Number(50.0))))
+        assertThat((bareNumber as Parsed.Bad).message).contains("\"50%\"")
     }
 
     /** Holds [message] to [words], ignoring case and backticks. */
