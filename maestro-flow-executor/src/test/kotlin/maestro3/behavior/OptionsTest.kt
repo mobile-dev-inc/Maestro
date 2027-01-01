@@ -2,7 +2,6 @@ package maestro.flowexecutor.maestro3.behavior
 
 import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.contract.FlowFinished
-import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
@@ -19,52 +18,28 @@ class OptionsTest {
 
     @Test
     fun `recordScreen is not built and ends the execution before the first step`() {
-        val flow = """
-            appId: com.example
-            ---
-            - tapOn: A
-        """
         val device = FakeDevice()
 
-        val execution = execute(flow, device, options = { it.copy(recordScreen = true) })
+        val execution = execute(FLOW, device, options = { it.copy(recordScreen = true) })
 
-        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
-        assertThat(execution.failure?.code).isEqualTo(OPTION_NOT_BUILT)
-        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
-        assertThat(execution.events.filter { it is FlowStarted || it is StepStarted }).isEmpty()
-        assertThat(device.steps).isEmpty()
-        assertThat(execution.manifest).isNotNull()
-        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertEndedBeforeTheFirstStep(execution, device, OPTION_NOT_BUILT)
     }
 
     @Test
     fun `captureDeviceLogs is not built and ends the execution before the first step`() {
-        val flow = """
-            appId: com.example
-            ---
-            - tapOn: A
-        """
         val device = FakeDevice()
 
-        val execution = execute(flow, device, options = { it.copy(captureDeviceLogs = true) })
+        val execution = execute(FLOW, device, options = { it.copy(captureDeviceLogs = true) })
 
-        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
-        assertThat(execution.failure?.code).isEqualTo(OPTION_NOT_BUILT)
-        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
-        assertThat(execution.events.filter { it is FlowStarted || it is StepStarted }).isEmpty()
-        assertThat(device.steps).isEmpty()
-        assertThat(execution.manifest).isNotNull()
-        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertEndedBeforeTheFirstStep(execution, device, OPTION_NOT_BUILT)
     }
 
-    /** In turn: a scheme the engine does not speak, no port, a path, and a user and password. */
+    /**
+     * In turn: a scheme the engine does not speak, no port, a path, and a user and password. The last is not on
+     * the design's list. It is refused because the contract says credentials do not belong in the URI.
+     */
     @Test
     fun `an unusable script proxy ends the execution before the first step`() {
-        val flow = """
-            appId: com.example
-            ---
-            - tapOn: A
-        """
         val unusable = listOf(
             URI("socks5://x:1"),
             URI("http://proxy"),
@@ -75,15 +50,25 @@ class OptionsTest {
         unusable.forEach { proxy ->
             val device = FakeDevice()
 
-            val execution = execute(flow, device, options = { it.copy(scriptHttpProxy = proxy) })
+            val execution = execute(FLOW, device, options = { it.copy(scriptHttpProxy = proxy) })
 
-            assertThat(execution.failure).isInstanceOf(InternalError::class.java)
-            assertThat(execution.failure?.code).isEqualTo(SCRIPT_PROXY_UNUSABLE)
-            assertThat(execution.verdict).isEqualTo(Verdict.Errored)
-            assertThat(execution.events.filterIsInstance<StepStarted>()).isEmpty()
-            assertThat(device.steps).isEmpty()
-            assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+            assertEndedBeforeTheFirstStep(execution, device, SCRIPT_PROXY_UNUSABLE)
         }
+    }
+
+    /**
+     * The same for each option that ends an execution: no step, an `InternalError` with the option's code, the
+     * verdict `Errored`, `FlowFinished` sent and the manifest written. Whether `FlowStarted` fired is not held:
+     * the contract withholds it only for a flow that does not load, and says nothing of an option.
+     */
+    private fun assertEndedBeforeTheFirstStep(execution: Execution, device: FakeDevice, code: String) {
+        assertThat(execution.events.filterIsInstance<StepStarted>()).isEmpty()
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(code)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertThat(execution.manifest).isNotNull()
     }
 
     @Test
@@ -120,5 +105,13 @@ class OptionsTest {
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
         assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+    }
+
+    private companion object {
+        const val FLOW = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
     }
 }
