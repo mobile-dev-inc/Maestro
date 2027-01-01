@@ -1,0 +1,45 @@
+# The flow the Maestro 3 spike ran on a real iOS simulator, with the Wikipedia app of the e2e suite installed
+# and at its first launch:
+#   maestro test --maestro-3 -p ios --udid <udid> -e SEARCH_TERM=Kotlin -e RUN_LABEL=<text> ios.yaml
+# `RUN_LABEL` is optional. Only `scripts/search-query.js` reads it, and it sets `output.labelled` when it is given:
+# no step types it or describes itself with it. It is there so that a run can check that a value passed with `-e`
+# reaches a script, and that its text is then in no file of the output directory.
+# The last assertion names the result by `accessibilityLabel`, because the search field holds the same text.
+appId: org.wikimedia.wikipedia
+name: Search Wikipedia on an iOS simulator
+tags:
+  - ios
+env:
+  SEARCH_TERM: Maestro
+onFlowComplete:
+  - takeScreenshot: after-the-flow
+---
+- launchApp
+- assertVisible:
+    text: Next
+    timeout: 20000
+- repeat:
+    times: 2
+    commands:
+      - tapOn: Next
+- runFlow:
+    when:
+      visible: Skip
+    commands:
+      - tapOn: Skip
+- retry:
+    maxRetries: 2
+    commands:
+      - tapOn: Search Wikipedia
+      - assertVisible:
+          text: Cancel
+          timeout: 3000
+- runScript:
+    file: scripts/search-query.js
+    env:
+      TERM: ${SEARCH_TERM}
+- inputText: ${output.query}
+- assertVisible:
+    accessibilityLabel: ${output.query}
+    timeout: 15000
+- takeScreenshot: search-results

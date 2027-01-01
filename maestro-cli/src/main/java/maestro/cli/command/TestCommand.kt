@@ -232,6 +232,10 @@ class TestCommand : Callable<Int> {
     @Option(names = ["--driver-host-port"], hidden = true)
     var driverHostPort: Int? = null
 
+    // Runs one flow file on the Maestro 3 executor. See Maestro3SingleFlow.kt.
+    @Option(names = ["--maestro-3"], hidden = true)
+    private var maestro3: Boolean = false
+
     @CommandLine.Spec
     lateinit var commandSpec: CommandLine.Model.CommandSpec
 
@@ -248,6 +252,16 @@ class TestCommand : Callable<Int> {
     }
   
     override fun call(): Int {
+        if (maestro3) {
+            return maestro3ExitCode(
+                flows = flowFiles.map { it.toPath() },
+                platform = platform ?: parent?.platform,
+                udid = deviceId ?: parent?.deviceId,
+                env = env,
+                testOutputDir = testOutputDir?.let { Path.of(it) },
+            )
+        }
+
         TestDebugReporter.install(
             debugOutputPathAsString = debugOutput,
             flattenDebugOutput = flattenDebugOutput,

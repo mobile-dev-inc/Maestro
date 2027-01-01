@@ -168,6 +168,9 @@ dependencies {
     implementation(project(":maestro-client"))
     implementation(project(":maestro-ios"))
     implementation(project(":maestro-ios-driver"))
+    // The hidden --maestro-3 opt-in on `maestro test`. It brings device-core, which resolves from ~/.m2 and only
+    // when the build is given maestro-flow-executor/devicecore.init.gradle.kts.
+    implementation(project(":maestro-flow-executor"))
     implementation(libs.apk.parser)
     implementation(libs.dd.plist)
     implementation(libs.posthog)
