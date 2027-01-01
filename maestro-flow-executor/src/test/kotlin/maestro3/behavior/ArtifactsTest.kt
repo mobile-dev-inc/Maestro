@@ -96,6 +96,26 @@ class ArtifactsTest {
         }
     }
 
+    /** The collector's own check of a name a command gives: it has to name a file, which nothing, a folder and `.` do not. */
+    @Test
+    fun `a takeScreenshot name that names no file fails the step`() {
+        listOf("\"\"", "shots/", ".", "${'$'}{'shots/'}").forEach { name ->
+            val flow = """
+                appId: com.example
+                ---
+                - takeScreenshot: $name
+            """
+
+            val execution = execute(flow)
+
+            assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to ARTIFACT_NAME_INVALID)
+            assertThat(execution.failure).isInstanceOf(FlowInvalid::class.java)
+            assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+            assertThat(execution.outputFiles.filter { it.startsWith("takeScreenshot") }).isEmpty()
+            assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.TAKE_SCREENSHOT }).isEmpty()
+        }
+    }
+
     @Test
     fun `a failed takeScreenshot fails the flow unless it is optional`() {
         val flow = """
