@@ -17,11 +17,13 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 
 /**
- * The script engine's JS API, called on the engine itself: the variables a script is given, `output`,
- * the `console`, and the parts of 2.x's API that are not built. `http` and `json` are in [HttpApiTest].
+ * The script engine's JS API, called on the engine itself: the variables a script is given, `output`, the
+ * `console`, `maestro`, the parts of 2.x's API that are not built, and how a script's value is read. `http` and
+ * `json` are in [HttpApiTest].
  *
- * What a script's result becomes in a field, a syntax error, a stop and a close are not here: they are the
- * engine's internals, and the cases that pin them execute a flow (`ExprTest`, `LoadTest`, `CrashAndCancelTest`).
+ * What ends an evaluation other than the script is in [StopAndCloseTest], and which throws are the script's in
+ * [ScriptFailuresTest]. What a script's value becomes in a field is the evaluator's, and its cases execute a
+ * flow (`ExprTest`).
  */
 class ScriptValuesTest {
 
@@ -31,7 +33,7 @@ class ScriptValuesTest {
     }
 
     @Test
-    fun `env is visible as variables and gone on the next call`() = inAnEngine { scripts ->
+    fun `env is visible as variables and gone on the next evaluation`() = inAnEngine { scripts ->
         val withName = scripts.evaluate("NAME", scope(env = mapOf("NAME" to "Ann")))
         val without = scripts.evaluate("NAME", scope())
 
@@ -39,9 +41,9 @@ class ScriptValuesTest {
         assertThat(without).isEqualTo(returned(ScriptValue.Undefined))
     }
 
-    /** The script that makes the global reads it back, so what is gone on the next call was there. */
+    /** The script that makes the global reads it back, so what is gone on the next evaluation was there. */
     @Test
-    fun `a global a script makes is gone on the next call`() = inAnEngine { scripts ->
+    fun `a global a script makes is gone on the next evaluation`() = inAnEngine { scripts ->
         val made = scripts.evaluate("""globalThis.made = "here"; made""", scope())
         val next = scripts.evaluate("made", scope())
 
@@ -144,7 +146,7 @@ class ScriptValuesTest {
     }
 
     @Test
-    fun `output survives from one call to the next`() = inAnEngine { scripts ->
+    fun `output survives from one evaluation to the next`() = inAnEngine { scripts ->
         val set = scripts.run("""output.name = "Ann"""", scope())
         val read = scripts.evaluate("output.name", scope())
 
@@ -219,7 +221,7 @@ class ScriptValuesTest {
     }
 
     @Test
-    fun `console log is returned with the call`() = inAnEngine { scripts ->
+    fun `console log is returned with the evaluation`() = inAnEngine { scripts ->
         val printed = scripts.run("""console.log("one"); console.log("two")""", scope())
         val next = scripts.evaluate("1 + 1", scope())
 
@@ -244,7 +246,7 @@ class ScriptValuesTest {
      * engine writes to it is seen here whenever the engine takes the stream.
      */
     @Test
-    fun `console error and console warn are returned with the call, not written to stderr`() {
+    fun `console error and console warn are returned with the evaluation, not written to stderr`() {
         val processStderr = System.err
         val stderr = ByteArrayOutputStream()
         System.setErr(PrintStream(stderr, true))

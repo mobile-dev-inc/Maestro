@@ -261,7 +261,7 @@ internal class GraalScripts(
                 val message = "`${name.asString()}` is not built yet in Maestro 3"
                 throw ScriptApiFailure(ScriptFailed(Maestro3FailureCodes.SCRIPT_API_NOT_BUILT, message))
             }
-            val api = JsApi(requests) { reference ->
+            val api = HttpApi(requests) { reference ->
                 try {
                     readFile(scope, reference)
                 } catch (thrown: CancellationException) {

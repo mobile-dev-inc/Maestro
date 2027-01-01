@@ -26,7 +26,7 @@ internal class ScriptApiFailure(val failure: ScriptFailed) : RuntimeException(fa
  * @param http the requests of the evaluation this object is given to.
  * @param readFile the bytes of a file to upload, or null when the script may not have it.
  */
-internal class JsApi(private val http: ScriptRequests, private val readFile: (reference: String) -> ByteArray?) {
+internal class HttpApi(private val http: ScriptRequests, private val readFile: (reference: String) -> ByteArray?) {
 
     @HostAccess.Export
     @JvmOverloads
