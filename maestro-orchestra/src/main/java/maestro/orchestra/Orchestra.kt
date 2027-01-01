@@ -182,6 +182,9 @@ class Orchestra(
 
     private val rawCommandToMetadata = mutableMapOf<MaestroCommand, CommandMetadata>()
 
+    // The command that console output is attached to at the moment. Null before the first command.
+    private var consoleLogOwner: MaestroCommand? = null
+
     // ArtifactsGenerator is always the first listener: it writes the bundle when
     // artifactsDir is set and populates debugOutput either way.
     private val artifactsGenerator: ArtifactsGenerator =
@@ -248,6 +251,7 @@ class Orchestra(
             artifactsGenerator.appUnderTest = evaluatedAppId(config) {
                 logger.warn("Could not evaluate the flow's appId; crash/ANR reports won't be collected", it)
             }
+            dispatch("onAppIdResolved") { it.onAppIdResolved(artifactsGenerator.appUnderTest) }
             // filter out DefineVariablesCommand to not execute it twice
             val filteredCommands = commands.filter { it.asCommand() !is DefineVariablesCommand }
 
@@ -347,14 +351,8 @@ class Orchestra(
                 commandStartTimes[sequenceNumber] = startedAt
                 dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
-                jsEngine.onLogMessage { msg ->
-                    val metadata = getMetadata(command)
-                    updateMetadata(
-                        command,
-                        metadata.copy(logMessages = metadata.logMessages + msg)
-                    )
-                    logger.info("JsConsole: $msg")
-                }
+                val previousConsoleLogOwner = consoleLogOwner
+                attachConsoleLog(command)
 
                 val callback: (Insight) -> Unit = { insight ->
                     updateMetadata(
@@ -381,13 +379,14 @@ class Orchestra(
                             command.asCommand()?.optional == true || command.elementSelector()?.optional == true
                         // A bad numeric field is a syntax error, so it fails hard even on optional
                         // commands; only real command failures are downgraded to a warning.
-                        if (isOptional && e !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(e.message)
+                        if (isOptional && e !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(e.message, e)
                         else throw e
                     }
                 } catch (ignored: CommandWarned) {
                     logger.info("[Command execution] CommandWarned: ${ignored.message}")
                     // Swallow exception, but add a warning as an insight
                     insights.report(Insight(message = ignored.message, level = Insight.Level.WARNING))
+                    dispatch("onCommandWarned") { it.onCommandWarned(command, ignored.cause) }
                     dispatchFinished(command, CommandOutcome.Warned, sequenceNumber)
                     onCommandWarned(index, command)
                 } catch (ignored: CommandSkipped) {
@@ -409,9 +408,32 @@ class Orchestra(
                     }
                 } finally {
                     insights.unregisterListener(callback)
+                    restoreConsoleLog(previousConsoleLogOwner)
                 }
             }
         return true
+    }
+
+    /** Attaches what scripts print from now on to [command], until another command takes over. */
+    private fun attachConsoleLog(command: MaestroCommand) {
+        consoleLogOwner = command
+        jsEngine.onLogMessage { msg ->
+            val metadata = getMetadata(command)
+            updateMetadata(
+                command,
+                metadata.copy(logMessages = metadata.logMessages + msg)
+            )
+            logger.info("JsConsole: $msg")
+        }
+    }
+
+    /**
+     * Hands console output back to the command that had it before a command inside it ran, so what a
+     * `repeat` condition prints after a pass is attached to the `repeat` and not to its last child.
+     */
+    private fun restoreConsoleLog(previousOwner: MaestroCommand?) {
+        consoleLogOwner = previousOwner
+        previousOwner?.let { attachConsoleLog(it) }
     }
 
     @Synchronized
@@ -1167,6 +1189,10 @@ class Orchestra(
                     commandStartTimes[sequenceNumber] = startedAt
                     dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
+                    // Without this, what a nested command prints is attached to the top-level command it runs inside.
+                    val previousConsoleLogOwner = consoleLogOwner
+                    attachConsoleLog(command)
+
                     return@mapIndexed try {
                         try {
                             // Script evaluation is part of running the command, so keep it inside the
@@ -1184,13 +1210,14 @@ class Orchestra(
                                 command.asCommand()?.optional == true || command.elementSelector()?.optional == true
                             // A bad numeric field is a syntax error, so it fails hard even on optional
                             // commands; only real command failures are downgraded to a warning.
-                            if (isOptional && exception !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(exception.message)
+                            if (isOptional && exception !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(exception.message, exception)
                             else throw exception
                         }
                     } catch (ignored: CommandWarned) {
                         // Swallow exception, but add a warning as an insight
                         logger.info("[Command execution subflow] CommandWarned: ${ignored.message}")
                         insights.report(Insight(message = ignored.message, level = Insight.Level.WARNING))
+                        dispatch("onCommandWarned") { it.onCommandWarned(command, ignored.cause) }
                         dispatchFinished(command, CommandOutcome.Warned, sequenceNumber)
                         onCommandWarned(index, command)
                         false
@@ -1213,6 +1240,8 @@ class Orchestra(
                                 false
                             }
                         }
+                    } finally {
+                        restoreConsoleLog(previousConsoleLogOwner)
                     }
                 }
                 .any { it }
@@ -1907,7 +1936,8 @@ class Orchestra(
 
     private object CommandSkipped : Exception()
 
-    class CommandWarned(override val message: String) : Exception(message)
+    /** @param cause the failure that was downgraded to a warning, when there is one. */
+    class CommandWarned(override val message: String, cause: Throwable? = null) : Exception(message, cause)
 
     data class CommandMetadata(
         val numberOfRuns: Int? = null,

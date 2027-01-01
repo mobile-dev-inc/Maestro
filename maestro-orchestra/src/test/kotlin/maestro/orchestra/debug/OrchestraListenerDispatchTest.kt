@@ -996,4 +996,152 @@ class OrchestraListenerDispatchTest {
         assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
     }
 
+    /** Records what the three listener additions report: the app id, a warning's cause, and console output per command. */
+    private class AdditionsListener : OrchestraListener {
+        val events = mutableListOf<String>()
+        val warnings = mutableListOf<Pair<MaestroCommand, Throwable?>>()
+        val consoleOutput = java.util.IdentityHashMap<MaestroCommand, List<String>>()
+
+        /** For each metadata update that carries console output: the command it is for and the newest line. */
+        val lastLines = mutableListOf<Pair<MaestroCommand, String>>()
+
+        override fun onAppIdResolved(appId: String?) { events.add("appId:$appId") }
+        override fun onCommandStart(cmd: MaestroCommand, sequenceNumber: Int, depth: Int) {
+            events.add("commandStart:${cmd.description()}")
+        }
+        override fun onCommandWarned(cmd: MaestroCommand, cause: Throwable?) {
+            events.add("commandWarned")
+            warnings.add(cmd to cause)
+        }
+        override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) {
+            events.add("commandFinished:${outcome::class.simpleName}")
+        }
+        override fun onCommandMetadataUpdate(cmd: MaestroCommand, metadata: Orchestra.CommandMetadata) {
+            if (metadata.logMessages.isNotEmpty()) {
+                consoleOutput[cmd] = metadata.logMessages
+                lastLines.add(cmd to metadata.logMessages.last())
+            }
+        }
+    }
+
+    private fun prints(text: String) = MaestroCommand(evalScriptCommand = EvalScriptCommand("\${console.log('$text')}"))
+
+    /**
+     * appId: ${APP_ID}
+     * env:
+     *   APP_ID: com.example.app
+     * ---
+     * - evalScript: "1"
+     */
+    @Test
+    fun `onAppIdResolved gives the evaluated app id, after the variables and before the first command`() {
+        val listener = AdditionsListener()
+        val config = MaestroCommand(
+            applyConfigurationCommand = ApplyConfigurationCommand(config = MaestroConfig(appId = "\${APP_ID}")),
+        )
+        val variables = MaestroCommand(
+            defineVariablesCommand = DefineVariablesCommand(env = mapOf("APP_ID" to "com.example.app")),
+        )
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(config, variables, completedLeaf)) }
+
+        assertThat(listener.events.filter { it.startsWith("appId:") }).containsExactly("appId:com.example.app")
+        assertThat(listener.events.take(3)).containsExactly(
+            "commandStart:Define variables",
+            "commandFinished:Completed",
+            "appId:com.example.app",
+        ).inOrder()
+    }
+
+    @Test
+    fun `onAppIdResolved gives null for a flow with no config`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(completedLeaf)) }
+
+        assertThat(listener.events.first()).isEqualTo("appId:null")
+    }
+
+    @Test
+    fun `a warned top-level command gives listeners its cause before it finishes`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(warnedLeaf)) }
+
+        val (command, cause) = listener.warnings.single()
+        assertThat(command).isSameInstanceAs(warnedLeaf)
+        assertThat(cause).isInstanceOf(MaestroException.UnableToLaunchApp::class.java)
+        assertThat(cause).hasMessageThat().isEqualTo("warn")
+        assertThat(listener.events.takeLast(2)).containsExactly("commandWarned", "commandFinished:Warned").inOrder()
+    }
+
+    @Test
+    fun `a warned nested command gives listeners its cause before it finishes`() {
+        val listener = AdditionsListener()
+        val outer = MaestroCommand(runFlowCommand = RunFlowCommand(commands = listOf(warnedLeaf), config = null))
+        val orchestra = Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(outer)) }
+
+        val (command, cause) = listener.warnings.single()
+        assertThat(command).isSameInstanceAs(warnedLeaf)
+        assertThat(cause).isInstanceOf(MaestroException.UnableToLaunchApp::class.java)
+        assertThat(listener.events).containsAtLeast("commandWarned", "commandFinished:Warned").inOrder()
+    }
+
+    /**
+     * - runFlow:
+     *     commands:
+     *       - evalScript: ${console.log('inner')}
+     * - evalScript: ${console.log('after')}
+     */
+    @Test
+    fun `console output of a nested command is attached to that command, not to the command it runs inside`() {
+        val listener = AdditionsListener()
+        val inner = prints("inner")
+        val outer = MaestroCommand(runFlowCommand = RunFlowCommand(commands = listOf(inner), config = null))
+        val after = prints("after")
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(outer, after)) }
+
+        assertThat(listener.consoleOutput[inner]).containsExactly("inner")
+        assertThat(listener.consoleOutput[outer]).isNull()
+        assertThat(listener.consoleOutput[after]).containsExactly("after")
+    }
+
+    /**
+     * - repeat:
+     *     times: 2
+     *     while: ${console.log('condition') || true}
+     *     commands:
+     *       - evalScript: ${console.log('inner')}
+     */
+    @Test
+    fun `console output goes back to the enclosing command once a nested command has finished`() {
+        val listener = AdditionsListener()
+        val inner = prints("inner")
+        val repeat = MaestroCommand(
+            repeatCommand = RepeatCommand(
+                times = "2",
+                condition = Condition(scriptCondition = "\${console.log('condition') || true}"),
+                commands = listOf(inner),
+            ),
+        )
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(repeat)) }
+
+        // Asserted on which command each line is attached to, not on how many lines a command has collected:
+        // metadata is kept per equal command, and a repeat writes its own back once per pass.
+        val attachedTo = listener.lastLines.map { (command, line) ->
+            line to if (command === repeat) "repeat" else if (command === inner) "inner" else "another command"
+        }
+        assertThat(attachedTo.toSet()).containsExactly("condition" to "repeat", "inner" to "inner")
+        // The condition is evaluated again after the first pass, when the nested command has finished.
+        assertThat(attachedTo).containsAtLeast("condition" to "repeat", "inner" to "inner", "condition" to "repeat").inOrder()
+    }
 }

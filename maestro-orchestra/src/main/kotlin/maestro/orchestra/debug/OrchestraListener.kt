@@ -13,6 +13,13 @@ interface OrchestraListener {
     fun onFlowStart() = Unit
 
     /**
+     * The app under test is known: the flow's `appId` with `${...}` evaluated, once the flow's variables
+     * are defined and before any of its commands start. Null when the flow names none or it does not
+     * evaluate. Not called when the flow ends before its variables are defined.
+     */
+    fun onAppIdResolved(appId: String?) = Unit
+
+    /**
      * @param sequenceNumber monotonic across the whole flow, nested commands included.
      * @param depth nesting level: 0 at the flow top, +1 per runFlow/repeat/retry.
      */
@@ -25,6 +32,14 @@ interface OrchestraListener {
         startedAt: Long,
         finishedAt: Long,
     ) = Unit
+
+    /**
+     * An optional command failed and the flow goes on. Called just before [onCommandFinished] reports
+     * [CommandOutcome.Warned] for [cmd], which carries no failure of its own.
+     *
+     * @param cause the failure that was downgraded to a warning.
+     */
+    fun onCommandWarned(cmd: MaestroCommand, cause: Throwable?) = Unit
 
     /** Command reset to PENDING (CLI interactive re-run). */
     fun onCommandReset(cmd: MaestroCommand) = Unit
