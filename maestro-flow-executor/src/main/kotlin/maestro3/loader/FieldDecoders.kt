@@ -117,7 +117,12 @@ internal class FieldDecoders(
             return element(Defaults.ELEMENT_TIMEOUT_MS, Defaults.ELEMENT_STABLE, missing)?.let { ElementOrPoint.OnElement(it) }
         }
         declared.filter { it.owner == KeyOwner.Selector || it.owner == KeyOwner.Element }.forEach { key ->
-            take(key.name)?.let { problem("a point has no `${key.name}`", it) }
+            val why = if (key.owner == KeyOwner.Selector) {
+                "`${key.name}` says which element, and cannot be combined with `$pointKey`: $owner takes an element or a point"
+            } else {
+                "a point has no `${key.name}`"
+            }
+            take(key.name)?.let { problem(why, it) }
         }
         return typed(pointKey, PointType)?.let { ElementOrPoint.AtPoint(Point(it)) }
     }
