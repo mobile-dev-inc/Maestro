@@ -1,0 +1,29 @@
+schemaVersion: 1
+AppCrashed(code: String, message: String, detail: String?, stepFailure: Failure?)
+ArtifactEntry(kind: ArtifactKind, format: ArtifactFormat?, relativePath: String, count: Int?, sizeBytes: Long?, metadata: Map<String, String>)
+ArtifactFormat = enum(PNG, MP4, JSON, TXT, HTML)
+ArtifactKind = enum(SCREENSHOT, TAKE_SCREENSHOT, SCREENSHOT_DIFF, SCREEN_RECORDING, START_SCREEN_RECORDING, SCREEN_HIERARCHY, COMMAND_METADATA, MAESTRO_LOG, DEVICE_LOG, CRASH_REPORT, ANR_REPORT, AI_ANALYSIS)
+ArtifactManifest(entries: List<ArtifactEntry>)
+ArtifactWritten(flowId: String, stepId: Int?, kind: ArtifactKind, relativePath: String)
+Cancelled(code: String, message: String, detail: String?)
+CommandInfo(id: String, name: String, description: String, file: Path, startLine: Int, endLine: Int, subcommands: List<CommandInfo>, subflow: FlowInfo?)
+DeviceUnavailable(code: String, message: String, detail: String?)
+Diagnostic(code: String, message: String, file: Path, line: Int, column: Int?)
+ExpectationFailed(code: String, message: String, detail: String?)
+Failed(failure: Failure)
+Failure = AppCrashed | Cancelled | DeviceUnavailable | ExpectationFailed | FlowInvalid | InternalError | ScriptFailed
+FlowExecutionResult(verdict: Verdict, failure: Failure?, artifacts: ArtifactManifest)
+FlowFinished(flowId: String, result: FlowExecutionResult, finishedAt: Instant)
+FlowInfo(name: String, tags: List<String>, appId: String?, properties: Map<String, String>, files: List<Path>, warnings: List<Diagnostic>, onFlowStart: List<CommandInfo>, commands: List<CommandInfo>, onFlowComplete: List<CommandInfo>)
+FlowInvalid(code: String, message: String, detail: String?, diagnostics: List<Diagnostic>)
+FlowStarted(flowId: String, name: String, tags: List<String>, appId: String?, startedAt: Instant)
+InternalError(code: String, message: String, detail: String?)
+Passed
+ScriptFailed(code: String, message: String, detail: String?)
+Skipped(reason: String)
+StepFinished(flowId: String, stepId: Int, outcome: StepOutcome, failure: Failure?, consoleOutput: List<String>, finishedAt: Instant)
+StepOutcome = Failed | Passed | Skipped | Warned
+StepStarted(flowId: String, stepId: Int, parentStepId: Int?, commandId: String, name: String, description: String, file: Path, startLine: Int, startedAt: Instant)
+Verdict = enum(Passed, Failed, Errored, Cancelled)
+Warned(failure: Failure)
+failureCodes: expectation_failed, app_crashed, app_unresponsive, flow_invalid, script_threw, script_http_unreachable, device_unavailable, cancelled, internal_error
