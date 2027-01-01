@@ -5,6 +5,11 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import maestro.DeviceInfo
 import maestro.KeyCode
@@ -996,4 +1001,309 @@ class OrchestraListenerDispatchTest {
         assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
     }
 
+    /** Records what the listener additions report: the app id, a warning's cause, and which command printed a line. */
+    private class AdditionsListener : OrchestraListener {
+        val events = mutableListOf<String>()
+        val warnings = mutableListOf<Pair<MaestroCommand, Throwable?>>()
+
+        /** Each printed line with the command the listener was told printed it. */
+        val printed = mutableListOf<Pair<MaestroCommand, String>>()
+
+        override fun onAppIdResolved(appId: String?) { events.add("appId:$appId") }
+        override fun onCommandStart(cmd: MaestroCommand, sequenceNumber: Int, depth: Int) {
+            events.add("commandStart:${cmd.description()}")
+        }
+        override fun onCommandWarned(cmd: MaestroCommand, cause: Throwable?) {
+            events.add("commandWarned")
+            warnings.add(cmd to cause)
+        }
+        override fun onCommandFinished(cmd: MaestroCommand, outcome: CommandOutcome, startedAt: Long, finishedAt: Long) {
+            events.add("commandFinished:${outcome::class.simpleName}")
+        }
+        override fun onCommandLogMessage(cmd: MaestroCommand, message: String) {
+            printed.add(cmd to message)
+        }
+        override fun onFlowEnd() { events.add("flowEnd") }
+    }
+
+    private fun prints(text: String) = MaestroCommand(evalScriptCommand = EvalScriptCommand("\${console.log('$text')}"))
+
+    /**
+     * appId: ${APP_ID}
+     * env:
+     *   APP_ID: com.example.app
+     * ---
+     * - evalScript: "1"
+     */
+    @Test
+    fun `onAppIdResolved gives the evaluated app id, after the variables and before the first command`() {
+        val listener = AdditionsListener()
+        val config = MaestroCommand(
+            applyConfigurationCommand = ApplyConfigurationCommand(config = MaestroConfig(appId = "\${APP_ID}")),
+        )
+        val variables = MaestroCommand(
+            defineVariablesCommand = DefineVariablesCommand(env = mapOf("APP_ID" to "com.example.app")),
+        )
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(config, variables, completedLeaf)) }
+
+        assertThat(listener.events.filter { it.startsWith("appId:") }).containsExactly("appId:com.example.app")
+        assertThat(listener.events.take(3)).containsExactly(
+            "commandStart:Define variables",
+            "commandFinished:Completed",
+            "appId:com.example.app",
+        ).inOrder()
+    }
+
+    @Test
+    fun `onAppIdResolved gives null for a flow with no config`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(maestro = mockMaestro(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(completedLeaf)) }
+
+        assertThat(listener.events.first()).isEqualTo("appId:null")
+    }
+
+    @Test
+    fun `a warned top-level command gives listeners its cause before it finishes`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(warnedLeaf)) }
+
+        val (command, cause) = listener.warnings.single()
+        assertThat(command).isSameInstanceAs(warnedLeaf)
+        assertThat(cause).isInstanceOf(MaestroException.UnableToLaunchApp::class.java)
+        assertThat(cause).hasMessageThat().isEqualTo("warn")
+        assertThat(listener.events.takeLast(3)).containsExactly("commandWarned", "commandFinished:Warned", "flowEnd").inOrder()
+    }
+
+    @Test
+    fun `a warned nested command gives listeners its cause before it finishes`() {
+        val listener = AdditionsListener()
+        val outer = MaestroCommand(runFlowCommand = RunFlowCommand(commands = listOf(warnedLeaf), config = null))
+        val orchestra = Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(listener))
+
+        runBlocking { orchestra.runFlow(listOf(outer)) }
+
+        val (command, cause) = listener.warnings.single()
+        assertThat(command).isSameInstanceAs(warnedLeaf)
+        assertThat(cause).isInstanceOf(MaestroException.UnableToLaunchApp::class.java)
+        assertThat(listener.events).containsAtLeast("commandWarned", "commandFinished:Warned").inOrder()
+    }
+
+    /**
+     * Runs a flow and keeps each command's latest metadata by command instance, which is how the CLI's
+     * command runner collects the log messages it prints under a command.
+     */
+    private fun logMessagesByInstance(commands: List<MaestroCommand>, listener: OrchestraListener? = null): (MaestroCommand) -> List<String> {
+        val metadata = java.util.IdentityHashMap<MaestroCommand, Orchestra.CommandMetadata>()
+        val orchestra = Orchestra(
+            maestro = mockMaestro(),
+            listeners = listOfNotNull(listener),
+            onCommandMetadataUpdate = { command, update -> metadata[command] = update },
+        )
+        runBlocking { orchestra.runFlow(commands) }
+        return { command -> metadata[command]?.logMessages.orEmpty() }
+    }
+
+    private fun inlineRunFlow(vararg commands: MaestroCommand) =
+        MaestroCommand(runFlowCommand = RunFlowCommand(commands = commands.toList(), config = null))
+
+    private fun repeatTwice(vararg commands: MaestroCommand, condition: Condition? = null) =
+        MaestroCommand(repeatCommand = RepeatCommand(times = "2", condition = condition, commands = commands.toList()))
+
+    /** What the parser gives for `runFlow: { file: sub.yaml, env: { NAME: value } }`: the env first, then the file's commands. */
+    private fun runFlowOfFileWithEnv(variables: MaestroCommand, vararg commands: MaestroCommand) = MaestroCommand(
+        runFlowCommand = RunFlowCommand(commands = listOf(variables) + commands, sourceDescription = "sub.yaml", config = null),
+    )
+
+    private fun variables() = MaestroCommand(defineVariablesCommand = DefineVariablesCommand(env = mapOf("NAME" to "value")))
+
+    // The three tests below pin the log messages each command collects, which the CLI prints under it. The
+    // values are those Orchestra gave before listeners were told which nested command printed a line.
+
+    @Test
+    fun `log messages of a command in an inline runFlow are collected on the runFlow, as before`() {
+        val inner = prints("inner")
+        val outer = inlineRunFlow(inner)
+        val after = prints("after")
+
+        val logMessages = logMessagesByInstance(listOf(outer, after))
+
+        assertThat(logMessages(outer)).containsExactly("inner")
+        assertThat(logMessages(inner)).isEmpty()
+        assertThat(logMessages(after)).containsExactly("after")
+    }
+
+    @Test
+    fun `log messages of a command in a repeat are collected on the repeat, as before`() {
+        val inner = prints("inner")
+        val repeat = repeatTwice(inner)
+
+        val logMessages = logMessagesByInstance(listOf(repeat))
+
+        // One line for two passes: a repeat writes its own metadata back once per pass, from a copy taken earlier.
+        assertThat(logMessages(repeat)).containsExactly("inner")
+        assertThat(logMessages(inner)).isEmpty()
+    }
+
+    @Test
+    fun `log messages in a runFlow of a file with env are collected on its variables command, as before`() {
+        val inner = prints("inner")
+        val variables = variables()
+        val outer = runFlowOfFileWithEnv(variables, inner)
+
+        val logMessages = logMessagesByInstance(listOf(outer))
+
+        // The variables command is the last one that started through the top-level loop, so it owns the output.
+        assertThat(logMessages(variables)).containsExactly("inner")
+        assertThat(logMessages(outer)).isEmpty()
+        assertThat(logMessages(inner)).isEmpty()
+    }
+
+    @Test
+    fun `listeners are told which nested command printed a line`() {
+        val inRunFlow = prints("in runFlow")
+        val inRepeat = prints("in repeat")
+        val inFile = prints("in file")
+        val topLevel = prints("top level")
+        val listener = AdditionsListener()
+
+        logMessagesByInstance(
+            listOf(inlineRunFlow(inRunFlow), repeatTwice(inRepeat), runFlowOfFileWithEnv(variables(), inFile), topLevel),
+            listener,
+        )
+
+        val printedBy = listener.printed.map { (command, line) ->
+            line to listOf(inRunFlow, inRepeat, inFile, topLevel).indexOfFirst { it === command }
+        }
+        assertThat(printedBy).containsExactly(
+            "in runFlow" to 0,
+            "in repeat" to 1,
+            "in repeat" to 1,
+            "in file" to 2,
+            "top level" to 3,
+        ).inOrder()
+    }
+
+    /**
+     * - repeat:
+     *     times: 2
+     *     while: ${console.log('condition') || true}
+     *     commands:
+     *       - evalScript: ${console.log('inner')}
+     */
+    @Test
+    fun `a line printed between nested commands is the enclosing command's`() {
+        val listener = AdditionsListener()
+        val inner = prints("inner")
+        val repeat = repeatTwice(inner, condition = Condition(scriptCondition = "\${console.log('condition') || true}"))
+
+        logMessagesByInstance(listOf(repeat), listener)
+
+        val printedBy = listener.printed.map { (command, line) ->
+            line to if (command === repeat) "repeat" else if (command === inner) "inner" else "another command"
+        }
+        // The condition is evaluated before each pass and once more to end the loop.
+        assertThat(printedBy).containsExactly(
+            "condition" to "repeat",
+            "inner" to "inner",
+            "condition" to "repeat",
+            "inner" to "inner",
+            "condition" to "repeat",
+        ).inOrder()
+    }
+
+    private fun configWithCompleteHook(hook: MaestroCommand) = MaestroCommand(
+        applyConfigurationCommand = ApplyConfigurationCommand(
+            config = MaestroConfig(onFlowComplete = MaestroOnFlowComplete(commands = listOf(hook))),
+        ),
+    )
+
+    private val openLink = MaestroCommand(openLinkCommand = OpenLinkCommand(link = "https://example.com"))
+
+    @Test
+    fun `a cancel during an onFlowComplete hook still ends the flow for listeners, once, and writes the manifest`() {
+        val listener = AdditionsListener()
+        val hookStarted = CompletableDeferred<Unit>()
+        val maestro = mockMaestro()
+        coEvery { maestro.openLink(any(), any(), any(), any()) } coAnswers {
+            hookStarted.complete(Unit)
+            awaitCancellation()
+        }
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir, listeners = listOf(listener))
+
+        val thrown = runBlocking {
+            val flow = async(Dispatchers.Default) { runCatching { orchestra.runFlow(listOf(configWithCompleteHook(openLink), completedLeaf)) } }
+            hookStarted.await()
+            flow.cancel()
+            runCatching { flow.await() }.exceptionOrNull()
+        }
+
+        assertThat(thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        assertThat(listener.events.last()).isEqualTo("flowEnd")
+        assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
+    }
+
+    @Test
+    fun `a cancellation thrown by an onFlowComplete hook is rethrown after the flow has ended for listeners`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(
+            maestro = mockMaestro(openLinkThrows = CancellationException("timed out inside")),
+            artifactsDir = tempDir,
+            listeners = listOf(listener),
+        )
+
+        val thrown = assertThrows<CancellationException> {
+            runBlocking { orchestra.runFlow(listOf(configWithCompleteHook(openLink), completedLeaf)) }
+        }
+
+        assertThat(thrown).hasMessageThat().isEqualTo("timed out inside")
+        assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
+    }
+
+    @Test
+    fun `the flow ends for listeners once when it passes, when a command fails and when it is cancelled in a command`() {
+        val passes = AdditionsListener()
+        runBlocking { Orchestra(maestro = mockMaestro(), listeners = listOf(passes)).runFlow(listOf(completedLeaf)) }
+
+        val fails = AdditionsListener()
+        runCatching {
+            runBlocking { Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(fails)).runFlow(listOf(failedLeaf)) }
+        }
+
+        val cancelled = AdditionsListener()
+        val started = CompletableDeferred<Unit>()
+        val maestro = mockMaestro()
+        coEvery { maestro.openLink(any(), any(), any(), any()) } coAnswers {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        runBlocking {
+            val flow = async(Dispatchers.Default) { runCatching { Orchestra(maestro = maestro, listeners = listOf(cancelled)).runFlow(listOf(openLink)) } }
+            started.await()
+            flow.cancel()
+            runCatching { flow.await() }
+        }
+
+        for (listener in listOf(passes, fails, cancelled)) {
+            assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        }
+    }
+
+    @Test
+    fun `CommandWarned keeps its one-argument constructor and takes a cause through a second one`() {
+        val constructors = Orchestra.CommandWarned::class.java.constructors.map { it.parameterTypes.toList() }
+
+        assertThat(constructors).containsExactly(
+            listOf(String::class.java),
+            listOf(String::class.java, Throwable::class.java),
+        )
+        assertThat(Orchestra.CommandWarned("warned").cause).isNull()
+    }
 }

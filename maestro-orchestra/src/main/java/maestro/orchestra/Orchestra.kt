@@ -182,6 +182,9 @@ class Orchestra(
 
     private val rawCommandToMetadata = mutableMapOf<MaestroCommand, CommandMetadata>()
 
+    // The innermost command that is executing, nested ones included. Null between top-level commands.
+    private var innermostCommand: MaestroCommand? = null
+
     // ArtifactsGenerator is always the first listener: it writes the bundle when
     // artifactsDir is set and populates debugOutput either way.
     private val artifactsGenerator: ArtifactsGenerator =
@@ -242,12 +245,14 @@ class Orchestra(
 
         var flowSuccess = false
         var exception: Throwable? = null
+        var hookCancellation: CancellationException? = null
         try {
             executeDefineVariablesCommands(commands, config)
             // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
             artifactsGenerator.appUnderTest = evaluatedAppId(config) {
                 logger.warn("Could not evaluate the flow's appId; crash/ANR reports won't be collected", it)
             }
+            dispatch("onAppIdResolved") { it.onAppIdResolved(artifactsGenerator.appUnderTest) }
             // filter out DefineVariablesCommand to not execute it twice
             val filteredCommands = commands.filter { it.asCommand() !is DefineVariablesCommand }
 
@@ -284,7 +289,10 @@ class Orchestra(
                         )
                     } catch (e: CancellationException) {
                         // The whole run is being killed (timeout/cancel), not a hook failure — propagate.
-                        throw e
+                        // Not from here: that would skip onFlowEnd, which detaches this flow's log capture
+                        // and writes manifest.json. It is rethrown below, once the flow has been ended.
+                        hookCancellation = e
+                        false
                     } catch (e: Throwable) {
                         // Must not escape this `finally`: that skips onFlowEnd, where device logs are
                         // collected and manifest.json written, so a failed run would ship no logs.
@@ -304,6 +312,8 @@ class Orchestra(
             artifactsGenerator.appCrashReport = crash // saved into the bundle with the other artifacts
 
             dispatch("onFlowEnd") { it.onFlowEnd() }
+
+            hookCancellation?.let { throw it }
 
             // A failed flow whose app crashed failed because of the crash. This is the one place the
             // crash is raised; the failing command's own error rides along.
@@ -347,7 +357,13 @@ class Orchestra(
                 commandStartTimes[sequenceNumber] = startedAt
                 dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
+                val enclosingCommand = innermostCommand
+                innermostCommand = command
+
                 jsEngine.onLogMessage { msg ->
+                    // Listeners are told which command was executing, which may be one nested inside this one.
+                    // The metadata below stays with the last command that started here, as it always has.
+                    innermostCommand?.let { printedBy -> dispatch("onCommandLogMessage") { it.onCommandLogMessage(printedBy, msg) } }
                     val metadata = getMetadata(command)
                     updateMetadata(
                         command,
@@ -381,13 +397,14 @@ class Orchestra(
                             command.asCommand()?.optional == true || command.elementSelector()?.optional == true
                         // A bad numeric field is a syntax error, so it fails hard even on optional
                         // commands; only real command failures are downgraded to a warning.
-                        if (isOptional && e !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(e.message)
+                        if (isOptional && e !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(e.message, e)
                         else throw e
                     }
                 } catch (ignored: CommandWarned) {
                     logger.info("[Command execution] CommandWarned: ${ignored.message}")
                     // Swallow exception, but add a warning as an insight
                     insights.report(Insight(message = ignored.message, level = Insight.Level.WARNING))
+                    dispatch("onCommandWarned") { it.onCommandWarned(command, ignored.cause) }
                     dispatchFinished(command, CommandOutcome.Warned, sequenceNumber)
                     onCommandWarned(index, command)
                 } catch (ignored: CommandSkipped) {
@@ -409,6 +426,7 @@ class Orchestra(
                     }
                 } finally {
                     insights.unregisterListener(callback)
+                    innermostCommand = enclosingCommand
                 }
             }
         return true
@@ -1167,6 +1185,9 @@ class Orchestra(
                     commandStartTimes[sequenceNumber] = startedAt
                     dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
+                    val enclosingCommand = innermostCommand
+                    innermostCommand = command
+
                     return@mapIndexed try {
                         try {
                             // Script evaluation is part of running the command, so keep it inside the
@@ -1184,13 +1205,14 @@ class Orchestra(
                                 command.asCommand()?.optional == true || command.elementSelector()?.optional == true
                             // A bad numeric field is a syntax error, so it fails hard even on optional
                             // commands; only real command failures are downgraded to a warning.
-                            if (isOptional && exception !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(exception.message)
+                            if (isOptional && exception !is MaestroException.InvalidNumericFieldValue) throw CommandWarned(exception.message, exception)
                             else throw exception
                         }
                     } catch (ignored: CommandWarned) {
                         // Swallow exception, but add a warning as an insight
                         logger.info("[Command execution subflow] CommandWarned: ${ignored.message}")
                         insights.report(Insight(message = ignored.message, level = Insight.Level.WARNING))
+                        dispatch("onCommandWarned") { it.onCommandWarned(command, ignored.cause) }
                         dispatchFinished(command, CommandOutcome.Warned, sequenceNumber)
                         onCommandWarned(index, command)
                         false
@@ -1213,6 +1235,8 @@ class Orchestra(
                                 false
                             }
                         }
+                    } finally {
+                        innermostCommand = enclosingCommand
                     }
                 }
                 .any { it }
@@ -1907,7 +1931,13 @@ class Orchestra(
 
     private object CommandSkipped : Exception()
 
-    class CommandWarned(override val message: String) : Exception(message)
+    class CommandWarned(override val message: String) : Exception(message) {
+
+        /** @param cause the failure that was downgraded to a warning. */
+        constructor(message: String, cause: Throwable) : this(message) {
+            initCause(cause)
+        }
+    }
 
     data class CommandMetadata(
         val numberOfRuns: Int? = null,

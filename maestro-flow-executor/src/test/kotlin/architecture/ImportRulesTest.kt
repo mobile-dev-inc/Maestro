@@ -12,8 +12,8 @@ import kotlin.io.path.readText
  * The module's import rules. The packages in this module compile together, so the compiler does not keep
  * them apart. These tests do.
  *
- * Each import rule names a folder under `src/main/kotlin` and what its files may import. A rule for a new
- * package is one more test that calls [assertImportsOnly]. Three more tests keep those rules honest: every
+ * Each import rule names a folder under `src/main/kotlin` and what its files may import, or what they may
+ * not. A rule for a new package is one more test that calls [assertImportsOnly] or [assertImportsNothingFrom]. Three more tests keep those rules honest: every
  * file's package matches its folder, every Kotlin file is under `src/main/kotlin`, and there are no Java
  * files.
  *
@@ -29,6 +29,15 @@ class ImportRulesTest {
     @Test
     fun `contract imports only the standard library, itself and the artifact package`() {
         assertImportsOnly(folder = "contract", allowed = listOf("kotlin.", "java.", "$ROOT_PACKAGE.contract.", ARTIFACT_PACKAGE))
+    }
+
+    /**
+     * The two executors share the contract and nothing else. What the Maestro 2 executor may import is most
+     * of the code base, so its rule is a list of what it may not: the second executor's package.
+     */
+    @Test
+    fun `maestro2 imports nothing from the second executor`() {
+        assertImportsNothingFrom(folder = "maestro2", forbidden = listOf("$ROOT_PACKAGE.maestro3."))
     }
 
     /**
@@ -90,6 +99,27 @@ class ImportRulesTest {
 
         assertWithMessage("Files in $MAIN_SOURCES/$folder may import only what starts with one of $allowed")
             .that(forbidden).isEmpty()
+    }
+
+    /**
+     * Checks that no import of any Kotlin file in a folder of the main sources, or in the folders inside it,
+     * starts with one of the given prefixes.
+     *
+     * @param folder the folder, relative to `src/main/kotlin`.
+     * @param forbidden the prefixes no import may start with.
+     */
+    private fun assertImportsNothingFrom(folder: String, forbidden: List<String>) {
+        val files = kotlinFilesIn(MAIN_SOURCES.resolve(folder))
+        assertWithMessage("The Kotlin files found in $MAIN_SOURCES/$folder").that(files).isNotEmpty()
+
+        val found = files.flatMap { file ->
+            importsOf(file)
+                .filter { import -> forbidden.any { import.startsWith(it) } }
+                .map { "${MAIN_SOURCES.relativize(file)} imports $it" }
+        }
+
+        assertWithMessage("Files in $MAIN_SOURCES/$folder may import nothing that starts with one of $forbidden")
+            .that(found).isEmpty()
     }
 
     private fun kotlinFilesIn(folder: Path): List<Path> = filesIn(folder, extension = "kt")

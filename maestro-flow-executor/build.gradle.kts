@@ -19,6 +19,17 @@ dependencies {
 
     // The contract's public types name the artifact manifest types, so whoever uses the contract needs them too.
     api(project(":maestro-utils"))
+    // Maestro2FlowExecutor's device type is maestro.Maestro, so whoever constructs it needs that class too.
+    api(project(":maestro-client"))
+    // Maestro2FlowExecutor's constructor takes the engine the AI commands ask, so whoever gives it one needs that type.
+    api(project(":maestro-ai"))
+    // The parser and Orchestra, which Maestro2FlowExecutor wraps. Nothing of theirs is in a public signature.
+    implementation(project(":maestro-orchestra"))
+    implementation(libs.kotlinx.coroutines.core)
+    // The proxy for script requests is set on the OkHttp client Orchestra gives its script engine.
+    implementation(libs.square.okhttp)
+    // The executor reads back the manifest Orchestra wrote.
+    implementation(libs.jackson.module.kotlin)
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
@@ -28,6 +39,10 @@ dependencies {
     testImplementation(libs.junit.platform.launcher)
     // The conformance suite reads manifest.json.
     testImplementation(libs.jackson.module.kotlin)
+    // FakeDriver, the in-process device the Maestro 2 executor's tests run against. It is in that module's main sources.
+    testImplementation(project(":maestro-test"))
+    // A local HTTP proxy, for the test of the script proxy option.
+    testImplementation(libs.wiremock)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 

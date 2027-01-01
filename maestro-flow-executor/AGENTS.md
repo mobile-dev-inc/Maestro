@@ -1,6 +1,6 @@
 # maestro-flow-executor
 
-Flow executors and the contract they implement. Today the module holds only the contract. The executors that implement it will join it, each in its own package.
+Flow executors and the contract they implement. The module holds the contract and one executor, the Maestro 2 executor, which puts the existing YAML parser and `Orchestra` behind the contract. A second executor will implement the same contract, in its own package. Nothing outside this module uses an executor yet.
 
 ## Layout
 
@@ -9,11 +9,15 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 | Folder | What it holds |
 |---|---|
 | `src/main/kotlin/contract/` | The contract: `FlowExecutor`, `FlowListener`, the types and events they carry (`ArtifactWritten` among them), and `FailureCodes` |
+| `src/main/kotlin/maestro2/` | The Maestro 2 executor: `Maestro2FlowExecutor` and what it is made of. See "The Maestro 2 executor" below |
 | `src/test/kotlin/contract/` | The contract's own unit tests, and the golden-file test for the event schema |
+| `src/test/kotlin/maestro2/` | The Maestro 2 executor's own tests, for what the conformance suite does not check |
 | `src/test/kotlin/conformance/` | The conformance suite, the executor that proves it, and each executor's conformance test |
 | `src/test/kotlin/architecture/` | `ImportRulesTest`, which holds the module's import rules |
 
 **The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`), itself, and `maestro.utils.artifacts`.** That package of `maestro-utils` holds the artifact manifest types. The contract takes them from there because `Orchestra` uses them and can't depend on the module that wraps it. `maestro-utils` is the module both executors may import, and this one package is all of it the contract may. Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
+
+**The `maestro2` package imports nothing from the second executor's package.** It is the other kind of rule: a list of prefixes no import may start with, because what the Maestro 2 executor may import is most of the code base.
 
 Three more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. Every Kotlin file is under `src/main/kotlin`, because Gradle would also compile one in `src/main/java`, where the rules do not read. And the main sources hold no Java file. The rules read `import` lines, several to a line included, and take comments out first, so an import behind a comment or with a comment inside it is seen. A name written out in full in the code, with no import, is not seen.
 
@@ -242,3 +246,64 @@ Every test has been seen failing for at least one broken version. Not every asse
 - The 30-second limits, and a scenario flow whose main file is missing.
 
 A new assertion gets a broken version there first, so it is seen failing before it is relied on.
+
+## The Maestro 2 executor
+
+`Maestro2FlowExecutor`, in `src/main/kotlin/maestro2/`, is a `FlowExecutor<maestro.Maestro>`. Its device is a connected `Maestro`, which the caller opens and closes. It adds no behaviour to a flow: it loads the flow with the existing parser, executes it with one `Orchestra`, and translates what `Orchestra` reports. It is the one place where `MaestroCommand` objects and Maestro 2's exception classes stop, so nothing past it reads either.
+
+| File | What it does |
+|---|---|
+| `Maestro2FlowExecutor.kt` | The executor. Builds the `Orchestra`, decides the verdict, and ends every execution the same way: manifest, the remaining `ArtifactWritten` events, `FlowFinished` |
+| `FlowLoader.kt` | Loads a flow with `YamlCommandReader` and `MaestroFlowParser`, and builds the `FlowInfo`. `readFlow` and `execute` both start here and keep nothing, which is why they give the same ids |
+| `StepTracker.kt` | An `OrchestraListener` that turns `Orchestra`'s callbacks into `FlowStarted`, `StepStarted`, `StepFinished` and the step screenshots' `ArtifactWritten` |
+| `Failures.kt` | The table from what Maestro 2 throws to the contract's failures and verdicts |
+| `EventSender.kt` | Calls the listeners, and explains how they are awaited |
+| `ArtifactBundle.kt` | Reads the bundle `Orchestra` wrote, and writes the manifest when `Orchestra` did not |
+| `ScriptHttpProxy.kt` | The HTTP client for a flow's scripts when `scriptHttpProxy` is set |
+
+### What it decides where the contract leaves a choice
+
+- **Which commands get a step.** A command written in a file gets a command id and a step each time it executes. The parser inserts commands of its own: one that applies the flow's config, and one that defines variables in front of a flow with an `env` and in front of each inline command of a `runFlow` or `retry` with an `env`. Those get no command id and no step, and they are left out before positions are counted. A file one of them writes is announced with no step.
+- **Containers.** A `repeat`, a `retry` and a `runFlow` get one step each time they execute, which is the parent of the steps inside. A pass and an attempt get none: a `retry` has one step for all its attempts, and each attempt's commands get new steps under it. A hook gets no step. A hook command's parent is the step of the command that runs the subflow, or nothing at the top level.
+- **Outcomes.** A failed command ends the flow: the executor never asks `Orchestra` to continue. An `optional` command that fails is `Warned` with the failure it would have had, and so is an `optional` `runFlow`, `repeat` or `retry` whose command failed: it carries that command's failure, the same object. `Orchestra` downgrades only a `MaestroException` this way, so a script error inside an optional command still fails the flow. A command whose `when` is false, and a `repeat` that makes no pass, is `Skipped`.
+- **Failures.** `Failures.kt` holds the table, and `Maestro2FailureMappingTest` has a row for every `MaestroException`, so a new one needs a decision. In short: a command that did not get what it expected is `ExpectationFailed`, an app crash is `AppCrashed` with the failed step's failure inside, a command that cannot be executed as written is `FlowInvalid`, a script that threw is `ScriptFailed`, a lost device is `DeviceUnavailable`, and anything else is `InternalError`. `app_unresponsive` and `script_http_unreachable` are never produced, because Maestro 2 cannot tell them apart from other failures.
+- **The capture switch.** `FlowOptions.captureFullArtifacts` is `Orchestra`'s switch of the same name, passed on as it is: a screenshot at every step, a recording of the screen for the whole execution, and a screenshot when the flow ends, which belongs to no step. `Orchestra` collects device logs on every execution.
+- **The app id option.** `FlowOptions.appId` is used when the flow's own `appId` is blank. It is what `FlowStarted` reports and what crash reports are collected for. The parser refuses a flow with neither `appId` nor `url`, and `launchApp` takes the flow's app id when the flow is loaded, so the option does not reach either.
+- **`lines`.** Only the top-level commands that start on those lines execute, with the ids they have in the whole flow. The hooks do not execute. The flow's config and `env` still apply.
+- **A script proxy that cannot be used.** The proxy must be an `http` URI with a host and a port. With any other, a flow that loads sends `FlowStarted` and ends `Errored` with an `InternalError` that says what is wrong with the URI, and no command executes.
+- **Env.** A flow sees `FlowOptions.env`, its own `env`, and `MAESTRO_FILENAME`. The executor does not read the shell's environment.
+- **An `env` that does not evaluate.** It fails the flow, as it does for `maestro test`, with the failure the expression gave (a script error is `ScriptFailed`) and no step for it. `FlowStarted` still fires, because the flow loaded. For the flow's own `env`, neither the `onFlowStart` hook nor the commands execute, and the `onFlowComplete` hook does. For the `env` of a `runFlow` or a `retry`, of a file or of inline commands, that command's step fails and nothing inside it executes, its hooks included. `Orchestra` ignores the answer of its failure callback for the command that defines an `env`, so the executor throws the failure from the callback, which is what the CLI's runner does.
+- **Abandoned steps.** `Orchestra` reports no finish for a command that lost the device or was cancelled from inside, nor for the commands around it, and still executes the `onFlowComplete` hooks. So a step's parent is the nearest open step of the command its command id says it is inside (`CommandIds.parentOf`), not the last step that opened. The abandoned steps finish at the end, innermost first, `Failed` with the failure that ended the flow.
+- **Listeners.** `Orchestra`'s callbacks are not `suspend`, so a listener is awaited by blocking inside the callback. `Orchestra` does nothing until the callback returns, so each event is handled before the flow moves on. The listeners are called on the thread the callback is on, which is the thread the execution's coroutine is running on at that moment, each call in a `runBlocking` of its own. `FlowFinished`, and the files announced just before it, are sent from the execution's coroutine without blocking. Whatever a listener throws, an `Error` or a `CancellationException` included, is logged, cancels nothing, and does not keep the event from the listeners after it.
+  - *A caller inside `runBlocking`*, as a command line is: a `runBlocking` started on that thread shares its event loop. So a listener may send to a channel that another coroutine of the caller's `runBlocking` reads, or switch to the caller's context, and the execution goes on. `Maestro2CallerThreadTest` covers both.
+  - *A caller on `Dispatchers.Default` or `Dispatchers.IO`*: a listener may switch to either. Another thread takes it.
+  - *A caller on any other dispatcher that runs one thing at a time* can wait for itself: a single-threaded executor used as a dispatcher, or `limitedParallelism(1)` of any dispatcher. The thread, or the one slot, is held by the blocked callback. A listener that switches to that same dispatcher, or waits for a coroutine on it, never returns, and neither does `execute`. A listener that switches anywhere else is fine. Seen with a probe, not kept as a test, because a test of it leaves a blocked thread behind.
+  - *Interrupts.* The thread's interrupt flag is taken down before the listeners are called and put back afterwards, because `runBlocking` runs nothing on a thread that is already interrupted. So an interrupt that came before an event drops nothing and is still set afterwards. An interrupt that arrives during a listener's call can cut that one call short: it is logged like a listener that threw, the listeners after it still get the event, and the flag is set afterwards. Nothing in Maestro interrupts that thread: calls to the device are interrupted on IO threads.
+- **Console output.** A step gets the lines printed while its command was the innermost one executing, which `Orchestra` tells its listeners line by line (`OrchestraListener.onCommandLogMessage`). What a `repeat`'s condition prints is on the `repeat`'s step. The log messages in `Orchestra`'s command metadata are not used: those are collected on the top-level command, as the CLI shows them.
+- **AI commands.** The constructor takes the engine they ask (`aiPredictionEngine`), or the key of the service (`apiKey`). An AI assertion is optional unless the flow says otherwise, so one that fails is `Warned` by default. Its failure is `ExpectationFailed` with the engine's reasoning in the message, and the screenshot it judged is listed as `AI_ANALYSIS` with the step's id.
+- **One execution at a time in a JVM.** While a flow executes, `Orchestra` captures what the process logs into that flow's `maestro.log`. Two executions that overlap would log into each other's bundle, so a caller runs them one after another.
+- **The manifest.** `Orchestra` writes the bundle and `manifest.json`. When it wrote no manifest (the flow did not load, or the execution ended before `Orchestra` got that far), the executor writes one that lists what the output directory holds. The result's artifacts are always read back from the file. Nothing that goes wrong with the output directory at the end keeps `FlowFinished` from being sent: a folder that cannot be read is logged and left out.
+
+### What Orchestra does that shows through
+
+These are `Orchestra`'s, and the executor reports them as they are:
+
+- `Orchestra` executes a subflow's commands only when its `onFlowStart` hook changed something on the device. After a hook that only asserts, it skips them, and the `runFlow` passes. The events then show a `Passed` step for the `runFlow` and steps for the hooks' commands, and none for the subflow's own commands, which did not execute. The conformance harness's subflow hook presses back for that reason, so that every written command executes once.
+- With a screenshot at every step, the screenshot of a step that then fails is announced when it is taken, and `Orchestra` writes the screen at the failure over the same file afterwards.
+- After the device went away inside a subflow, `Orchestra` still executes that subflow's `onFlowComplete` hook. When the hook fails, which it usually does with no device, `Orchestra` reports the hook's failure for the `runFlow` in place of the lost device. An `optional` `runFlow` is then `Warned`, the flow goes on and can end `Passed`. The step that lost the device finishes `Failed` with an `internal_error` that says it was still open when the step around it finished, and no `DeviceUnavailable` appears anywhere. Inside a `retry`, the attempt is made again. Two tests named "known limit" in `Maestro2AbandonedStepsAndEnvTest` pin this as it is today.
+- `FlowStarted.appId` is null when the flow's `appId` is an expression and the flow's `env` does not evaluate. `Orchestra` evaluates the app id after the `env`, so the executor never learns which app the flow names. The text as written is not an app id, and `FlowOptions.appId` is not what the flow would have used, so neither is reported. A third "known limit" test pins it.
+- A `FlowOptions.env` value that holds a `${…}` expression is evaluated like a flow's own `env`. One that does not evaluate fails the flow, `Failed` with `ScriptFailed`, and no command executes.
+- A cancel during an `onFlowComplete` hook waits for `Orchestra`'s end-of-flow captures before `execute` returns.
+- `Orchestra`'s `assertScreenshot` writes a temp file in the system's temp directory, outside the output directory. That is how it behaved before this executor, and the executor does not change it. The executor's own test of where an execution writes covers the workspace, the working directory and the folder beside the output directory, with a flow that holds no `assertScreenshot`.
+
+### Its tests
+
+`Maestro2ExecutorConformanceTest`, in `src/test/kotlin/conformance/`, runs the suite. Its flows nest deeper than the scenarios ask and carry `env` blocks and hooks, so the suite sees inserted commands and hook steps. The tests in `src/test/kotlin/maestro2/` cover what the suite does not check. All of them execute real flows against `FakeDriver` from `maestro-test`, through a real `Maestro` and a real `Orchestra`.
+
+`FakeDevices.device()` gives every test the same device: one screen with the text `Hello`, and one installed app. It waits forever on one link, `wait://until-cancelled`, and only there. It shows a second text, `Here at the second attempt`, from the first screenshot it takes: the executor takes one for a failed step, so a command that looks for that text fails once and passes when it is retried. So the harness gives the suite the same device for every scenario, and the flow decides whether it waits or retries.
+
+```bash
+./gradlew :maestro-flow-executor:test                                              # everything in the module
+./gradlew :maestro-flow-executor:test --tests '*Maestro2ExecutorConformanceTest'   # the suite against this executor
+./gradlew :maestro-flow-executor:test --tests 'maestro.flowexecutor.maestro2.*'    # its own tests
+```
