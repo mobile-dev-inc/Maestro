@@ -130,6 +130,13 @@ class ImportRulesTest {
     }
 
     @Test
+    fun `a WorkspaceFiles, an execution and the file a script reads from are each made in their own place`() {
+        val uses = maestro3Sources().flatMap { SourceRules.confinedUses(it) }
+
+        assertWithMessage("Under $MAESTRO3_SOURCES, outside the files SourceRules.CONFINED names").that(uses).isEmpty()
+    }
+
+    @Test
     fun `maestro3 catches only where a failure gets its type`() {
         val catches = maestro3Sources().flatMap { SourceRules.catchOutsideAllowedFiles(it) }
 

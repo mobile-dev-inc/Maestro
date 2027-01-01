@@ -183,6 +183,40 @@ object SourceRules {
     val FILE_ACCESS_ALLOWED: Set<String> =
         setOf("maestro3/loader/WorkspaceFiles.kt", "maestro3/executor/ArtifactWriter.kt")
 
+    /**
+     * Something only some files may write.
+     *
+     * @property what how a finding names it.
+     * @property files the files that may write it. An entry that ends in `/` is a folder.
+     */
+    class Confined(val what: String, val pattern: Regex, val files: List<String>, val why: String)
+
+    private const val WORKSPACE_WHY = "whoever builds a WorkspaceFiles chooses the root it reads under"
+    private const val EXECUTION_WHY = "an execution starts in Maestro3FlowExecutor and nowhere else"
+    private const val MENTIONING_WHY = "the file a script's upload is resolved from is set in one place"
+    private const val SCOPE_FILE = "maestro3/interpreter/ExecuteStep.kt"
+
+    /** A call of the constructor of [name], and not the declaration of the class. */
+    private fun building(name: String) = Regex("""(?<!class\s)\b$name\s*\(""")
+
+    /**
+     * The loader and the execution each build the one `WorkspaceFiles` they read through, and the root they
+     * give it is the flow file's. `Maestro3FlowExecutor` builds the one `FlowExecution`. The file a script's
+     * upload is resolved from is put in a scope by `interpreter/ExecuteStep.kt`; the loader, which makes that
+     * value, puts it on what it loads.
+     */
+    val CONFINED: List<Confined> = listOf(
+        Confined(
+            "WorkspaceFiles(",
+            building("WorkspaceFiles"),
+            listOf("maestro3/loader/Loader.kt", "maestro3/executor/FlowExecution.kt"),
+            WORKSPACE_WHY,
+        ),
+        Confined("FlowExecution(", building("FlowExecution"), listOf("maestro3/executor/Maestro3FlowExecutor.kt"), EXECUTION_WHY),
+        Confined("ScriptScope(", building("ScriptScope"), listOf(SCOPE_FILE), MENTIONING_WHY),
+        Confined("mentioningFile =", Regex("""\bmentioningFile\s*=(?!=)"""), listOf(SCOPE_FILE, "maestro3/loader/"), MENTIONING_WHY),
+    )
+
     private const val FILES_WHY = "only loader/WorkspaceFiles.kt and executor/ArtifactWriter.kt touch files"
     private const val CATCH_WHY = "a catch belongs where a failure gets its type"
     private const val ELSE_WHY = "a new member has to fail to compile until this when handles it"
@@ -331,11 +365,21 @@ object SourceRules {
     fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.filterNot { it in TOP_LEVEL_FOLDERS }
 
     /**
-     * What a file writes that only some files may: building a `WorkspaceFiles`, a `FlowExecution` or a
-     * `ScriptScope`, and setting `mentioningFile`. Each is `<path>: <what> on line <n> (<why>)`.
+     * What a file writes that only the files of [CONFINED] may: building a `WorkspaceFiles`, a `FlowExecution`
+     * or a `ScriptScope`, and setting `mentioningFile`. Each is `<path>: <what> on line <n> (<why>)`.
+     *
+     * A class's own declaration is not a use. A name imported under another name is not seen, and the alias
+     * rule does not cover these names: this rule catches a slip, not an effort to get round it.
      */
-    @Suppress("UnusedParameter", "FunctionOnlyReturningConstant") // The rule comes in the next commit.
-    fun confinedUses(file: SourceFile): List<String> = emptyList()
+    fun confinedUses(file: SourceFile): List<String> {
+        if (!file.path.startsWith(MAESTRO3_FOLDER)) return emptyList()
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+        return CONFINED
+            .filterNot { confined -> confined.files.any { if (it.endsWith("/")) file.path.startsWith(it) else file.path == it } }
+            .flatMap { confined -> confined.pattern.findAll(code).map { it.range.first to confined } }
+            .sortedBy { it.first }
+            .map { (offset, confined) -> line(file, confined.what, code, offset, confined.why) }
+    }
 
     /** The calls no file under `maestro3/` may make, as `<path>: <what> on line <n> (<why it is banned>)`. */
     fun bannedCalls(file: SourceFile): List<String> {
