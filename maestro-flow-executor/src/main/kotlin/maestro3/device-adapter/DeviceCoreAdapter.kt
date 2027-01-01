@@ -24,7 +24,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * The device port over a device-core device. It is the only code that calls device-core: it maps each step onto
  * device-core and what device-core answers onto a step outcome.
  *
- * Not built yet: a step gives no evidence, nothing is captured and no crash is reported.
+ * Not built yet: nothing is captured and no crash is reported.
  *
  * @param device the connected device.
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
@@ -51,7 +51,7 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
 
     private suspend fun performed(step: DeviceStep): Performed =
         when (step) {
-            is TapOnStep -> Performed(outcomeOf(device.screen.tap(step.element)))
+            is TapOnStep -> device.screen.tap(step.element).let { Performed(outcomeOf(it), stepEvidence(it)) }
             is TapAtPointStep -> Performed(outcomeOf(device.screen.tap(step.point)))
             is InputTextStep -> Performed(outcomeOf(device.screen.keyboard.type(step.text)))
             is LaunchAppStep -> {
