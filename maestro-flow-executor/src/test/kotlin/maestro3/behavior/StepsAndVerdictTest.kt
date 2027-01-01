@@ -357,7 +357,7 @@ class StepsAndVerdictTest {
 
         val execution = execute(flow, FakeDevice(), ports = { it.copy(clock = Clock { noon }) })
 
-        val stamps = execution.events.map { event ->
+        val stamps = execution.events.filterNot { it is ArtifactWritten }.map { event ->
             when (event) {
                 is FlowStarted -> event.startedAt
                 is StepStarted -> event.startedAt
