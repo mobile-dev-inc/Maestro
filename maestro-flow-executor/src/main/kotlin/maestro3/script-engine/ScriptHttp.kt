@@ -17,8 +17,8 @@ import java.time.Duration
 
 /**
  * What is wrong with [proxy] as the proxy for a script's HTTP requests, or null when it can be used or there is
- * none. A proxy that can be used has the scheme `http` or `https` in any case, a host and a port, and no user
- * info and no path. A lone `/` after the port is no path. A query or a fragment is not looked at.
+ * none. A proxy that can be used has the scheme `http` or `https` in any case, a host, a port from 1 to 65535,
+ * and no user info and no path. A lone `/` after the port is no path. A query or a fragment is not looked at.
  *
  * The message does not repeat the address, which may hold a password.
  */
@@ -27,12 +27,16 @@ internal fun proxyProblem(proxy: URI?): String? = when {
     proxy.scheme?.lowercase() !in PROXY_SCHEMES -> "the proxy for script HTTP has to be an http or https address"
     proxy.host.isNullOrEmpty() -> "the proxy for script HTTP has no host"
     proxy.port == -1 -> "the proxy for script HTTP has no port"
+    proxy.port !in PROXY_PORTS -> "the proxy for script HTTP has a port that is not from 1 to 65535"
     proxy.userInfo != null -> "the proxy for script HTTP may not hold a user name or a password"
     proxy.path.orEmpty() !in NO_PATH -> "the proxy for script HTTP may not have a path"
     else -> null
 }
 
 private val PROXY_SCHEMES = setOf("http", "https")
+
+/** The ports a proxy can be reached on. A URI takes any number for one. */
+private val PROXY_PORTS = 1..65_535
 
 /** What a URI that names no path has for one: nothing, or the lone `/` that ends the host and port. */
 private val NO_PATH = setOf("", "/")
