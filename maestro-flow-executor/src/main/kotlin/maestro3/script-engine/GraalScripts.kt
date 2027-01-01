@@ -14,10 +14,13 @@ import org.graalvm.polyglot.EnvironmentAccess
 import org.graalvm.polyglot.HostAccess
 import org.graalvm.polyglot.PolyglotAccess
 import org.graalvm.polyglot.PolyglotException
+import org.graalvm.polyglot.Source
 import org.graalvm.polyglot.Value
 import org.graalvm.polyglot.io.IOAccess
+import org.graalvm.polyglot.proxy.ProxyArray
 import org.graalvm.polyglot.proxy.ProxyExecutable
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CancellationException
@@ -27,10 +30,14 @@ import java.util.concurrent.TimeoutException
  * The script port over GraalJS, sandboxed: a script reaches nothing of the host but the API it is given.
  *
  * Constructing one starts nothing and cannot throw: no JavaScript engine exists and no proxy is checked until
- * the first call, so the execution builds it before it is ready to catch anything.
+ * the first evaluation, so the execution builds it before it is ready to catch anything.
  *
- * It keeps no variable from one call to the next. What lasts as long as the engine is `output`, and nothing
- * else a script can write to.
+ * Every evaluation has a JavaScript world of its own, made for it and thrown away after it. So nothing a script
+ * does to its globals, to what it is given or to JavaScript's own objects, and no job it left queued, is there
+ * for the next one. Two things are carried from one evaluation to the next, as data the engine reads out at the
+ * end of one and puts back at the start of the next: what `output` holds, and the text in `maestro.copiedText`.
+ *
+ * One evaluation executes at a time.
  *
  * @param proxy the proxy a script's HTTP requests go through, or null for none.
  * @param platform what a script reads as `maestro.platform`.
@@ -43,169 +50,255 @@ internal class GraalScripts(
     private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,
 ) : Scripts {
 
-    /**
-     * What the script's `console` printed during the call that is executing: `console.error` and `console.warn`
-     * are written to the same place as `console.log`, in the order printed, and never to the process's stderr.
-     */
-    private val printed = ByteArrayOutputStream()
     private val http = ScriptHttp(proxy)
-    private val started = lazy { start() }
-    private val calls = Calls()
 
-    override fun syntaxError(source: String): String? = try {
-        started.value.context.parse(JS, source)
-        null
-    } catch (thrown: PolyglotException) {
-        thrown.message ?: "the script does not parse"
+    /**
+     * What the evaluations share, which is code and no state. It is built here and not left to a context, which
+     * would build one that reads the JVM's `polyglot.*` system properties as options.
+     */
+    private val engine = lazy {
+        Engine.newBuilder(JS).useSystemProperties(false).option("engine.WarnInterpreterOnly", "false").build()
     }
 
-    override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = call(source, scope)
+    /** Held to read and write [executing] and [closed] together, and to close [engine]. Never while a script executes. */
+    private val lock = Any()
 
-    override fun run(script: String, scope: ScriptScope): ScriptOutcome = call(script, scope)
+    /** The evaluation that is executing. A stop reads it from another thread. */
+    @Volatile
+    private var executing: Evaluation? = null
+    private var closed = false
+
+    /** What the last evaluation left for the next. Only the thread that evaluates reads and writes it. */
+    private var kept = Kept(output = "{}", copiedText = null)
+
+    override fun syntaxError(source: String): String? {
+        val startedEngine = synchronized(lock) { startedEngine() }
+        return sandboxed(startedEngine, OutputStream.nullOutputStream()).use { context ->
+            try {
+                context.parse(JS, source)
+                null
+            } catch (thrown: PolyglotException) {
+                "${thrown.message}"
+            }
+        }
+    }
+
+    override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = evaluation(source, scope)
+
+    override fun run(script: String, scope: ScriptScope): ScriptOutcome = evaluation(script, scope)
 
     /**
      * It returns when the script has ended, or after [STOP_LIMIT] when the script is somewhere a stop cannot reach,
      * such as a read function that does not return. That script is still told to stop: its evaluation ends as
-     * stopped whenever it comes back.
+     * stopped whenever it comes back, unless the script itself goes on from there, and then a close asks again.
      *
-     * A stop that comes after a call has begun and before the engine is executing its script is kept for that
-     * call, which ends as soon as it gets there. A stop when no call has begun does nothing.
+     * A stop that comes after an evaluation has begun and before the engine is executing its script is kept for
+     * that evaluation, which ends as soon as it gets there. A stop when no evaluation has begun does nothing.
      */
-    override fun stop() = synchronized(calls) {
-        if (!calls.executing) return
-        calls.stopAsked = true
-        calls.requests?.cancel()
-        // A script the engine has not entered yet is not waited for: the call sees that a stop was asked for.
-        if (started.isInitialized()) interrupt(started.value.context)
-    }
-
-    private fun interrupt(context: Context) {
-        try {
-            context.interrupt(STOP_LIMIT)
-        } catch (ignored: TimeoutException) {
-            // The script did not end within the limit. Nothing more can be done to it from here.
-        }
-    }
-
-    /** A script that is still executing is ended. */
-    override fun close() {
-        calls.requests?.cancel()
-        http.close()
-        synchronized(calls) {
-            if (started.isInitialized()) started.value.engine.close(true)
-        }
+    override fun stop() {
+        executing?.stop()
     }
 
     /**
-     * A stop holds the lock of [calls] until the script has ended. So what is done holding it, before the script
-     * and after, is never what a stop interrupts, and the only thing a stop can reach is the script. Nothing done
-     * holding it executes the script's code.
+     * A script that is still executing is stopped, as by [stop] and with its limit. The engine is closed when no
+     * script is executing: here, or when the script that did not stop in time comes back.
      */
-    private fun call(source: String, scope: ScriptScope): ScriptOutcome {
-        val requests = http.requests()
-        synchronized(calls) {
-            calls.executing = true
-            calls.stopAsked = false
-            calls.requests = requests
+    override fun close() {
+        val stillExecuting = synchronized(lock) {
+            closed = true
+            executing
         }
-        val js = started.value
-        // A script can catch what the read function throws. A cancellation is kept here, to be thrown on whatever
-        // the script did with it.
-        var cancelled: CancellationException? = null
-        val readForScope = { reference: String ->
-            try {
-                readFile(scope, reference)
-            } catch (thrown: CancellationException) {
-                cancelled = thrown
-                throw thrown
-            }
+        stillExecuting?.stop()
+        http.close()
+        synchronized(lock) { if (executing == null) closeEngine() }
+    }
+
+    private fun evaluation(source: String, scope: ScriptScope): ScriptOutcome {
+        val evaluation = Evaluation(scope)
+        val startedEngine = synchronized(lock) {
+            executing = evaluation
+            startedEngine()
         }
-        synchronized(calls) {
-            printed.reset()
-            js.give(scope, JsApi(requests, readForScope))
-        }
-        var read: ScriptValue? = null
-        var itself = false
-        var threw: PolyglotException? = null
-        // Entered before the look at whether a stop was asked for: from here on a stop reaches the script.
-        js.context.enter()
         try {
-            // The value is read here, entered and holding no lock, because reading an item of a list can execute
-            // the script's own code: a stop reaches that too, and what it throws is the script's.
-            if (!calls.stopAsked) {
-                read = js.scriptValue(js.evaluate.execute(source))
-                itself = read == null
-            }
-        } catch (thrown: PolyglotException) {
-            threw = thrown
+            return evaluation.outcome(startedEngine, source)
         } finally {
-            js.context.leave()
-        }
-        return synchronized(calls) {
-            calls.executing = false
-            // Nothing is left to take back from an engine that was closed under the script.
-            if (threw?.isCancelled == true) return failed(FailureCodes.SCRIPT_THREW, "the script engine was closed")
             try {
+                evaluation.close()
+            } finally {
+                synchronized(lock) {
+                    executing = null
+                    if (closed) closeEngine()
+                }
+            }
+        }
+    }
+
+    /** The engine, started if it was not. Called holding [lock]. */
+    private fun startedEngine(): Engine {
+        check(!closed) { "the script engine is closed" }
+        return engine.value
+    }
+
+    /** Called holding [lock]. Closing an engine that is closed does nothing. */
+    private fun closeEngine() {
+        if (engine.isInitialized()) engine.value.close()
+    }
+
+    private fun platformName(): String = when (platform) {
+        DevicePlatform.Android -> "android"
+        DevicePlatform.Ios -> "ios"
+        null -> "unknown"
+    }
+
+    /**
+     * What is carried from one evaluation to the next.
+     *
+     * @property output what `output` holds, as the JSON text of an object.
+     * @property copiedText what `maestro.copiedText` is when it is text, or null.
+     */
+    private class Kept(val output: String, val copiedText: String?)
+
+    /**
+     * One evaluation of a script, in a JavaScript world made for it.
+     *
+     * A stop comes from another thread. It reaches the script through [context] and [requests], and everything
+     * else here belongs to the thread that evaluates.
+     */
+    private inner class Evaluation(private val scope: ScriptScope) {
+
+        /**
+         * What the script's `console` printed: `console.error` and `console.warn` are written to the same place
+         * as `console.log`, in the order printed, and never to the process's stderr.
+         */
+        private val printed = ByteArrayOutputStream()
+        private val requests = http.requests()
+
+        @Volatile
+        private var context: Context? = null
+
+        @Volatile
+        private var stopAsked = false
+
+        /** A script can catch what the read function throws. A cancellation is kept here, to be thrown on whatever the script did with it. */
+        private var cancelled: CancellationException? = null
+
+        /**
+         * Evaluates [source] and gives how it ended. The script is [guarded] from when its world is set up until
+         * its value and what it left in `output` have been read, since reading either can execute the script's
+         * own code: a getter, or a `toJSON`.
+         */
+        fun outcome(engine: Engine, source: String): ScriptOutcome {
+            val world = sandboxed(engine, printed).also { context = it }
+            // Entered before the first look at whether a stop was asked for: from here on a stop reaches the script.
+            world.enter()
+            try {
+                var made: Value? = null
+                var value: ScriptValue? = null
+                var left: Kept? = null
+                val threw = guarded {
+                    val setUp = setUp(world).also { made = it }
+                    value = scriptValue(world.eval(EVALUATE).execute(source), setUp.getMember("isUndefined"))
+                }
+                val notKept = guarded {
+                    left = made?.invokeMember("keep")?.let { Kept(it.getArrayElement(0).asString(), it.getArrayElement(1).asString()) }
+                }
                 cancelled?.let { throw it }
-                when {
-                    calls.stopAsked || threw?.isInterrupted == true -> failed(FailureCodes.SCRIPT_THREW, "the script was stopped")
-                    threw != null -> ScriptOutcome.Threw(failureOf(threw), console())
-                    itself -> failed(FailureCodes.SCRIPT_THREW, "the script gave a list that contains itself")
-                    else -> ScriptOutcome.Returned(checkNotNull(read), console())
+                if (stopAsked) return failed("the script was stopped")
+                left?.let { kept = it }
+                return when {
+                    threw != null -> ScriptOutcome.Threw(threw, console())
+                    notKept != null -> failed("`output` cannot be kept for the next evaluation: ${notKept.message}")
+                    else -> value?.let { ScriptOutcome.Returned(it, console()) } ?: failed("the script gave a list that contains itself")
                 }
             } finally {
-                js.takeBack()
+                world.leave()
             }
+        }
+
+        /** Ends the script if it is executing, waiting no longer than [STOP_LIMIT], and every HTTP request it sends from now on. */
+        fun stop() {
+            stopAsked = true
+            requests.cancel()
+            try {
+                // An evaluation with no context yet is not waited for: it sees that a stop was asked for.
+                context?.interrupt(STOP_LIMIT)
+            } catch (ignored: TimeoutException) {
+                // The script did not end within the limit. Nothing more can be done to it from here.
+            }
+        }
+
+        /** Throws the evaluation's world away. Called by the thread that evaluated, after it left the script. */
+        fun close() {
+            context?.close()
+        }
+
+        /**
+         * Executes [script], which is the script's code or reads what it made, and gives the failure of a script
+         * that threw, or null. Nothing is executed once a stop was asked for, and what a stopped script threw is
+         * not a failure of its own.
+         *
+         * Only what the script did is its failure. An exception from the executor's side of the engine, which is
+         * the read function and the engine's own code, and an error inside GraalJS, are thrown on as they are.
+         */
+        private inline fun guarded(script: () -> Unit): ScriptFailed? {
+            if (stopAsked) return null
+            return try {
+                script()
+                null
+            } catch (thrown: PolyglotException) {
+                when {
+                    stopAsked -> null
+                    thrown.isHostException -> (thrown.asHostException() as? ScriptApiFailure)?.failure ?: throw thrown.asHostException()
+                    thrown.isInternalError -> throw thrown
+                    else -> ScriptFailed(FailureCodes.SCRIPT_THREW, "${thrown.message}")
+                }
+            }
+        }
+
+        /** Makes [world] the one this evaluation's script is given, and gives what [SET_UP] gives back. */
+        private fun setUp(world: Context): Value {
+            val notBuilt = ProxyExecutable { (name) ->
+                val message = "`${name.asString()}` is not built yet in Maestro 3"
+                throw ScriptApiFailure(ScriptFailed(Maestro3FailureCodes.SCRIPT_API_NOT_BUILT, message))
+            }
+            val api = JsApi(requests) { reference ->
+                try {
+                    readFile(scope, reference)
+                } catch (thrown: CancellationException) {
+                    cancelled = thrown
+                    throw thrown
+                }
+            }
+            val env = scope.env.entries.toList()
+            val names = ProxyArray.fromList(env.map { it.key })
+            val values = ProxyArray.fromList(env.map { it.value })
+            return world.eval(SET_UP).execute(notBuilt, api, platformName(), names, values, kept.output, kept.copiedText)
+        }
+
+        private fun failed(message: String) = ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, message), console())
+
+        private fun console(): List<String> {
+            val text = printed.toString(Charsets.UTF_8).removeSuffix("\n")
+            return if (text.isEmpty()) emptyList() else text.lines()
         }
     }
 
-    /** Puts in what a script has for one call: the scope's variables, and [http], which reads files for that scope. */
-    private fun Started.give(scope: ScriptScope, http: JsApi) {
-        val globals = context.getBindings(JS)
-        // A variable with the name of a global that lasts would take that global away, so it is left out. `http`
-        // is put in after the variables, so it wins over one with its name.
-        scope.env.filterKeys { it !in given }.forEach { (name, value) -> globals.putMember(name, value) }
-        globals.putMember("http", http)
-    }
+    private companion object {
+        const val JS = "js"
 
-    /** Takes out the call's variables and any global the script made: no variable is there for the next call. */
-    private fun Started.takeBack() {
-        val globals = context.getBindings(JS)
-        globals.memberKeys.filter { it !in given }.forEach { globals.removeMember(it) }
-    }
+        /** How long a stop waits for the script to end. */
+        val STOP_LIMIT: Duration = Duration.ofSeconds(2)
 
-    private fun failed(code: String, message: String) = ScriptOutcome.Threw(ScriptFailed(code, message), console())
-
-    /**
-     * The failure of a script that threw: the one a part of the API threw, or the one any thrown script gets.
-     *
-     * Only what the script did is its failure. An exception from the executor's side of the engine, which is the
-     * read function and the engine's own code, and an error inside GraalJS, are thrown on as they are.
-     */
-    private fun failureOf(thrown: PolyglotException): ScriptFailed = when {
-        thrown.isHostException -> (thrown.asHostException() as? ScriptApiFailure)?.failure ?: throw thrown.asHostException()
-        thrown.isInternalError -> throw thrown
-        else -> ScriptFailed(FailureCodes.SCRIPT_THREW, "${thrown.message}")
-    }
-
-    private fun console(): List<String> {
-        val text = printed.toString(Charsets.UTF_8).removeSuffix("\n")
-        return if (text.isEmpty()) emptyList() else text.lines()
-    }
-
-    /**
-     * Starts GraalJS with nothing of the host allowed: no file or socket, no Java class, no thread, process or
-     * native code, no process env, and of a host object only the methods marked [HostAccess.Export].
-     *
-     * Looking up a Java class is refused by not being allowed: the builder is not told a rule for it. Telling it
-     * one, even a rule that refuses every class, makes GraalJS give a script `Java`, `Packages` and the names of
-     * Java's top packages.
-     */
-    private fun start(): Started {
-        // The engine is built here and not left to the context, which would build one that reads the JVM's
-        // `polyglot.*` system properties as options.
-        val engine = Engine.newBuilder(JS).useSystemProperties(false).option("engine.WarnInterpreterOnly", "false").build()
-        val context = Context.newBuilder(JS)
+        /**
+         * A JavaScript world with nothing of the host allowed: no file or socket, no Java class, no thread,
+         * process or native code, no process env, and of a host object only the methods marked
+         * [HostAccess.Export]. What a script prints goes to [printed].
+         *
+         * Looking up a Java class is refused by not being allowed: the builder is not told a rule for it. Telling
+         * it one, even a rule that refuses every class, makes GraalJS give a script `Java`, `Packages` and the
+         * names of Java's top packages.
+         */
+        fun sandboxed(engine: Engine, printed: OutputStream): Context = Context.newBuilder(JS)
             .engine(engine)
             .allowHostAccess(HostAccess.newBuilder().allowAccessAnnotatedBy(HostAccess.Export::class.java).build())
             .allowHostClassLoading(false)
@@ -220,112 +313,91 @@ internal class GraalScripts(
             .out(printed)
             .err(printed)
             .build()
-        val notBuilt = ProxyExecutable { (name) ->
-            val message = "`${name.asString()}` is not built yet in Maestro 3"
-            throw ScriptApiFailure(ScriptFailed(Maestro3FailureCodes.SCRIPT_API_NOT_BUILT, message))
-        }
-        context.eval(JS, SET_UP).execute(notBuilt, platformName())
-        return Started(
-            engine = engine,
-            context = context,
-            evaluate = context.eval(JS, EVALUATE),
-            isUndefined = context.eval(JS, "(value) => value === undefined"),
-            given = context.eval(JS, "Object.getOwnPropertyNames(globalThis)").let { names ->
-                List(names.arraySize.toInt()) { names.getArrayElement(it.toLong()).asString() }.toSet()
-            },
-        )
-    }
-
-    private fun platformName(): String = when (platform) {
-        DevicePlatform.Android -> "android"
-        DevicePlatform.Ios -> "ios"
-        null -> "unknown"
-    }
-
-    /**
-     * Whether a call is executing and whether it was asked to stop. A stop comes from another thread: both are
-     * written holding this object's lock, and [stopAsked] is also read without it, by the call that is executing.
-     *
-     * @property requests the HTTP requests of the call that is executing, or of the last one.
-     */
-    private class Calls(
-        var executing: Boolean = false,
-        @Volatile var stopAsked: Boolean = false,
-        @Volatile var requests: ScriptRequests? = null,
-    )
-
-    /**
-     * A JavaScript engine that has started.
-     *
-     * @property evaluate the function that evaluates a script's text.
-     * @property given the names of the globals that last as long as the engine: what a script is given, and
-     * every global JavaScript itself has, whether or not it is listed among the global object's members.
-     */
-    private class Started(
-        val engine: Engine,
-        val context: Context,
-        val evaluate: Value,
-        private val isUndefined: Value,
-        val given: Set<String>,
-    ) {
 
         /**
          * What [value] is, by its own kind. Nothing is coerced. Null when it is a list that contains itself,
          * which has no end to read to.
          *
+         * @param isUndefined the world's function that tells `undefined` from `null`.
          * @param inside the lists [value] is an item of, from the outermost in.
          */
-        fun scriptValue(value: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
+        fun scriptValue(value: Value, isUndefined: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
             value.isString -> ScriptValue.Text(value.asString())
             value.isBoolean -> ScriptValue.Bool(value.asBoolean())
             value.isNumber && value.fitsInDouble() -> ScriptValue.Number(value.asDouble())
             value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
-            value.hasArrayElements() -> items(value, inside)?.let { ScriptValue.ListOf(it) }
+            value.hasArrayElements() -> items(value, isUndefined, inside)?.let { ScriptValue.ListOf(it) }
             value.canExecute() -> ScriptValue.Other("a function")
             else -> ScriptValue.Other("an object")
         }
 
         /** The items of [list], or null when it is one of the lists it is [inside] or an item of it contains itself. */
-        private fun items(list: Value, inside: List<Value>): List<ScriptValue>? {
+        fun items(list: Value, isUndefined: Value, inside: List<Value>): List<ScriptValue>? {
             if (inside.any { it == list }) return null
-            val items =
-                List(list.arraySize.toInt()) { index -> scriptValue(list.getArrayElement(index.toLong()), inside + list) }
+            val items = List(list.arraySize.toInt()) { index ->
+                scriptValue(list.getArrayElement(index.toLong()), isUndefined, inside + list)
+            }
             return items.filterNotNull().takeIf { it.size == items.size }
         }
-    }
-
-    private companion object {
-        const val JS = "js"
-
-        /** How long a stop waits for the script to end. */
-        val STOP_LIMIT: Duration = Duration.ofSeconds(2)
 
         /**
-         * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
-         * other code, the ones that print, and the one that tells about the engine. Then it adds what a script is
-         * given that is not a host object. `faker` and `relativePoint` are there to say they are not built.
+         * Makes a new world into the one a script is given, and gives back the two things the engine asks of it
+         * afterwards.
+         *
+         * It takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
+         * other code, the ones that print, and the one that tells about the engine. Then it adds what a script
+         * is given: `output`, holding what the last evaluation left in it; `maestro`; `http`, the one host
+         * object; `json`; and `faker` and `relativePoint`, which are there to say they are not built. Last come
+         * the scope's variables. One with the name of something already there, which a script is given or
+         * JavaScript itself has, is left out, so it does not take that away.
          *
          * A variable nobody declared reads as `undefined` and is not an error, so `NAME || "default"` works: the
          * global object's prototype says it has every name.
+         *
+         * `keep` gives what is carried to the next evaluation: the JSON text of `output` and the copied text. It
+         * reads the `output` and `maestro` objects made here, whatever the script made of the globals with those
+         * names, and throws when `output` is not written as an object.
          */
-        val SET_UP = """
-            (function (notBuilt, platform) {
+        val SET_UP: Source = Source.newBuilder(
+            JS,
+            """
+            (function (notBuilt, http, platform, names, values, kept, copiedText) {
                 for (const name of ["load", "loadWithNewGlobal", "print", "printErr", "Graal"]) {
                     delete globalThis[name]
                 }
                 Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
-                globalThis.output = {}
+                const output = JSON.parse(kept)
+                const maestro = { platform: platform, copiedText: copiedText }
+                const stringify = JSON.stringify
+                globalThis.output = output
+                globalThis.maestro = maestro
+                globalThis.http = http
                 globalThis.json = (text) => JSON.parse(text)
-                globalThis.maestro = { platform: platform, copiedText: null }
                 globalThis.faker = new Proxy({}, { get() { notBuilt("faker") } })
                 globalThis.relativePoint = () => notBuilt("relativePoint")
+                const given = new Set(Object.getOwnPropertyNames(globalThis))
+                for (let at = 0; at < names.length; at++) {
+                    if (!given.has(names[at])) globalThis[names[at]] = values[at]
+                }
+                return {
+                    isUndefined: (value) => value === undefined,
+                    keep() {
+                        const text = stringify(output)
+                        if (typeof text !== "string" || text[0] !== "{") throw new TypeError("it is not written as an object")
+                        const copied = maestro.copiedText
+                        return [text, typeof copied === "string" ? copied : null]
+                    },
+                }
             })
-        """.trimIndent()
+            """.trimIndent(),
+            "set-up.js",
+        ).buildLiteral()
 
         /**
-         * Evaluates the text it is given and gives what its last statement gave. What the text declares is
-         * gone when the function returns.
+         * A function that evaluates the text it is given and gives what its last statement gave. What the text
+         * declares is gone when the function returns. It is made apart from [SET_UP], at the top of the world,
+         * so the text it evaluates does not see what the set-up holds.
          */
-        const val EVALUATE = "(function () { return eval(arguments[0]) })"
+        val EVALUATE: Source = Source.newBuilder(JS, "(function () { return eval(arguments[0]) })", "evaluate.js").buildLiteral()
     }
 }
