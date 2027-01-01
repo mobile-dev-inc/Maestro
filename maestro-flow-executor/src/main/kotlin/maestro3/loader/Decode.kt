@@ -10,6 +10,7 @@ import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.NonBlankTextType
 import maestro.flowexecutor.maestro3.commands.PointType
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
+import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.SourceLocation
 import java.nio.file.Path
 
@@ -108,11 +109,13 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
      * The command [spec] declares, from what is written for it.
      *
      * @param item the whole command.
-     * @param written what follows the command's name, or null when nothing does.
+     * @param written what follows the command's name, or null when nothing does. A name with a colon and no value
+     * after it, `- launchApp:`, is the name alone.
      */
     private fun command(spec: CommandSpec, item: Positioned, written: Positioned?): FlowCommand? {
         val point = spec.keys.firstOrNull { it.type === PointType }?.name
-        val entries = if (written == null) emptyList() else longForm(written, spec.mainArgument, point)
+        val nothing = written == null || written is PositionedValue && written.scalar == ScriptValue.Null
+        val entries = if (nothing) emptyList() else longForm(written, spec.mainArgument, point)
         if (entries == null) {
             problem("`${spec.name}` has no shorthand: write its keys", item.at)
             return null
