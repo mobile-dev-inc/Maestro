@@ -49,6 +49,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepEvidence
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.IOException
+import dev.mobile.devicecore.prototype.api.AppCrashed as DeviceCoreAppCrashed
 import dev.mobile.devicecore.prototype.api.Point as DevicePoint
 
 /**
@@ -259,6 +260,30 @@ class DeviceCoreAdapterTest {
         val crash = runBlocking { DeviceCoreAdapter(UnbuiltDevice(), platform = null).crash(AppId("com.example")) }
 
         assertThat(crash).isNull()
+    }
+
+    /**
+     * device-core throws its own `AppCrashed` from a call that ran into the crash, and the crash it carries can
+     * give the report. The step does not ask: the report can take seconds, and the crash check after the flow
+     * asks for it once.
+     */
+    @Test
+    fun `a step that ran into a crash is an AppCrashed with no detail, and does not ask for the report`() {
+        var asked = 0
+        val crash = object : Crash {
+            override val appId = AppId("com.example")
+
+            override suspend fun report(timeoutMs: Long): String = REPORT.also { asked++ }
+        }
+        device.tapAnswers = { throw DeviceCoreAppCrashed(crash) }
+
+        val outcome = perform(TapOnStep(element(text = "A"))).outcome
+
+        val failure = (outcome as? StepOutcome.Failed)?.failure
+        assertThat(failure).isInstanceOf(AppCrashed::class.java)
+        assertThat(failure?.code).isEqualTo(APP_CRASHED)
+        assertThat(failure?.detail).isNull()
+        assertThat(asked).isEqualTo(0)
     }
 
     /** A check that is cancelled is not one that "could not be made": the cancel goes on to whoever cancelled. */
