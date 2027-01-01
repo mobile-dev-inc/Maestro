@@ -25,7 +25,11 @@ object TestOutputWriter {
     @JsonIncludeProperties("message", "debugMessage")
     private abstract class SlimThrowableMixin
 
-    /** Shared mapper for all bundle files: omits nulls/empties (NON_EMPTY). */
+    /**
+     * Mapper for the hierarchy files and `commands.json`: omits nulls/empties (NON_EMPTY).
+     * `manifest.json` is written by [ArtifactManifestWriter] with its own mapper. Keep the two
+     * configured the same, so `manifest.json` and `commands.json` are formatted alike.
+     */
     private val bundleMapper = jacksonObjectMapper()
         .setSerializationInclusion(JsonInclude.Include.NON_NULL)
         .setSerializationInclusion(JsonInclude.Include.NON_EMPTY)

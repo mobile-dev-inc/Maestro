@@ -10,7 +10,11 @@ import kotlin.io.path.absolutePathString
 /** Writes a bundle's `manifest.json`. */
 object ArtifactManifestWriter {
 
-    /** Omits nulls/empties (NON_EMPTY), so an entry carries only the fields it has. */
+    /**
+     * Omits nulls/empties (NON_EMPTY), so an entry carries only the fields it has. Keep this configured
+     * the same as the mapper in `maestro-orchestra`'s `TestOutputWriter`, so `manifest.json` and
+     * `commands.json` are formatted alike.
+     */
     private val mapper = jacksonObjectMapper()
         .setSerializationInclusion(JsonInclude.Include.NON_NULL)
         .setSerializationInclusion(JsonInclude.Include.NON_EMPTY)
