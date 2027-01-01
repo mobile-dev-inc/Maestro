@@ -1,6 +1,9 @@
 package maestro.flowexecutor.maestro3.executor
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
 import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
@@ -108,7 +111,8 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        val executed = unlessItThrows("executing the flow") { executed(ports, caps) }
+        val job = currentCoroutineContext().job
+        val executed = unlessItThrows("executing the flow") { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine") {
             val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
@@ -116,11 +120,15 @@ internal class FlowExecution(
         return ended(executed ?: closed, ports.artifacts, caps)
     }
 
-    /** The flow, loaded and executed through [ports], and the failure it ended with, if any. */
-    private suspend fun executed(ports: ExecutionPorts, caps: Caps): Failure? =
+    /**
+     * The flow, loaded and executed through [ports], and the failure it ended with, if any.
+     *
+     * @param job the job of the execution: the caller has cancelled when it is cancelled.
+     */
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? =
         when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
-                Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv())
+                Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)
             is LoadResult.Invalid -> FlowInvalid(
                 code = FailureCodes.FLOW_INVALID,
                 message = "The flow does not load",

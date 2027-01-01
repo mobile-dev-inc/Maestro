@@ -6,6 +6,8 @@ import dev.mobile.devicecore.prototype.api.AppId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
@@ -78,7 +80,8 @@ internal class StepExecutor(
      *
      * `onFlowComplete` is capped: a hook that is still going at its cap is cut off, and the flow fails as an
      * `InternalError`. It does not execute at all once the caller has cancelled, since no step starts after a
-     * cancel.
+     * cancel. A cancel that lands while it executes comes out of the cap as thrown, once the hook's steps have
+     * ended, and is a failure here like any other throw: nothing is thrown from a flow's body.
      *
      * A hook gets no step of its own: its commands are steps beside the flow's commands, under [parentStepId].
      *
@@ -118,10 +121,10 @@ internal class StepExecutor(
         }
         val completed = when {
             cancelled -> StepOutcome.Passed
-            else -> withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete) }
-                ?: StepOutcome.Failed(
-                    InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "`onFlowComplete` was cut off at its cap of ${caps.onFlowCompleteMs} ms"),
-                )
+            else -> unlessItThrows("`onFlowComplete`", { StepOutcome.Failed(it) }) {
+                withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete) }
+                    ?: StepOutcome.Failed(cutOff("`onFlowComplete`", caps.onFlowCompleteMs))
+            }
         }
         return when (beforeComplete) {
             is StepOutcome.Failed -> beforeComplete
@@ -129,7 +132,10 @@ internal class StepExecutor(
         }
     }
 
-    /** A list of commands, in order. It is `Failed` at its first `Failed` step and stops there, and else `Passed`. */
+    /**
+     * A list of commands, in order. It is `Failed` at its first `Failed` step and stops there, and else `Passed`.
+     * Once the caller has cancelled, the next command starts no step and fails the list as cancelled.
+     */
     suspend fun executeList(commands: List<FlowCommand>, idOf: (Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome {
         commands.forEachIndexed { index, command ->
             when (val outcome = executeStep(command, idOf(index), scope, parentStepId)) {
@@ -336,6 +342,11 @@ internal class StepExecutor(
      *
      * This is where a throw nobody expected becomes the step's `InternalError`, from evaluating as from [body].
      *
+     * Once the caller has cancelled, no step starts: a command whose values were still being evaluated, or were
+     * not yet, fails as cancelled and sends nothing. A step that is open when the cancel lands ends `Failed` with
+     * a `Cancelled` failure whatever its body came to, since a call that was interrupted can come back as done or
+     * as failed in some other way.
+     *
      * @param evaluate the command's values. It is where the step's scripts are evaluated, so it is called
      * through [scriptCall].
      * @param description what to call the step, from what was evaluated.
@@ -350,7 +361,8 @@ internal class StepExecutor(
         optional: (T) -> Boolean,
         body: suspend (stepId: Int, T) -> Ended,
     ): StepOutcome {
-        val evaluated = unlessItThrows(command, { Evaluated.Bad(it) }) { scriptCall(evaluate) }
+        val evaluated = unlessItThrows("`${command.name}`", { Evaluated.Bad(it) }) { scriptCall(evaluate) }
+        if (cancelled) return StepOutcome.Failed(cancelledByCaller())
         val stepId = nextStepId++
         val ended = when (evaluated) {
             is Evaluated.Bad -> {
@@ -359,8 +371,9 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                val ended = unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
-                Ended(applyOptional(ended.outcome, optional(evaluated.value)), ended.evidence, ended.console)
+                val ended = unlessItThrows("`${command.name}`", { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
+                val outcome = if (cancelled) StepOutcome.Failed(cancelledByCaller()) else applyOptional(ended.outcome, optional(evaluated.value))
+                Ended(outcome, ended.evidence, ended.console)
             }
         }
         events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console + ended.console)
@@ -381,24 +394,34 @@ internal class StepExecutor(
     }
 
     /**
-     * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. The caller's
-     * cancel is not a failure of the step and is thrown on.
+     * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. Nothing is
+     * thrown on.
+     *
+     * A cancellation is thrown for more than one reason, and is told apart by what was cancelled. When what is
+     * executing here has been cancelled, [work] was cut off: by the cap of the `onFlowComplete` it is in, or by
+     * the caller, and then whoever asked says so in place of this failure. A cancellation thrown while nothing
+     * here was cancelled is [work]'s own, such as a timeout inside a device call, and is an unexpected throw.
+     *
+     * @param doing what [work] is, for the failure's message.
      */
-    private suspend fun <T> unlessItThrows(command: FlowCommand, failed: (InternalError) -> T, work: suspend () -> T): T =
+    private suspend fun <T> unlessItThrows(doing: String, failed: (InternalError) -> T, work: suspend () -> T): T =
         @Suppress("TooGenericExceptionCaught") // Anything a step throws is the step's failure.
         try {
             work()
         } catch (thrown: Exception) {
-            if (thrown is CancellationException && cancelled) throw thrown
-            failed(unexpected(command, thrown))
+            val cutOff = thrown is CancellationException && !currentCoroutineContext().isActive
+            failed(
+                if (cutOff) {
+                    InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "$doing was cut off before it ended")
+                } else {
+                    InternalError(
+                        code = FailureCodes.INTERNAL_ERROR,
+                        message = "Maestro failed in $doing in a way it did not expect: $thrown",
+                        detail = thrown.stackTraceToString(),
+                    )
+                },
+            )
         }
-
-    private fun unexpected(command: FlowCommand, thrown: Exception): InternalError =
-        InternalError(
-            code = FailureCodes.INTERNAL_ERROR,
-            message = "Maestro failed in `${command.name}` in a way it did not expect: $thrown",
-            detail = thrown.stackTraceToString(),
-        )
 
     /** What came of asking whether a condition holds. */
     private sealed interface Asked {

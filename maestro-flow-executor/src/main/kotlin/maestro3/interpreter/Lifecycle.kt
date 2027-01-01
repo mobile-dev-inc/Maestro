@@ -2,9 +2,8 @@
 
 package maestro.flowexecutor.maestro3.interpreter
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
@@ -13,6 +12,7 @@ import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.Failure
+import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
@@ -31,7 +31,7 @@ import maestro.flowexecutor.maestro3.commands.flowName
  * after them. Whoever built the ports ends the execution: it closes the script engine, finishes the artifacts
  * and sends `FlowFinished`.
  *
- * Not built yet: a cancel.
+ * It throws for a throw where no step is open, such as one while the starting scope is built.
  */
 internal class Interpreter(
     private val device: StepDevice,
@@ -53,13 +53,18 @@ internal class Interpreter(
      *
      * Each of the two is cut off at its cap, which is a failure that comes after those of the steps.
      *
+     * A cancel by the caller ends the steps and nothing after them: what was left open is still stopped and the
+     * app is still asked about, each inside its cap.
+     *
      * @param baseEnv the variables the executor sets.
-     * @return the flow's failure, or null when nothing failed.
+     * @param executionJob the job of the execution. The caller has cancelled when it is cancelled, and only then.
+     * @return the flow's failure, or null when nothing failed. Whether the caller cancelled is not in it: whoever
+     * ends the execution asks [executionJob].
      */
-    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>): Failure? {
+    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>, executionJob: Job): Failure? {
         val flow = loaded.flow
         val scope = scriptCall { startingScope(flow, options, baseEnv, evaluator) }
-        val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, currentCoroutineContext().job, caps)
+        val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, executionJob, caps)
         val ofSteps = when (scope) {
             is Evaluated.Bad -> scope.failure
             is Evaluated.Ok -> {
@@ -80,6 +85,9 @@ internal class Interpreter(
     }
 }
 
+/** The failure of a step that was open when the caller cancelled, and of an execution the caller cancelled. */
+internal fun cancelledByCaller(): Cancelled = Cancelled(FailureCodes.CANCELLED, "The caller cancelled the execution")
+
 /** What the check for a crash came to, when it was not cut off. */
 private class CrashCheck(val found: AppCrashed?)
 
@@ -91,8 +99,11 @@ internal suspend fun <T : Any> capped(capMs: Long, stage: suspend () -> T): T? =
     withContext(NonCancellable) { withTimeoutOrNull(capMs) { stage() } }
 
 /** The failure a stage cut off at its cap is, or null when [done] says it ended by itself. */
-internal fun cutOffUnless(done: Any?, stage: String, capMs: Long): InternalError? =
-    if (done == null) InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "$stage was cut off at its cap of $capMs ms") else null
+internal fun cutOffUnless(done: Any?, stage: String, capMs: Long): InternalError? = if (done == null) cutOff(stage, capMs) else null
+
+/** The failure of a stage that was still going at its cap and was cut off there. */
+internal fun cutOff(stage: String, capMs: Long): InternalError =
+    InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "$stage was cut off at its cap of $capMs ms")
 
 /** The verdict [failure] decides, by the contract's table. No failure is a pass. */
 internal fun verdictOf(failure: Failure?): Verdict = when (failure) {
