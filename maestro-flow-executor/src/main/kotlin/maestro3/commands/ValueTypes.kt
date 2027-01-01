@@ -71,10 +71,10 @@ internal object NonBlankTextType : ValueType<String>("text that is not blank") {
     }
 }
 
-/** A whole number, 0 or more. */
+/** A whole number, from 0 to the largest an `Int` holds. A larger one is refused, not cut down to fit. */
 internal object WholeNumberType : ValueType<Int>("a whole number") {
     override fun from(value: ScriptValue): Parsed<Int> = when (val whole = wholeNumber(value)) {
-        is Parsed.Ok -> Parsed.Ok(whole.value.toInt())
+        is Parsed.Ok -> if (whole.value > Int.MAX_VALUE) Parsed.Bad("it is more than ${Int.MAX_VALUE}") else Parsed.Ok(whole.value.toInt())
         is Parsed.Bad -> whole
     }
 }
