@@ -1455,18 +1455,37 @@ class LoadTest {
     }
 
     /**
-     * A script is one only where its braces close. The braces are counted as written, so one inside a JavaScript
-     * string counts too: `${"}"}` ends at the brace in the string, and `${"{"}` never ends and is text.
+     * A script ends at the brace that closes it. The braces it opens itself are counted, and a brace inside a
+     * JavaScript string is not one: the string is read to its end, escapes included, and a `${` inside a
+     * template literal opens code of its own. Each script is the whole value of a `timeout`, which loads only
+     * when the script is read as one.
      */
     @Test
-    fun `a script ends at the brace that closes it, counting the braces it opens itself`() {
-        val whole = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${ {a: 1}.a }'}"
-        val endsInTheString = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${\"}\"}'}"
-        val neverEnds = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${\"{\"}'}"
+    fun `a script ends at the brace that closes it, and a brace inside a JavaScript string does not count`() {
+        val timeout = { script: String -> "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${${script.replace("'", "''")}}'}" }
+        val oneScript = listOf(
+            " {a: 1}.a ",
+            "\"}\"",
+            "\"{\"",
+            "'}'",
+            "'{'",
+            "`}`",
+            "`{`",
+            "s.replace(\"{\", \"\")",
+            "\"\\\"}\"",
+            "'\\'{'",
+            "`\\`}`",
+            "\"\\\\\"",
+            "`a\${ {b: \"}\"}.b }c}`",
+            "`\${`\${\"}\"}{`}}`",
+        )
 
-        assertThat(load(whole)).isEmpty()
-        assertSays(theOnly(load(endsInTheString)).message, "the whole value")
-        assertThat(theOnly(load(neverEnds)).code).isEqualTo(VALUE_INVALID)
+        val problems = { script: String -> load(timeout(script)).map { it.message } }
+        val notOneScript = oneScript.associateWith(problems).filterValues { it.isNotEmpty() }
+
+        assertThat(notOneScript).isEmpty()
+        assertSays(theOnly(load(timeout("\"}\"}"))).message, "the whole value")
+        assertThat(theOnly(load(timeout("\"}"))).code).isEqualTo(VALUE_INVALID)
     }
 
     @Test
