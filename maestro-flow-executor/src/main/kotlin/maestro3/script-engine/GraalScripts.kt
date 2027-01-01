@@ -19,6 +19,7 @@ import org.graalvm.polyglot.proxy.ProxyExecutable
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.TimeoutException
 
 /**
  * The script port over GraalJS, sandboxed: a script reaches nothing of the host but the API it is given.
@@ -61,16 +62,27 @@ internal class GraalScripts(
     override fun run(script: String, scope: ScriptScope): ScriptOutcome = call(script, scope)
 
     /**
-     * It returns when the script has ended. A stop that comes after a call has begun and before the engine is
-     * executing its script is kept for that call, which ends as soon as it gets there. A stop when no call has
-     * begun does nothing.
+     * It returns when the script has ended, or after [STOP_LIMIT] when the script is somewhere a stop cannot reach,
+     * such as a read function that does not return. That script is still told to stop: its evaluation ends as
+     * stopped whenever it comes back.
+     *
+     * A stop that comes after a call has begun and before the engine is executing its script is kept for that
+     * call, which ends as soon as it gets there. A stop when no call has begun does nothing.
      */
     override fun stop() = synchronized(calls) {
         if (!calls.executing) return
         calls.stopAsked = true
         http.cancel()
         // A script the engine has not entered yet is not waited for: the call sees that a stop was asked for.
-        if (started.isInitialized()) started.value.context.interrupt(Duration.ZERO)
+        if (started.isInitialized()) interrupt(started.value.context)
+    }
+
+    private fun interrupt(context: Context) {
+        try {
+            context.interrupt(STOP_LIMIT)
+        } catch (ignored: TimeoutException) {
+            // The script did not end within the limit. Nothing more can be done to it from here.
+        }
     }
 
     /** A script that is still executing is ended. */
@@ -242,6 +254,9 @@ internal class GraalScripts(
 
     private companion object {
         const val JS = "js"
+
+        /** How long a stop waits for the script to end. */
+        val STOP_LIMIT: Duration = Duration.ofSeconds(2)
 
         /**
          * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
