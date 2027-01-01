@@ -42,6 +42,7 @@ internal class GraalScripts(
 
     /** What `console.log` printed during the call that is executing. */
     private val printed = ByteArrayOutputStream()
+    private val http = lazy { ScriptHttp(proxy) }
     private val started = lazy { start() }
 
     override fun syntaxError(source: String): String? = null
@@ -63,6 +64,7 @@ internal class GraalScripts(
         return try {
             // A variable with the name of something the engine gives would take that thing away, so it is left out.
             scope.env.filterKeys { it !in js.given }.forEach { (name, value) -> globals.putMember(name, value) }
+            globals.putMember("http", JsApi(http.value))
             ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
         } catch (thrown: PolyglotException) {
             ScriptOutcome.Threw(failureOf(thrown), console())
