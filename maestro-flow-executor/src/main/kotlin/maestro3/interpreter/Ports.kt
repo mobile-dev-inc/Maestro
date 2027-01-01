@@ -15,7 +15,10 @@ internal interface StepDevice {
     /** The device's platform, or null when whoever connected the device did not say. */
     val platform: DevicePlatform?
 
-    /** Does one step on the device. A failure is part of what comes back and is never thrown. */
+    /**
+     * Does one step on the device. A failure device-core is known to give is part of what comes back and is not
+     * thrown. A throw nobody expected is not caught here: it comes out as thrown.
+     */
     suspend fun perform(step: DeviceStep): Performed
 
     /** Takes what is on screen now. It never throws: a part that could not be taken is null. */
