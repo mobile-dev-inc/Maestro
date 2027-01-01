@@ -109,6 +109,10 @@ internal class ScriptHttp(proxy: URI?) {
  */
 internal class ScriptRequests(private val client: () -> OkHttpClient) {
 
+    /** The address of a request for a message: without its query, which may hold a token, and its fragment. */
+    private val ScriptHttpRequest.address: String
+        get() = url.substringBefore('?').substringBefore('#')
+
     /** The request that has been sent and whose response is not all here yet. */
     @Volatile
     private var waiting: Call? = null
@@ -137,7 +141,7 @@ internal class ScriptRequests(private val client: () -> OkHttpClient) {
                 )
             }
         } catch (noResponse: IOException) {
-            val message = "${request.method} ${request.url} got no response: ${noResponse.message}"
+            val message = "${request.method} ${request.address} got no response: ${noResponse.message}"
             throw ScriptApiFailure(ScriptFailed(FailureCodes.SCRIPT_HTTP_UNREACHABLE, message))
         } finally {
             waiting = null
@@ -170,7 +174,7 @@ internal class ScriptRequests(private val client: () -> OkHttpClient) {
     }
 
     private fun cannotBeSent(request: ScriptHttpRequest, refused: RuntimeException) = ScriptApiFailure(
-        ScriptFailed(FailureCodes.SCRIPT_THREW, "${request.method} ${request.url} cannot be sent: ${refused.message}"),
+        ScriptFailed(FailureCodes.SCRIPT_THREW, "${request.method} ${request.address} cannot be sent: ${refused.message}"),
     )
 
     private fun multipart(form: Map<String, FormField>): MultipartBody {
