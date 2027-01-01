@@ -1261,6 +1261,24 @@ class LoadTest {
         assertThat(problem.line).isEqualTo(3)
     }
 
+    /**
+     * A command inside another is three levels: the command's map, its keys' map and the list of commands. The
+     * list of a flow's commands is one, and a tap on a point is three, so 32 commands inside each other round
+     * one are exactly 100 lists and maps.
+     */
+    @Test
+    fun `a file 100 lists and maps deep loads, and one level deeper does not`() {
+        fun repeats(deep: Int, innermost: String): String =
+            if (deep == 0) innermost else "{repeat: {times: 1, commands: [${repeats(deep - 1, innermost)}]}}"
+        val atTheLimit = repeats(deep = 32, innermost = "{tapOn: {point: [\"50%\", \"50%\"]}}")
+        val oneDeeper = repeats(deep = 33, innermost = "{tapOn: A}")
+
+        assertThat(load("appId: com.example\n---\n- $atTheLimit").map { it.message }).isEmpty()
+        val problem = theOnly(load("appId: com.example\n---\n- $oneDeeper"))
+
+        assertThat(problem.line).isEqualTo(3)
+    }
+
     @Test
     fun `an explicit YAML tag gives the value it says, and one that cannot be honoured is a problem that names it`() {
         val honoured = listOf(
