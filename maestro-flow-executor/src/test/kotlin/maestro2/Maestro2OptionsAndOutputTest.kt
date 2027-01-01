@@ -344,6 +344,23 @@ class Maestro2OptionsAndOutputTest {
     }
 
     @Test
+    fun `a flow file that is a link to somewhere outside the workspace root is told where it really is`() {
+        val outside = Files.createDirectories(tempDir.resolve("outside"))
+        val file = Files.writeString(outside.resolve("flow.yaml"), "appId: ${FakeDevices.APP_ID}\n---\n- back\n")
+        val link = Files.createSymbolicLink(workspace.root.resolve("linked.yaml"), file)
+
+        val throughLink =
+            assertThrows<InvalidFlowException> { Executions.executor().readFlow(FlowFile(link, workspace.root)) }
+        val direct =
+            assertThrows<InvalidFlowException> { Executions.executor().readFlow(FlowFile(file, workspace.root)) }
+
+        assertThat(throughLink.diagnostics.single().message)
+            .isEqualTo("The flow file $link is really at ${file.toRealPath()}, which is outside the workspace root ${workspace.root}")
+        assertThat(direct.diagnostics.single().message)
+            .isEqualTo("The flow file is outside the workspace root ${workspace.root}: $file")
+    }
+
+    @Test
     fun `a script's HTTP request goes through the proxy option`(proxy: WireMockRuntimeInfo) {
         proxy.wireMock.register(get(urlPathEqualTo("/greeting")).willReturn(aResponse().withBody("from the proxy")))
         val flow = workspace.flow(

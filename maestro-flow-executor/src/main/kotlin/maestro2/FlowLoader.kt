@@ -86,13 +86,27 @@ internal object FlowLoader {
         try {
             scope.resolve(path.parent ?: path, path.toString())
         } catch (expectedOutside: PathOutsideScope) {
-            throw invalid(
-                "flow-path-outside-workspace",
-                "The flow file is outside the workspace root ${flowFile.workspaceRoot}: ${expectedOutside.path}",
-                path,
-            )
+            throw invalid("flow-path-outside-workspace", outsideRoot(path, flowFile.workspaceRoot), path)
         }
         return scope
+    }
+
+    /**
+     * Says that a flow file is outside the root. A file whose path is written inside the root is only outside
+     * it because a link on the way leads out, so the message says where the file really is.
+     */
+    private fun outsideRoot(path: Path, root: Path): String {
+        val writtenInsideRoot = path.startsWith(root.toAbsolutePath().normalize())
+        val real = try {
+            path.toRealPath()
+        } catch (expectedUnreadable: IOException) {
+            path
+        }
+        return if (writtenInsideRoot && real != path) {
+            "The flow file $path is really at $real, which is outside the workspace root $root"
+        } else {
+            "The flow file is outside the workspace root $root: $path"
+        }
     }
 
     /**
