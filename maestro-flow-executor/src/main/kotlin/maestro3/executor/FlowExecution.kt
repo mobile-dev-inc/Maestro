@@ -6,7 +6,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
-import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
@@ -22,11 +21,12 @@ import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.Caps
 import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.interpreter.Events
+import maestro.flowexecutor.maestro3.interpreter.Failures
 import maestro.flowexecutor.maestro3.interpreter.Interpreter
 import maestro.flowexecutor.maestro3.interpreter.StepDevice
-import maestro.flowexecutor.maestro3.interpreter.cancelledByCaller
 import maestro.flowexecutor.maestro3.interpreter.capped
 import maestro.flowexecutor.maestro3.interpreter.cutOffUnless
+import maestro.flowexecutor.maestro3.interpreter.decidingFailure
 import maestro.flowexecutor.maestro3.interpreter.verdictOf
 import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
@@ -109,7 +109,8 @@ internal class FlowExecution(
      * failure, an `InternalError`, and the rest of the ending follows it.
      *
      * The caller has cancelled when the job this is called in is cancelled, and that is asked once, when the
-     * script engine has been closed. The execution then ends `Cancelled` whatever else failed, and once
+     * script engine has been closed. The execution then ends `Cancelled` whatever else failed, which the one
+     * function that orders the failures decides, as it does for every other ending. Once
      * `FlowFinished` has been sent the caller's cancellation is thrown on. A cancel that lands later than that
      * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
      *
@@ -120,19 +121,20 @@ internal class FlowExecution(
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
         val job = currentCoroutineContext().job
-        val executed = unlessItThrows("executing the flow") { executed(ports, caps, job) }
-        val closed = unlessItThrows("closing the script engine") {
+        val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
+        val closed = unlessItThrows("closing the script engine", { it }) {
             val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
         val cancelled = job.isCancelled
-        val result = ended(if (cancelled) cancelledByCaller() else executed ?: closed, ports.artifacts, caps)
+        val result = ended(cancelled, executed.then(closed), ports.artifacts, caps)
         if (cancelled) job.ensureActive()
         return result
     }
 
-    /** The failure the execution ended with, if any: an option that cannot be used, and else what the flow came to. */
-    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? = refusedOption() ?: loadedAndExecuted(ports, caps, job)
+    /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failures =
+        refusedOption()?.let { Failures(ofFlow = it) } ?: loadedAndExecuted(ports, caps, job)
 
     /**
      * What is wrong with the options the caller gave, or null when the flow can be executed with them: an option
@@ -149,19 +151,21 @@ internal class FlowExecution(
     }
 
     /**
-     * The flow, loaded and executed through [ports], and the failure it ended with, if any.
+     * The flow, loaded and executed through [ports], and what failed in it.
      *
      * @param job the job of the execution: the caller has cancelled when it is cancelled.
      */
-    private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job): Failure? =
+    private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job): Failures =
         when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)
-            is LoadResult.Invalid -> FlowInvalid(
-                code = FailureCodes.FLOW_INVALID,
-                message = "The flow does not load",
-                detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
-                diagnostics = loaded.diagnostics,
+            is LoadResult.Invalid -> Failures(
+                ofFlow = FlowInvalid(
+                    code = FailureCodes.FLOW_INVALID,
+                    message = "The flow does not load",
+                    detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
+                    diagnostics = loaded.diagnostics,
+                ),
             )
         }
 
@@ -172,35 +176,39 @@ internal class FlowExecution(
      * Finishing is cut off at its cap, and it may throw. The manifest is written all the same, by this
      * execution's own writer, with what was collected by then.
      *
-     * @param failure what failed before this, which what fails here does not replace.
+     * @param cancelled whether the caller cancelled the execution.
+     * @param failed what failed before this. What fails here comes after it, and replaces none of it.
      */
-    private suspend fun ended(failure: Failure?, artifacts: ArtifactSink, caps: Caps): FlowExecutionResult {
+    private suspend fun ended(cancelled: Boolean, failed: Failures, artifacts: ArtifactSink, caps: Caps): FlowExecutionResult {
         var finished: ArtifactManifest? = null
-        val notFinished = unlessItThrows("finishing the artifacts") {
+        val notFinished = unlessItThrows("finishing the artifacts", { it }) {
             finished = capped(caps.finishArtifactsMs) { artifacts.finish() }
             cutOffUnless(finished, "Finishing the artifacts", caps.finishArtifactsMs)
         }
-        val deciding = failure ?: notFinished
+        val deciding = decidingFailure(cancelled, failed.then(notFinished))
         val result = FlowExecutionResult(verdictOf(deciding), deciding, finished ?: writer.writeManifestOnly())
         events.flowFinished(result)
         return result
     }
 
     /**
-     * The failure [work] ended with, or the `InternalError` that anything it throws is. No step is open where
-     * this is used, so there is no step to fail: this is what keeps a throw there from coming out of [execute].
+     * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. No step is
+     * open where this is used, so there is no step to fail: this is what keeps a throw there from coming out of
+     * [execute].
      *
      * @param doing what [work] does, for the failure's message.
      */
-    private suspend fun unlessItThrows(doing: String, work: suspend () -> Failure?): Failure? =
+    private suspend fun <T> unlessItThrows(doing: String, failed: (InternalError) -> T, work: suspend () -> T): T =
         @Suppress("TooGenericExceptionCaught") // Whatever is thrown where no step is open is this execution's failure.
         try {
             work()
         } catch (thrown: Exception) {
-            InternalError(
-                code = FailureCodes.INTERNAL_ERROR,
-                message = "Maestro failed while $doing, in a way it did not expect: $thrown",
-                detail = thrown.stackTraceToString(),
+            failed(
+                InternalError(
+                    code = FailureCodes.INTERNAL_ERROR,
+                    message = "Maestro failed while $doing, in a way it did not expect: $thrown",
+                    detail = thrown.stackTraceToString(),
+                ),
             )
         }
 

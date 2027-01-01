@@ -421,7 +421,7 @@ internal class StepExecutor(
 
     /**
      * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. Nothing is
-     * thrown on.
+     * thrown on. It is for a step, and for a stage where no step is open.
      *
      * A cancellation is thrown for more than one reason, and is told apart by what was cancelled. When what is
      * executing here has been cancelled, [work] was cut off: by the cap of the `onFlowComplete` it is in, or by
@@ -430,8 +430,8 @@ internal class StepExecutor(
      *
      * @param doing what [work] is, for the failure's message.
      */
-    private suspend fun <T> unlessItThrows(doing: String, failed: (InternalError) -> T, work: suspend () -> T): T =
-        @Suppress("TooGenericExceptionCaught") // Anything a step throws is the step's failure.
+    suspend fun <T> unlessItThrows(doing: String, failed: (InternalError) -> T, work: suspend () -> T): T =
+        @Suppress("TooGenericExceptionCaught") // Anything a step or a stage throws is its failure.
         try {
             work()
         } catch (thrown: Exception) {
