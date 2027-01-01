@@ -39,8 +39,11 @@ import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_BLOCK
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_STILL_VISIBLE
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCREEN_UNREADABLE
+import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
+import maestro.flowexecutor.maestro3.commands.TapAtPointStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.commands.point
 import maestro.flowexecutor.maestro3.commands.selector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -153,6 +156,23 @@ class OutcomeMappingTest {
 
         device.tapAnswers = { throw IOException("the connection to the device was lost") }
         assertFailure(TAP, DeviceUnavailable::class, DEVICE_UNAVAILABLE)
+    }
+
+    /**
+     * Only a launch that failed says something of the app. From any other step, a screenshot step included, the
+     * device did not do what it was asked.
+     */
+    @Test
+    fun `an operation that failed in any step but a launch is DeviceUnavailable`() {
+        val failed = DeviceEnvError.OperationFailed("an operation", NO_DIAGNOSTIC, "the device did not do it")
+        device.tapAnswers = { throw failed }
+        device.pointTapAnswers = { throw failed }
+        device.waitAnswers = { throw failed }
+        device.typeAnswers = { throw failed }
+        device.screenshotAnswers = { throw failed }
+
+        listOf(TAP, TapAtPointStep(point(xPercent = 50.0, yPercent = 25.0)), SEE, GONE, InputTextStep("hello"), TakeScreenshotStep("home"))
+            .forEach { assertFailure(it, DeviceUnavailable::class, DEVICE_UNAVAILABLE) }
     }
 
     /** Wherever the transport fails, the device is the problem: a tap, a wait and typing, as well as a launch. */

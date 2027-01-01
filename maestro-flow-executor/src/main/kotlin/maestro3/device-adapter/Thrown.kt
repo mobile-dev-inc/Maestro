@@ -10,9 +10,15 @@ import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.DeviceStep
+import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
+import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
+import maestro.flowexecutor.maestro3.commands.TapAtPointStep
+import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.interpreter.Performed
 import java.io.IOException
 import maestro.flowexecutor.contract.AppCrashed as CrashFailure
@@ -48,13 +54,17 @@ private fun environmentFailure(error: DeviceEnvError, during: DeviceStep): Failu
         is DeviceEnvError.UnsupportedOnTarget -> FlowInvalid(Maestro3FailureCodes.COMMAND_UNSUPPORTED, messageOf(error))
         is DeviceEnvError.TransportFailure ->
             DeviceUnavailable(Maestro3FailureCodes.DEVICE_TRANSPORT_FAILED, messageOf(error))
-        is DeviceEnvError.OperationFailed ->
-            if (during is LaunchAppStep) {
-                // As in 2.x, so that a wrong app id is not retried as infrastructure.
-                ExpectationFailed(Maestro3FailureCodes.APP_LAUNCH_FAILED, messageOf(error))
-            } else {
-                DeviceUnavailable(FailureCodes.DEVICE_UNAVAILABLE, messageOf(error))
-            }
+        is DeviceEnvError.OperationFailed -> operationFailure(error, during)
+    }
+
+/** What an operation that failed is. Every step is listed, so a new one has to say which of the two it is. */
+private fun operationFailure(error: DeviceEnvError.OperationFailed, during: DeviceStep): Failure =
+    when (during) {
+        // As in 2.x, so that a wrong app id is not retried as infrastructure.
+        is LaunchAppStep -> ExpectationFailed(Maestro3FailureCodes.APP_LAUNCH_FAILED, messageOf(error))
+        is TapOnStep, is TapAtPointStep, is InputTextStep, is TakeScreenshotStep, is AssertVisibleStep,
+        is AssertNotVisibleStep,
+        -> DeviceUnavailable(FailureCodes.DEVICE_UNAVAILABLE, messageOf(error))
     }
 
 private fun messageOf(thrown: Throwable): String = thrown.message ?: thrown.javaClass.simpleName
