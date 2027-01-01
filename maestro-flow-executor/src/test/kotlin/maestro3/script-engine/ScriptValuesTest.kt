@@ -291,6 +291,14 @@ class ScriptValuesTest {
         }
     }
 
+    /** A number in a field is a double. A BigInt that no double holds exactly is not rounded into one. */
+    @Test
+    fun `a whole number too large for a number is not read as one`() = inAnEngine { scripts ->
+        val outcome = scripts.evaluate("2n ** 80n + 1n", scope())
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Other("a whole number too large to be read exactly")))
+    }
+
     @Test
     fun `what a script printed before it threw comes back with the failure`() = inAnEngine { scripts ->
         val outcome = scripts.run("""console.log("before"); throw new Error("after")""", scope())
