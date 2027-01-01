@@ -136,6 +136,20 @@ class HttpApiTest {
         assertThat(request?.body?.readUtf8()).contains("what the read function gave")
     }
 
+    @Test
+    fun `a text field beside a file field is sent`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+        val scripts = GraalScripts(proxy = null, platform = null) { _, _ -> "what the file holds".toByteArray() }
+        val script = """http.post(URL, {multipartForm: {note: "a note", data: {filePath: "data.txt"}}}).status"""
+
+        val outcome = scripts.use { it.evaluate(script, scope(server.url(PATH).toString())) }
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        val sent = taken(server)?.body?.readUtf8()
+        assertThat(part(sent, "note")).endsWith("\r\n\r\na note")
+        assertThat(part(sent, "data")).endsWith("\r\n\r\nwhat the file holds")
+    }
+
     /**
      * An engine that sent nothing at all would pass this, so the same engine first uploads a file the read
      * function gives. The refused upload then fails the script and no second request arrives.
@@ -173,6 +187,9 @@ class HttpApiTest {
 
     /** The next request [server] received, or null when none arrives in a second. */
     private fun taken(server: MockWebServer): RecordedRequest? = server.takeRequest(1, TimeUnit.SECONDS)
+
+    /** The part of the multipart [body] for the field [name], its headers and then what it holds, or null for none. */
+    private fun part(body: String?, name: String): String? = body?.split("\r\n--")?.firstOrNull { "name=\"$name\"" in it }
 
     private fun withServer(use: (MockWebServer) -> Unit) = MockWebServer().use(use)
 
