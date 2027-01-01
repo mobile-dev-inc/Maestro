@@ -23,7 +23,9 @@ class Maestro2Harness : ConformanceHarness<Maestro> {
 
     /**
      * Every device can wait until cancelled, and does so only when a flow opens
-     * [FakeDevices.LINK_THAT_NEVER_OPENS]. So the harness need not know which scenario a device is for.
+     * [FakeDevices.LINK_THAT_NEVER_OPENS]. Every device also shows [FakeDevices.TEXT_THAT_APPEARS_LATER] only
+     * after a first failure, which only the retry's flow looks for. So the harness need not know which
+     * scenario a device is for.
      */
     override fun device(): Maestro = FakeDevices.device()
 
@@ -99,6 +101,40 @@ class Maestro2Harness : ConformanceHarness<Maestro> {
             appId: ${FakeDevices.APP_ID}
             ---
             - openLink: ${FakeDevices.LINK_THAT_NEVER_OPENS}
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+        ConformanceScenario.CarriesOnAfterAFailure -> single(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            - assertVisible:
+                text: Not on the screen
+                optional: true
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+        // The text is not on the screen at the first attempt and is there at the second: see the fake device.
+        ConformanceScenario.RetryPassesAtSecondAttempt -> single(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - retry:
+                maxRetries: 1
+                commands:
+                  - assertVisible: ${FakeDevices.TEXT_THAT_APPEARS_LATER}
+            """,
+        )
+        ConformanceScenario.FailsInsideACommand -> single(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            - repeat:
+                times: 1
+                commands:
+                  - assertVisible: Not on the screen
             - assertVisible: ${FakeDevices.VISIBLE_TEXT}
             """,
         )
