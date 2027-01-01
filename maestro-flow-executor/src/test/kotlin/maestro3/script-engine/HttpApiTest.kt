@@ -223,6 +223,29 @@ class HttpApiTest {
     }
 
     /**
+     * A failure's message goes into events and logs, and a query is where an address holds a token. In turn: a
+     * request that got no response, and one that cannot be sent.
+     */
+    @Test
+    fun `the failure of a request does not repeat the query of its address`() {
+        val closed = MockWebServer().let { server ->
+            server.start()
+            server.url(PATH).toString().also { server.shutdown() }
+        }
+
+        val outcomes = newEngine().use { scripts ->
+            listOf("http.get(URL).status", "http.post(URL).status").map { scripts.evaluate(it, scope("$closed?token=secret")) }
+        }
+
+        outcomes.forEach { outcome ->
+            assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+            val message = (outcome as ScriptOutcome.Threw).failure.message
+            assertThat(message).contains(PATH)
+            assertThat(message).doesNotContain("secret")
+        }
+    }
+
+    /**
      * The address the script asks for is one no server has, so the answer can only have come from the proxy,
      * which is a second server on this machine. A proxy is asked for the whole address, not the path alone.
      */
