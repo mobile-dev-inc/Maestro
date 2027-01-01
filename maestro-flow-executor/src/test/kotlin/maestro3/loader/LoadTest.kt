@@ -1415,6 +1415,24 @@ class LoadTest {
         }
     }
 
+    @Test
+    fun `a list where a command or an element takes none says so`() {
+        val lists = mapOf(
+            "- inputText: [a]" to "inputText",
+            "- assertVisible: [\"50%\", \"50%\"]" to "assertVisible",
+            "- runFlow: {when: {visible: [a, b]}, commands: [{tapOn: A}]}" to "visible",
+        )
+
+        assertThat(load("appId: com.example\n---\n- tapOn: [\"50%\", \"50%\"]")).isEmpty()
+        lists.forEach { (written, owner) ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertSays(problem.message, owner)
+            assertSays(problem.message, "not a list")
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
     /**
      * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
      * that are not text.
