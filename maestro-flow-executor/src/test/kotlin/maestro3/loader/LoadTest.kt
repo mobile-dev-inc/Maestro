@@ -11,12 +11,24 @@ import maestro.flowexecutor.maestro3.behavior.execute
 import maestro.flowexecutor.maestro3.behavior.inWorkspace
 import maestro.flowexecutor.maestro3.behavior.load
 import maestro.flowexecutor.maestro3.behavior.read
+import maestro.flowexecutor.maestro3.commands.ElementOrPoint
+import maestro.flowexecutor.maestro3.commands.Flow
+import maestro.flowexecutor.maestro3.commands.InputTextCommand
+import maestro.flowexecutor.maestro3.commands.LaunchAppCommand
+import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_UNKNOWN
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.KEY_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_ID_MISSING
+import maestro.flowexecutor.maestro3.commands.ScriptSyntax
+import maestro.flowexecutor.maestro3.commands.TapOnCommand
+import maestro.flowexecutor.maestro3.commands.TextTemplate
+import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
+import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.fail
+import java.nio.file.Files
 
 /**
  * What the loader says about a flow that does not load, and which flows do load. YAML text in, diagnostics out.
@@ -828,6 +840,439 @@ class LoadTest {
         assertThat(problem.line).isIn(3..5)
     }
 
+    @Test
+    fun `a text field takes a number or a boolean as it is written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: 007
+            - inputText: 1.50
+            - inputText: true
+            - inputText: 1e3
+            - launchApp: 1.50
+        """
+
+        val commands = loaded(flow).commands
+
+        assertThat(commands.filterIsInstance<InputTextCommand>().map { it.text })
+            .containsExactly(Literal("007"), Literal("1.50"), Literal("true"), Literal("1e3"))
+            .inOrder()
+        assertThat(commands.filterIsInstance<LaunchAppCommand>().map { it.appId }).containsExactly(Literal("1.50"))
+    }
+
+    @Test
+    fun `launchApp with no value is the app the flow tests`() {
+        val flow = """
+            appId: com.example
+            ---
+            - launchApp: com.other
+            - launchApp
+            - launchApp:
+        """
+
+        val apps = loaded(flow).commands.map { (it as LaunchAppCommand).appId }
+
+        assertThat(apps).containsExactly(Literal("com.other"), null, null).inOrder()
+    }
+
+    @Test
+    fun `a script sits anywhere in text that must not be blank`() {
+        val flow = """
+            appId: com.${'$'}{X}
+            ---
+            - launchApp: com.${'$'}{X}
+            - launchApp:
+                appId: com.${'$'}{X}
+        """
+
+        val read = loaded(flow)
+
+        val apps = listOf(read.header.appId) + read.commands.map { (it as LaunchAppCommand).appId }
+        assertThat(apps.map { (it as? TextTemplate)?.parts }).containsExactly(
+            listOf(Part.Text("com."), Part.Code("X")),
+            listOf(Part.Text("com."), Part.Code("X")),
+            listOf(Part.Text("com."), Part.Code("X")),
+        )
+    }
+
+    @Test
+    fun `a key written twice in one map is a problem at the second one`() {
+        val underACommand = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                timeout: 100
+                text: B
+        """
+        val inTheHeader = """
+            appId: com.example
+            name: One
+            name: Two
+            ---
+            - tapOn: A
+        """
+        val inEnv = """
+            appId: com.example
+            env:
+              USER: a
+              USER: b
+            ---
+            - tapOn: A
+        """
+
+        assertThat(load(underACommand.replace("text: B", "id: B"))).isEmpty()
+        listOf(Triple(underACommand, "text", 6), Triple(inTheHeader, "name", 3), Triple(inEnv, "USER", 4)).forEach { (flow, key, line) ->
+            val problem = theOnly(load(flow))
+
+            assertSays(problem.message, key)
+            assertSays(problem.message, "twice")
+            assertThat(problem.line).isEqualTo(line)
+        }
+    }
+
+    @Test
+    fun `a quoted true or false is a boolean`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                optional: "true"
+                stable: "false"
+        """
+
+        val tap = loaded(flow).commands.single() as TapOnCommand
+
+        assertThat(tap.common.optional).isEqualTo(Literal(true))
+        assertThat((tap.target as ElementOrPoint.OnElement).element.stable).isEqualTo(Literal(false))
+    }
+
+    @Test
+    fun `a selector key beside a point says the two cannot be combined`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                point: ["50%", "50%"]
+                id: submit
+        """
+
+        val problem = theOnly(load(flow))
+
+        assertSays(problem.message, "id")
+        assertSays(problem.message, "point")
+        assertSays(problem.message, "cannot be combined")
+        assertThat(problem.line).isIn(3..5)
+    }
+
+    @Test
+    fun `a file that is not a list of commands, with a header or without, does not load`() {
+        val notAFlow = mapOf(
+            "a header alone" to "appId: com.example",
+            "one value" to "tapOn",
+            "nothing" to "",
+            "three documents" to "appId: com.example\n---\n- tapOn: A\n---\n- tapOn: B",
+            "a list for a header" to "- tapOn: A\n---\n- tapOn: B",
+        )
+
+        assertThat(load("appId: com.example\n---\n- tapOn: A")).isEmpty()
+        notAFlow.forEach { (what, flow) ->
+            val problem = theOnly(load(flow))
+
+            assertWithMessage(what).that(problem.line).isEqualTo(1)
+            assertSays(problem.message, "header")
+            assertSays(problem.message, "list of commands")
+        }
+    }
+
+    @Test
+    fun `a map key that is not one value does not load`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                ? [text, id]
+                : Login
+        """
+
+        val problem = theOnly(load(flow))
+
+        assertSays(problem.message, "key")
+        assertSays(problem.message, "one value")
+        assertThat(problem.line).isEqualTo(4)
+    }
+
+    @Test
+    fun `an anchor that contains itself does not load`() {
+        val used = """
+            appId: com.example
+            ---
+            - tapOn: &login
+                text: Login
+            - tapOn: *login
+        """
+        val insideItself = """
+            appId: com.example
+            ---
+            - tapOn: &login
+                text: Login
+                id: *login
+        """
+
+        assertThat(load(used)).isEmpty()
+        val problem = theOnly(load(insideItself))
+
+        assertSays(problem.message, "anchor")
+        assertSays(problem.message, "contain itself")
+        assertThat(problem.line).isEqualTo(3)
+    }
+
+    @Test
+    fun `a command with a required value missing says what it needs`() {
+        val needs = mapOf(
+            "- inputText" to listOf("inputText", "needs", "text"),
+            "- takeScreenshot" to listOf("takeScreenshot", "needs", "name"),
+            "- runScript" to listOf("runScript", "needs", "file"),
+            "- retry: {maxRetries: 1}" to listOf("retry", "needs", "commands"),
+            "- retry: {commands: [{tapOn: A}]}" to listOf("retry", "needs", "maxRetries"),
+            "- runFlow: {when: {}, commands: [{tapOn: A}]}" to listOf("when", "needs", "visible", "notVisible", "true"),
+        )
+
+        needs.forEach { (written, says) ->
+            val flow = """
+                appId: com.example
+                ---
+                $written
+            """
+
+            val problem = theOnly(load(flow))
+
+            says.forEach { assertSays(problem.message, it) }
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
+    @Test
+    fun `a header value of the wrong kind says what the key takes`() {
+        val takes = mapOf(
+            "tags: smoke" to "tags takes a list",
+            "env: production" to "env takes a map",
+            "onFlowStart: tapOn" to "onFlowStart takes a list of commands",
+            "onFlowComplete: {tapOn: A}" to "onFlowComplete takes a list of commands",
+        )
+
+        takes.forEach { (written, says) ->
+            val flow = """
+                appId: com.example
+                $written
+                ---
+                - tapOn: A
+            """
+
+            val problem = theOnly(load(flow))
+
+            assertSays(problem.message, says)
+            assertWithMessage(written).that(problem.line).isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `a script that is never closed is text`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: "costs ${'$'}{5"
+            - inputText: "${'$'}{A} and ${'$'}{B"
+        """
+
+        val texts = loaded(flow).commands.map { (it as InputTextCommand).text }
+
+        assertThat(texts.first()).isEqualTo(Literal("costs ${'$'}{5"))
+        assertThat((texts.last() as? TextTemplate)?.parts).containsExactly(Part.Code("A"), Part.Text(" and ${'$'}{B")).inOrder()
+    }
+
+    @Test
+    fun `a flow file that cannot be read does not load`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: Login
+        """
+
+        assertThat(load(flow)).isEmpty()
+        val problem = theOnly(loadWithout(mapOf("flow.yaml" to flow), unreadable = listOf("flow.yaml")))
+
+        assertSays(problem.message, "cannot be read")
+        assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
+    }
+
+    @Test
+    fun `everything else the syntax doc removes says it is removed, and what to use`() {
+        val removed = listOf(
+            Triple("- scroll", "scroll", "swipe"),
+            Triple("- scrollUntilVisible: {element: {text: A}}", "scrollUntilVisible", "swipeUntilVisible"),
+            Triple("- waitForAnimationToEnd", "waitForAnimationToEnd", "waits for its own element"),
+            Triple("- tapOn: {text: A, checked: true}", "checked", "not reliable across platforms"),
+            Triple("- tapOn: {text: A, focused: true}", "focused", "not reliable across platforms"),
+            Triple("- tapOn: {text: A, traits: button}", "traits", "removed"),
+            Triple("- tapOn: {text: A, width: 100}", "width", "pixel sizes depend on the device"),
+            Triple("- tapOn: {text: A, height: 100}", "height", "pixel sizes depend on the device"),
+            Triple("- tapOn: {text: A, tolerance: 10}", "tolerance", "pixel sizes depend on the device"),
+            Triple("- tapOn: {text: A, start: \"50%,80%\"}", "start", "use drag"),
+            Triple("- tapOn: {text: A, end: \"50%,20%\"}", "end", "use drag"),
+            Triple("- tapOn: {text: A, waitUntilVisible: true}", "waitUntilVisible", "waits for its element"),
+            Triple("- tapOn: {text: A, css: \".login\"}", "css", "removed"),
+            // A selector's keys are removed wherever a selector is written, not only under a tap.
+            Triple("- assertVisible: {text: A, checked: true}", "checked", "not reliable across platforms"),
+            Triple("- runFlow: {when: {visible: {text: A, focused: true}}, commands: [{tapOn: B}]}", "focused", "not reliable across platforms"),
+        )
+
+        removed.forEach { (written, name, says) ->
+            val flow = """
+                appId: com.example
+                ---
+                $written
+            """
+
+            val problem = theOnly(load(flow))
+
+            assertWithMessage(written).that(problem.code).isNotEqualTo(COMMAND_UNKNOWN)
+            assertSays(problem.message, name)
+            assertSays(problem.message, "removed")
+            assertSays(problem.message, says)
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
+    @Test
+    fun `unsaved text at a path outside the workspace root does not load`() {
+        val text = """
+            appId: com.example
+            ---
+            - tapOn: Login
+        """.trimIndent()
+
+        inWorkspace(emptyMap()) { outside ->
+            val inside =
+                load(text, flowFile = { FlowFile(it.workspaceRoot.resolve("unsaved.yaml"), it.workspaceRoot, text) })
+            val problems = load(text, flowFile = { FlowFile(outside.resolve("unsaved.yaml"), it.workspaceRoot, text) })
+
+            assertThat(inside).isEmpty()
+            assertSays(theOnly(problems).message, "outside the workspace")
+        }
+    }
+
+    @Test
+    fun `a subflow used twice reports its problem once`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: sub.yaml
+            - runFlow: sub.yaml
+        """
+        val sub = """
+            - tapOn: Login
+            - tapOn: {}
+        """
+
+        assertThat(load(flow, files = mapOf("sub.yaml" to "- tapOn: Login"))).isEmpty()
+        val problem = theOnly(load(flow, files = mapOf("sub.yaml" to sub)))
+
+        assertThat(problem.file.fileName.toString()).isEqualTo("sub.yaml")
+        assertThat(problem.line).isEqualTo(2)
+    }
+
+    @Test
+    fun `a cycle is reported at the runFlow that closes it, with the files in order`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: Login
+            - runFlow: b.yaml
+        """
+        val b = """
+            - runFlow: flows/c.yaml
+        """
+        val c = """
+            - tapOn: Back
+            - tapOn: Again
+            - runFlow: ../flow.yaml
+        """
+
+        val problem = theOnly(load(flow, files = mapOf("b.yaml" to b, "flows/c.yaml" to c)))
+
+        assertThat(problem.file.fileName.toString()).isEqualTo("c.yaml")
+        assertThat(problem.line).isEqualTo(3)
+        val named = Regex("""[\w./]+\.yaml""").findAll(problem.message).map { it.value }.toList()
+        assertWithMessage("the message: %s", problem.message).that(named)
+            .containsExactly("flow.yaml", "b.yaml", "flows/c.yaml", "../flow.yaml")
+            .inOrder()
+    }
+
+    @Test
+    fun `a subflow or a script that cannot be read is a problem at the command's line`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: sub.yaml
+            - tapOn: Login
+            - runScript: setup.js
+        """
+        val files = mapOf("flow.yaml" to flow, "sub.yaml" to "- tapOn: A", "setup.js" to "output.ready = true")
+
+        assertThat(loadWithout(files, unreadable = emptyList())).isEmpty()
+        val problems = loadWithout(files, unreadable = listOf("sub.yaml", "setup.js"))
+
+        assertThat(problems.map { it.file.fileName.toString() to it.line }).containsExactly("flow.yaml" to 3, "flow.yaml" to 5)
+        assertSays(problems.first().message, "sub.yaml")
+        assertSays(problems.first().message, "cannot be read")
+        assertSays(problems.last().message, "setup.js")
+        assertSays(problems.last().message, "cannot be read")
+    }
+
+    @Test
+    fun `a missing appId and a link problem are reported in the same pass`() {
+        val flow = """
+            - tapOn: Login
+            - runFlow: gone.yaml
+        """
+
+        val problems = load(flow)
+
+        assertThat(problems.map { it.code }).contains(APP_ID_MISSING)
+        assertThat(problems).hasSize(2)
+        val other = problems.single { it.code != APP_ID_MISSING }
+        assertSays(other.message, "gone.yaml")
+        assertThat(other.line).isEqualTo(2)
+    }
+
+    /**
+     * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
+     * that are not text.
+     */
+    private fun loadWithout(files: Map<String, String>, unreadable: List<String>): List<Diagnostic> = inWorkspace(files) { root ->
+        unreadable.forEach { Files.write(root.resolve(it), NOT_TEXT) }
+        try {
+            Maestro3FlowExecutor().readFlow(FlowFile(root.resolve("flow.yaml"), root))
+            emptyList()
+        } catch (invalid: InvalidFlowException) {
+            invalid.diagnostics
+        }
+    }
+
+    /**
+     * The flow as the loader gives it, with no script checked. It fails, with every message, when the flow does
+     * not load.
+     */
+    private fun loaded(flow: String, files: Map<String, String> = emptyMap()): Flow =
+        inWorkspace(files + ("flow.yaml" to flow)) { root ->
+            when (val result = Loader(ScriptSyntax { null }).load(FlowFile(root.resolve("flow.yaml"), root))) {
+                is LoadResult.Loaded -> result.flow.flow
+                is LoadResult.Invalid -> fail("the flow does not load: ${result.diagnostics.map { "${it.line}: ${it.message}" }}")
+            }
+        }
+
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
         assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
@@ -840,5 +1285,10 @@ class LoadTest {
         val found = problems.map { "${it.file.fileName}:${it.line}: ${it.message}" }
         assertWithMessage("the flow's problems: %s", found).that(problems).hasSize(1)
         return problems.single()
+    }
+
+    private companion object {
+        /** Bytes that are not UTF-8, so a file of them is there and cannot be read as text. */
+        val NOT_TEXT = byteArrayOf(0xC3.toByte(), 0x28, 0xFF.toByte(), 0xFE.toByte())
     }
 }

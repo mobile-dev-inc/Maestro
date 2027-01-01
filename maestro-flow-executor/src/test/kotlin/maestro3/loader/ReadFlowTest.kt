@@ -6,6 +6,7 @@ import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInfo
 import maestro.flowexecutor.maestro3.behavior.read
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 
 /**
  * What `readFlow` says about a flow that loads. YAML text in, the contract's `FlowInfo` out.
@@ -325,6 +326,65 @@ class ReadFlowTest {
             )
             .inOrder()
         assertThat(second).isEqualTo(first)
+    }
+
+    @Test
+    fun `a subflow reached through a link resolves its references from the link's target`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: linked.yaml
+        """
+        val files = mapOf(
+            "shared/login.yaml" to "- runFlow: helper.yaml",
+            "shared/helper.yaml" to "- tapOn: Beside the target",
+            "helper.yaml" to "- inputText: beside the link",
+        )
+
+        val info = read(flow, files, links = mapOf("linked.yaml" to Path.of("shared/login.yaml")))
+
+        val reached = info.commands.single().subflow?.commands?.single()?.subflow?.commands.orEmpty()
+        assertThat(reached.map { it.name }).containsExactly("tapOn")
+        assertThat(reached.map { "${it.file.parent.fileName}/${it.file.fileName}" }).containsExactly("shared/helper.yaml")
+    }
+
+    @Test
+    fun `a subflow's files are its own`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: top.js
+            - runFlow: sub.yaml
+        """
+        val files = mapOf(
+            "top.js" to "output.top = 1",
+            "sub.yaml" to "- runScript: setup.js\n- runFlow: deeper.yaml",
+            "setup.js" to "output.setup = 1",
+            "deeper.yaml" to "- tapOn: Deeper",
+        )
+
+        val info = read(flow, files)
+
+        val subflow = info.commands.last().subflow
+        assertThat(info.files.map { it.fileName.toString() }).contains("top.js")
+        assertThat(subflow?.files?.map { it.fileName.toString() }).containsExactly("setup.js", "deeper.yaml")
+        assertThat(subflow?.commands?.last()?.subflow?.files).isEmpty()
+    }
+
+    @Test
+    fun `a file named by its extension alone is named by its whole file name`() {
+        val text = """
+            appId: com.example
+            ---
+            - tapOn: Login
+        """
+
+        val named = { name: String ->
+            read(text, flowFile = { FlowFile(it.workspaceRoot.resolve(name), it.workspaceRoot, text.trimIndent()) }).name
+        }
+
+        assertThat(named("login.flow.yaml")).isEqualTo("login.flow")
+        assertThat(named(".yaml")).isEqualTo(".yaml")
     }
 
     /** The id of every command of [flow], its subflows' included: each list in the order written, and a command before what is inside it. */
