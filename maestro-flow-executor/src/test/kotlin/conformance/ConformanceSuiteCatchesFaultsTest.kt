@@ -52,8 +52,9 @@ class ConformanceSuiteCatchesFaultsTest {
      */
     private val testsThatMustFail: Map<Fault, Set<String>> = mapOf(
         // The screenshot test fails too: it needs a step of the failing command that finishes Failed, and the
-        // step that fails never finishes.
-        Fault.DropsStepFinished to setOf("steps pair up", SCREENSHOT),
+        // step that fails never finishes. Neither does the step that is cancelled, which the cancelled-step test
+        // asks for.
+        Fault.DropsStepFinished to setOf("steps pair up", SCREENSHOT, CANCELLED_STEP),
         // Three parent tests fail too. When every step has the same id, a step inside a loop that finishes also
         // closes the id its parent has, and a step's parent cannot be told from the step itself.
         Fault.RepeatsStepIds to setOf(
@@ -98,7 +99,9 @@ class ConformanceSuiteCatchesFaultsTest {
             SUBFLOW_PARENT,
             PARENT_FROM_ID,
         ),
+        // The cancelled step's StepFinished is one of the events that are lost.
         Fault.DropsEventsWhenCancelled to setOf(
+            CANCELLED_STEP,
             "steps pair up",
             "flow finished always fires",
             "flow finished fires after a cancel",
@@ -176,6 +179,9 @@ class ConformanceSuiteCatchesFaultsTest {
         // The screenshot test passes, as it must: the failed step has an ArtifactWritten of kind SCREENSHOT. What
         // gives the fault away is that the file it names is listed as the log.
         Fault.AnnouncesTheLogAsTheScreenshot to setOf(ANNOUNCEMENT),
+        Fault.CancelledStepReportsPassed to setOf(CANCELLED_STEP),
+        Fault.StartsStepsAfterCancel to setOf(NO_STEP_AFTER_CANCEL),
+        Fault.WritesManifestAfterFlowFinished to setOf(MANIFEST),
         // The four tests that read the flow fail. The flow that must not load is not among them.
         Fault.ReadFlowRejectsEveryFlow to setOf(
             "command ids match between readFlow and execute",
@@ -218,10 +224,12 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 22
+        const val RULE_TESTS = 24
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val CANCELLED_STEP = "a step that is open when the flow is cancelled finishes as cancelled"
+        const val NO_STEP_AFTER_CANCEL = "no step starts after a cancel"
         const val ANNOUNCEMENT = "an announcement names a step that started and the kind of its entry"
         const val ANNOUNCED = "every listed file is announced once before FlowFinished"
         const val SCREENSHOT = "a failed step has a screenshot"

@@ -15,7 +15,7 @@ import java.nio.file.Path
  * top-level command is included when its first line is in the range.
  * @property appId the app under test, for a flow that names none.
  * @property screenshotEveryStep whether to take a screenshot at every step. Whatever this is set to, the
- * executor tries to capture a screenshot when a step that looks at the screen fails (see [ArtifactWritten]).
+ * executor tries to capture a screenshot when a step finishes `Failed` or `Warned` (see [ArtifactWritten]).
  * @property recordScreen whether to record the screen during the execution.
  * @property captureDeviceLogs whether to capture the device's logs during the execution.
  * @property scriptHttpProxy the proxy an executor sends every request a script makes with `http` through,

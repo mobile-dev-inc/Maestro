@@ -250,6 +250,15 @@ enum class Fault {
     /** Takes no screenshot for a failed step, and announces the log as that step's `SCREENSHOT` instead. */
     AnnouncesTheLogAsTheScreenshot,
 
+    /** Reports the step that was running when the flow was cancelled as `Passed`. */
+    CancelledStepReportsPassed,
+
+    /** Goes on to execute the commands after the cancelled one, then reports the flow as cancelled. */
+    StartsStepsAfterCancel,
+
+    /** Writes `manifest.json` after it has sent `FlowFinished`. */
+    WritesManifestAfterFlowFinished,
+
     /** Throws `InvalidFlowException` from `readFlow` for every flow, also one that `execute` runs. */
     ReadFlowRejectsEveryFlow,
 
@@ -326,6 +335,9 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
                 ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "The caller cancelled the execution")
             } else {
                 Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
+            }
+            if (fault == Fault.StartsStepsAfterCancel) withContext(NonCancellable) {
+                run.runAll(commands.drop(1), parentStepId = null)
             }
             val result = run.finish(cancelled, sendFlowFinished = fault != Fault.SkipsFlowFinishedOnCancel, afterCancel = true)
             if (fault == Fault.SwallowsCancellation) return result
@@ -561,7 +573,7 @@ private class ScriptRun(
         write(ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, BundleLayout.MAESTRO_LOG, stepId = null, afterCancel)
         breakTheBundle()
         val manifest = ArtifactManifest(collector.manifest().entries + entriesTheCollectorDoesNotHave(afterCancel))
-        writeManifest(manifest, failure, afterCancel)
+        if (fault != Fault.WritesManifestAfterFlowFinished) writeManifest(manifest, failure, afterCancel)
         val result = when {
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
                 verdict = Verdict.Errored,
@@ -576,6 +588,7 @@ private class ScriptRun(
             if (fault == Fault.SendsFlowFinishedTwice) emit(flowFinished, afterCancel)
             announcedLate?.let { emit(it, afterCancel) }
         }
+        if (fault == Fault.WritesManifestAfterFlowFinished) writeManifest(manifest, failure, afterCancel)
         if (fault == Fault.ReturnsDifferentResult) {
             val extra = ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, "logs/crash.txt")
             return result.copy(artifacts = ArtifactManifest(result.artifacts.entries + extra))
@@ -707,7 +720,8 @@ private class ScriptRun(
             perform(command, commandId, if (fault == Fault.NestedStepsHaveNoParent) null else stepId)
         } catch (cancellation: CancellationException) {
             val cancelled = Cancelled(code = FailureCodes.CANCELLED, message = "The caller cancelled the execution")
-            if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, cancelled), afterCancel = true)
+            val reported = if (fault == Fault.CancelledStepReportsPassed) null else cancelled
+            if (fault != Fault.DropsStepFinished) emit(stepFinished(stepId, reported), afterCancel = true)
             throw cancellation
         } finally {
             openSteps.removeLast()

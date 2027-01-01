@@ -341,6 +341,11 @@ abstract class FlowExecutorConformanceTest<Device> {
             val reported = execution.reported ?: continue
             assertWithMessage("${execution.scenario}: what ${Bundle.MANIFEST} says, against the artifacts of the result FlowFinished carries")
                 .that(Bundle.readManifest(execution.outputDir)).isEqualTo(reported.artifacts)
+            val whenFinished = execution.manifestWhenFlowFinished
+            assertWithMessage("${execution.scenario}: whether ${Bundle.MANIFEST} was a file in the output directory when FlowFinished arrived")
+                .that(whenFinished != null).isTrue()
+            assertWithMessage("${execution.scenario}: whether ${Bundle.MANIFEST} still holds the bytes it held when FlowFinished arrived")
+                .that(whenFinished.contentEquals(Files.readAllBytes(execution.outputDir.resolve(Bundle.MANIFEST)))).isTrue()
         }
     }
 
@@ -456,6 +461,37 @@ abstract class FlowExecutorConformanceTest<Device> {
         ).that(stepsWithScreenshot.intersect(failedSteps.toSet())).isNotEmpty()
     }
 
+    @Test
+    fun `a step that is open when the flow is cancelled finishes as cancelled`() {
+        val execution = execute(ConformanceScenario.WaitsUntilCancelled)
+
+        val scenario = execution.scenario
+        val finished = execution.events.filterIsInstance<StepFinished>().associateBy { it.stepId }
+        assertWithMessage("$scenario: the steps that started and have no StepFinished")
+            .that(execution.stepsStarted.map { it.stepId }.filterNot { it in finished }).isEmpty()
+
+        val beforeCancel = execution.events.take(checkNotNull(execution.eventsBeforeCancel))
+        val closedBeforeCancel = beforeCancel.filterIsInstance<StepFinished>().map { it.stepId }.toSet()
+        val openAtCancel = beforeCancel.filterIsInstance<StepStarted>().map { it.stepId }.filterNot { it in closedBeforeCancel }
+        if (openAtCancel.isEmpty()) {
+            fail("${scenario.label}: the harness's flow must wait in its first step, but no step was open when the suite cancelled")
+        }
+        val notCancelled = openAtCancel.filterNot { (finished[it]?.outcome as? StepOutcome.Failed)?.failure is Cancelled }
+        assertWithMessage(
+            "$scenario: the steps that were open when the suite cancelled, $openAtCancel, and did not finish Failed with a Cancelled failure. " +
+                "Their outcomes: ${notCancelled.map { finished[it]?.outcome }}",
+        ).that(notCancelled).isEmpty()
+    }
+
+    @Test
+    fun `no step starts after a cancel`() {
+        val execution = execute(ConformanceScenario.WaitsUntilCancelled)
+
+        val afterCancel = execution.events.drop(checkNotNull(execution.eventsBeforeCancel))
+        assertWithMessage("${execution.scenario}: the steps that started after the suite cancelled the execution")
+            .that(afterCancel.filterIsInstance<StepStarted>().map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+    }
+
     private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {
         val parent = step.parentStepId ?: return
         assertWithMessage(
@@ -506,6 +542,11 @@ abstract class FlowExecutorConformanceTest<Device> {
     /**
      * One execution of a scenario's flow: what the listener saw, what `execute` returned or threw, the output
      * directory it was given, and the workspace before and after (see [Bundle.snapshot]).
+     *
+     * @property manifestWhenFlowFinished the bytes of `manifest.json` when `FlowFinished` arrived, or null when
+     * it was not a file then.
+     * @property eventsBeforeCancel in the cancel scenario, how many events had arrived when the suite cancelled
+     * the execution. Null in every other scenario.
      */
     private class Execution(
         val scenario: ConformanceScenario,
@@ -516,6 +557,8 @@ abstract class FlowExecutorConformanceTest<Device> {
         val thrown: Throwable?,
         val workspaceBefore: Map<String, List<Byte>?>,
         val workspaceAfter: Map<String, List<Byte>?>,
+        val manifestWhenFlowFinished: ByteArray?,
+        val eventsBeforeCancel: Int?,
     ) {
         val stepsStarted: List<StepStarted> get() = events.filterIsInstance<StepStarted>()
         val flowsFinished: List<FlowFinished> get() = events.filterIsInstance<FlowFinished>()
@@ -551,7 +594,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val outputDir = newDirectory("output")
         val options = FlowOptions(env = emptyMap(), outputDir = outputDir)
         val workspaceBefore = Bundle.snapshot(flowFile.workspaceRoot)
-        val recorder = RecordingFlowListener()
+        val recorder = RecordingFlowListener(outputDir)
         val listeners = if (withThrowingListener) listOf(ThrowingListener, recorder) else listOf(recorder)
         val ended =
             runToEnd(scenario, recorder) { harness.executor.execute(flowFile, harness.device(), options, listeners) }
@@ -560,15 +603,20 @@ abstract class FlowExecutorConformanceTest<Device> {
             flowFile,
             outputDir,
             recorder.events,
-            ended.getOrNull(),
-            ended.exceptionOrNull(),
+            ended.outcome.getOrNull(),
+            ended.outcome.exceptionOrNull(),
             workspaceBefore,
             workspaceAfter = Bundle.snapshot(flowFile.workspaceRoot),
+            manifestWhenFlowFinished = recorder.manifestWhenFlowFinished,
+            eventsBeforeCancel = ended.eventsBeforeCancel,
         )
     }
 
     /** How an execution ended, and whether the suite had cancelled it by then. */
     private class Ended(val outcome: Result<FlowExecutionResult>, val afterCancel: Boolean)
+
+    /** How an execution ended, and in the cancel scenario how many events had arrived when the suite cancelled it. */
+    private class Ran(val outcome: Result<FlowExecutionResult>, val eventsBeforeCancel: Int?)
 
     /**
      * Starts the execution and waits for it to end, for at most [WAIT_LIMIT]. In the cancel scenario it first
@@ -578,7 +626,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         scenario: ConformanceScenario,
         recorder: RecordingFlowListener,
         call: suspend () -> FlowExecutionResult,
-    ): Result<FlowExecutionResult> = runBlocking {
+    ): Ran = runBlocking {
         // The execution is not a child of this runBlocking, so an executor that hangs or ignores a cancel fails
         // the test after a bounded wait instead of hanging it.
         val scope = CoroutineScope(Dispatchers.Default)
@@ -589,6 +637,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         }
 
         val cancels = scenario == ConformanceScenario.WaitsUntilCancelled
+        var eventsBeforeCancel: Int? = null
         if (cancels) {
             val firstStepStarted = withTimeoutOrNull(WAIT_LIMIT) {
                 while (recorder.events.none { it is StepStarted } && !ended.isCompleted) delay(POLL_INTERVAL)
@@ -597,6 +646,8 @@ abstract class FlowExecutorConformanceTest<Device> {
                 scope.cancel()
                 fail("${scenario.label}: no StepStarted arrived within $WAIT_LIMIT")
             }
+            // The first step waits on the device, so nothing arrives between this count and the cancel.
+            eventsBeforeCancel = recorder.events.size
             job.cancel()
         }
         if (withTimeoutOrNull(WAIT_LIMIT) { job.join() } == null) {
@@ -606,7 +657,7 @@ abstract class FlowExecutorConformanceTest<Device> {
 
         val end = ended.await()
         if (cancels && !end.afterCancel) failBecauseNothingWasCancelled(scenario, end.outcome)
-        end.outcome
+        Ran(end.outcome, eventsBeforeCancel)
     }
 
     /** The cancel scenario's execution ended before the suite cancelled it, so no rule about a cancel can be checked. */

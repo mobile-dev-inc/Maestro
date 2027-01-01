@@ -39,9 +39,9 @@ enum class ConformanceScenario {
      * At least three top-level commands. The first passes, the second fails and nothing absorbs the failure,
      * and the rest do not execute.
      *
-     * The second command must be one that looks at the screen, such as an assertion or a tap, and must hold
-     * no other commands. The executor tries to capture a screenshot when such a step fails, so the fake device
-     * must be able to take one: the suite expects that screenshot to be announced with the step's id.
+     * The second command must be one that touches the device, such as an assertion or a tap, and must hold no
+     * other commands. The executor tries to capture a screenshot when a step fails, so the fake device must be
+     * able to take one: the suite expects that screenshot to be announced with the id of a step of that command.
      */
     SecondStepFails,
 
@@ -63,8 +63,8 @@ enum class ConformanceScenario {
 
     /**
      * The first step waits on the fake device for longer than a test would, which means minutes. The suite
-     * cancels the execution during that step. The cancelled step's failure is a `Cancelled`, and the suite
-     * expects no screenshot for it.
+     * cancels the execution during that step. The suite expects that step to finish `Failed` with a
+     * `Cancelled` failure, and no step to start after the cancel.
      */
     WaitsUntilCancelled,
 

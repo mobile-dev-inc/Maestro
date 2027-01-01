@@ -19,8 +19,13 @@ package maestro.flowexecutor.contract
  * - **Artifacts are announced.** Every file the manifest lists gets one [ArtifactWritten], once the file is
  *   complete and before [FlowFinished]. The manifest ([FlowExecutionResult.artifacts]) is the complete list.
  *   An entry that is a folder lists every file under it, and each of those files gets its own event.
- * - **A failure's screenshot is tried.** When a step that looks at the screen fails, the executor tries to
- *   capture a screenshot, and announces the one it gets with that step's id (see [ArtifactWritten]).
+ * - **A failure's screenshot is tried.** When a step finishes `Failed`, other than cancelled, or `Warned`, the
+ *   executor tries to capture a screenshot, and announces the one it gets with that step's id (see
+ *   [ArtifactWritten]).
+ * - **A cancelled step says so.** A step that was open when the caller cancelled finishes `Failed` with a
+ *   [Cancelled] failure, and no step starts after the cancel.
+ * - **The manifest is on disk before the end.** `manifest.json` is complete in [FlowOptions.outputDir] before
+ *   [FlowFinished] is sent.
  * - **[FlowFinished] always fires,** including after a cancel and for a flow that does not load. For a flow
  *   that does not load, [FlowStarted] does not fire.
  */

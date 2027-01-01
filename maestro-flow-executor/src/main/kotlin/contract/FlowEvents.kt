@@ -79,6 +79,10 @@ data class StepStarted(
  * A step ended. Every [StepStarted] is followed by exactly one of these with the same [stepId], including
  * after a cancel.
  *
+ * Two outcomes are fixed. A step that was open when the caller cancelled the flow finishes
+ * [StepOutcome.Failed] with a [Cancelled] failure. A loop, retry or subflow step whose child failed finishes
+ * [StepOutcome.Failed] with the child's failure.
+ *
  * The event carries no files. A failure screenshot or hierarchy, when the executor captured one, is an
  * [ArtifactWritten] with the step's id.
  *
@@ -106,10 +110,11 @@ data class StepFinished(
  * count, so it cannot say which step a file belongs to. Such an entry lists every file under its folder, and
  * each of those files gets its own event.
  *
- * When a step that looks at the screen fails, the executor tries to capture a screenshot. If it gets one, the
- * manifest lists it and one of these announces it, with the kind [ArtifactKind.SCREENSHOT] and that step's id.
- * If the capture itself fails, the step's failure is still reported and nothing is listed. A command that
- * does not look at the screen needs no screenshot, and neither does a cancelled step.
+ * When a step finishes [StepOutcome.Failed], other than cancelled, or [StepOutcome.Warned], the executor tries
+ * to capture a screenshot. If it gets one, the manifest lists it and one of these announces it, with the kind
+ * [ArtifactKind.SCREENSHOT] and that step's id. The executor may skip commands that never touch the device,
+ * such as configuration and defining variables. If the capture fails, the outcome is still reported and
+ * nothing is listed. Nothing is captured for a cancelled step.
  *
  * @property stepId the id of the step the file belongs to, or null for a file that belongs to the whole
  * execution.
@@ -126,6 +131,9 @@ data class ArtifactWritten(
 /**
  * The execution ended. It always fires, and it is the last event: after a pass, after a failure, for a flow
  * that does not load, and after a cancel.
+ *
+ * `manifest.json` is on disk in [FlowOptions.outputDir], complete, before this is sent. A listener may read it
+ * from there.
  *
  * @property result the result [FlowExecutor.execute] returns, or would have returned before rethrowing a
  * cancellation.

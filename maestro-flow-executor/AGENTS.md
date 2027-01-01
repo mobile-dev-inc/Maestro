@@ -24,7 +24,10 @@ Two more tests there keep the import rules honest. Every main source file declar
 - `FailureCodes` is the list of strings that failures are named by, shared by every executor.
 - An execution's files are described by the artifact manifest types in `maestro.utils.artifacts`. The result carries an `ArtifactManifest`, which is what `manifest.json` in the output directory holds, and an `ArtifactWritten` event names each file with its `ArtifactKind` and its step. A manifest entry with a count is a folder: it lists every file under it, the folder holds exactly that many files, and each file gets its own `ArtifactWritten`.
 - The caller creates the output directory before it calls `execute`, and gives each execution a folder that holds nothing else.
-- When a step that looks at the screen fails, the executor tries to capture a screenshot. If it gets one, it lists it and announces it with an `ArtifactWritten` of kind `SCREENSHOT` and that step's id. If the capture itself fails, the step's failure is still reported and nothing is listed. A command that does not look at the screen needs no screenshot, and neither does a cancelled step.
+- When a step finishes `Failed`, other than cancelled, or `Warned`, the executor tries to capture a screenshot. If it gets one, it lists it and announces it with an `ArtifactWritten` of kind `SCREENSHOT` and that step's id. It may skip commands that never touch the device, such as configuration and defining variables. If the capture fails, the outcome is still reported and nothing is listed. Nothing is captured for a cancelled step.
+- `manifest.json` is on disk in the output directory, complete, before `FlowFinished` is sent.
+- A step that was open when the caller cancelled the flow finishes `Failed` with a `Cancelled` failure, and no step starts after the cancel. A loop, retry or subflow step whose child failed finishes `Failed` with the child's failure.
+- `InvalidFlowException`'s message is built from its diagnostics, one line each, so a log that prints only the message says what is wrong.
 - A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and gives a command's parent, and `FlowInfo.commandAt` resolves one.
 
 The KDoc on each type says what an executor must do with it. `FlowFile.id` is an extension property, so it needs its own import: `import maestro.flowexecutor.contract.id`.
@@ -37,7 +40,7 @@ The events and every type they carry are pinned by `src/test/resources/flow-even
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks twelve rules of the contract, and only these:
+The suite checks fourteen rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -50,9 +53,11 @@ The suite checks twelve rules of the contract, and only these:
 9. Everything is listed.
 10. The workspace is never written to.
 11. Artifacts are announced.
-12. A failed step that looks at the screen has its screenshot.
+12. A failed step has its screenshot.
+13. An announcement is true to the manifest.
+14. A cancel ends the steps.
 
-The contract has more rules than these twelve. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these fourteen. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
 The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It also compares the workspace before and after. It asserts only on the events the executor sends, the results it returns, what `readFlow` says, what is in that directory and whether the workspace changed. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
@@ -63,10 +68,10 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 | Scenario | The flow |
 |---|---|
 | `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
-| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The second command must be one that looks at the screen, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
+| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
 | `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has at least one step of its own, and each of the three steps inside has one of those as its parent |
 | `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has at least one step of its own, and each of that use's subflow steps has one of those as its parent |
-| `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it. The cancelled step's failure is a `Cancelled`, and the suite expects no screenshot for it |
+| `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it. The suite expects that step to finish `Failed` with a `Cancelled` failure, and no step to start after the cancel |
 | `DoesNotLoad` | A flow the executor cannot load, such as one with a command that does not exist |
 
 A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason.
@@ -97,11 +102,14 @@ The suite's listener suspends before it records each event, as a listener that w
 | | `a command that runs a subflow has a step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has at least one step, and each step of the subflow's own commands for that use names one of them as its parent |
 | | `a top-level step has no parent` | Every step of a flow of plain top-level commands has a null parent |
 | | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished, and a step does not finish while a step that named it as parent is still open |
-| The manifest always exists | `the manifest is written and is the result's artifacts` | In every scenario, including the cancelled one and the flow that does not load, `manifest.json` is a file in the output directory, and it reads as the artifacts of the result `FlowFinished` carries |
-| Everything is listed | `every file in the output directory is listed and every listed file exists` | In every scenario, every entry's file exists, or its folder exists and holds as many files as its count, at any depth. Every file in the output directory but `manifest.json` is one the manifest lists. An entry with a count is a folder, and it lists every file under it |
+| The manifest always exists | `the manifest is written and is the result's artifacts` | In every scenario, including the cancelled one and the flow that does not load, `manifest.json` is a file in the output directory, and it reads as the artifacts of the result `FlowFinished` carries. It was already a file when `FlowFinished` arrived, and it holds the same bytes afterwards. The suite's listener reads it at that moment |
+| Everything is listed | `every file in the output directory is listed and every listed file exists` | In every scenario, every entry's file exists, or its folder exists and holds as many files as its count, at any depth. Every file in the output directory but `manifest.json` is one the manifest lists. An entry with a count is a folder, and it lists every file under it. No manifest path is absolute or has a `..` segment. Nothing in the output directory is really somewhere else: `manifest.json`, every file and every folder is in the directory by its real path, so a symbolic link to outside fails, listed or not |
 | The workspace is never written to | `the workspace is unchanged` | In every scenario, every file and directory under the workspace root is the same, byte for byte, after the execution as before it |
 | Artifacts are announced | `every listed file is announced once before FlowFinished` | In every scenario, the paths of the `ArtifactWritten` events before `FlowFinished` are exactly the files the manifest lists, each once. A folder entry lists every file under its folder, so each of those needs its own event |
-| A failed step that looks at the screen has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: at least one step of the second command (`/commands/1`) finishes `Failed` with a failure other than `Cancelled`, and at least one such step has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. The command may have several steps, and one with a screenshot is enough. Nothing is asked of other commands' steps or of other scenarios |
+| A failed step has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: at least one step of the second command (`/commands/1`) finishes `Failed` with a failure other than `Cancelled`, and at least one such step has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. The command may have several steps, and one with a screenshot is enough. Nothing is asked of other commands' steps or of other scenarios |
+| An announcement is true to the manifest | `an announcement names a step that started and the kind of its entry` | In every scenario, a step id on an `ArtifactWritten` is the id of a step that started, before or after the announcement. The event's kind is the kind of the manifest entry that lists its file |
+| A cancel ends the steps | `a step that is open when the flow is cancelled finishes as cancelled` | In `WaitsUntilCancelled`, every step that started has a `StepFinished`, and each step that was open when the suite cancelled finishes `Failed` with a `Cancelled` failure |
+| | `no step starts after a cancel` | In `WaitsUntilCancelled`, no `StepStarted` arrives after the suite cancelled |
 
 Two things follow from how these are checked:
 
@@ -116,9 +124,14 @@ An executor has to cover these in its own tests:
 - `FlowStarted`: that it fires for a flow that loads, that no step is sent before it, and what it carries.
 - That nothing is written outside the output directory and the workspace, such as a temp folder or the working directory.
 - That `manifest.json` follows the published schema, beyond reading as an `ArtifactManifest`: the `$schema` value and the metadata keys.
-- What is captured when, apart from the screenshot in `SecondStepFails`: the hierarchy beside it, a warned step's evidence, every-step screenshots, the recording, device logs and the Maestro log.
-- The rest of the screenshot rule: that a capture which fails leaves the step's failure reported and nothing listed, and that a failed command which does not look at the screen needs none. The suite's fake device can always take a screenshot, and its one failing command looks at the screen.
-- That an `ArtifactWritten`'s kind is the kind of the entry that lists its file, and that a manifest path is relative.
+- What is captured when, apart from the screenshot in `SecondStepFails`: the hierarchy beside it, a warned step's screenshot (no scenario has a warned step), every-step screenshots, the recording, device logs and the Maestro log.
+- The rest of the screenshot rule: that a capture which fails leaves the outcome reported and nothing listed, that nothing is captured for a cancelled step, and the screenshots of a failed step inside a loop or a subflow and of the steps around it. The suite's fake device can always take a screenshot, and its one failing command is top-level.
+- The outcome of a loop, retry or subflow step whose child failed. No scenario nests a failing command.
+- That a screenshot is a picture. A file of no bytes passes.
+- The manifest beyond its entries' kinds and paths: `sizeBytes`, `format`, and two entries for one file.
+- Files written beside the output directory, which nothing lists. Empty directories in the output directory.
+- A workspace file rewritten with the same bytes, or with another modification time or other permissions.
+- That an `ArtifactWritten` carries the right flow id.
 - That an artifact is announced only once its file is complete. Nothing checks when a file was finished, only that it is there at the end.
 - What an executor does when the output directory does not exist or is not empty. The suite always gives a new, empty one that exists.
 - That the `contract` package imports only the four manifest types. The import rule admits the whole `maestro.utils.artifacts` package, which also holds the collector and the writer. The golden file is what keeps the schema to the four types.

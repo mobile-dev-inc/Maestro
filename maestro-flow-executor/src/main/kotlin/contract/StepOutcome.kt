@@ -24,6 +24,10 @@ sealed interface StepOutcome {
     /**
      * The step failed and nothing absorbed the failure.
      *
+     * A step that was open when the caller cancelled the flow finishes with this outcome and a [Cancelled]
+     * failure. A loop, retry or subflow step whose child failed finishes with this outcome and the child's
+     * failure.
+     *
      * @property failure why the step failed.
      */
     data class Failed(val failure: Failure) : StepOutcome
