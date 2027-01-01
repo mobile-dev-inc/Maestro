@@ -48,7 +48,7 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `retry` executes its commands once and no more, and `runScript` fails as "not built".
+ * Not built yet: `runScript` fails as "not built".
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -160,8 +160,8 @@ internal class StepExecutor(
             }
             is RetryCommand -> {
                 val evaluate = { evaluator.retry(command, scope) }
-                reported(command, commandId, parentStepId, evaluate, { it.description }, { false }) { stepId, _ ->
-                    Ended(executeList(command.commands, { CommandIds.subcommand(commandId, it) }, scope, stepId))
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { false }) { stepId, retry ->
+                    Ended(retry(command, commandId, retry.maxRetries, scope, stepId))
                 }
             }
             is RunScriptCommand ->
@@ -233,6 +233,29 @@ internal class StepExecutor(
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null
                 }
             }
+        }
+    }
+
+    /**
+     * The attempts of a `retry`, each a step for every command inside it, under [stepId]. There is another
+     * attempt only after one that failed an expectation, and only while fewer than [maxRetries] have followed
+     * the first. A step that failed in an attempt stays failed.
+     *
+     * @return what the last attempt came to.
+     */
+    private suspend fun retry(command: RetryCommand, commandId: String, maxRetries: Int, scope: Scope, stepId: Int): StepOutcome {
+        var retries = 0
+        while (true) {
+            val attempt = executeList(command.commands, { CommandIds.subcommand(commandId, it) }, scope, stepId)
+            val again = when (attempt) {
+                is StepOutcome.Failed -> when (attempt.failure) {
+                    is ExpectationFailed -> retries < maxRetries
+                    is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError -> false
+                }
+                is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> false
+            }
+            if (!again) return attempt
+            retries++
         }
     }
 
