@@ -66,17 +66,6 @@ class OptionsTest {
         assertEndedBeforeTheFirstStep(execution, device, SCRIPT_PROXY_UNUSABLE)
     }
 
-    /** A `/` after the port is a path, and is refused like any other. */
-    @Test
-    fun `a script proxy that ends with a slash ends the execution before the first step`() {
-        val device = FakeDevice()
-
-        val execution =
-            execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("http://proxy.example.com:8080/")) })
-
-        assertEndedBeforeTheFirstStep(execution, device, SCRIPT_PROXY_UNUSABLE)
-    }
-
     /**
      * The same for each option that ends an execution: no step, an `InternalError` with the option's code, the
      * verdict `Errored`, `FlowFinished` sent and the manifest written. Whether `FlowStarted` fired is not held:
@@ -122,6 +111,19 @@ class OptionsTest {
         val proxy = URI("https://proxy.example.com:8443")
 
         val execution = execute(flow, device, options = { it.copy(scriptHttpProxy = proxy) })
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+    }
+
+    /** A lone `/` after the port names no path: a client reads such an address as the same proxy. */
+    @Test
+    fun `a script proxy that ends with a slash is accepted`() {
+        val device = FakeDevice()
+
+        val execution =
+            execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("http://proxy.example.com:8080/")) })
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
