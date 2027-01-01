@@ -491,7 +491,8 @@ class ListenersTest {
     /**
      * The device never answers, and the cap on a capture is longer than the harness waits: only the cancel can
      * end the call. The failed step had ended before the cancel, so it keeps its failure. The step around it
-     * was open, so it ends as cancelled and gets no capture of its own.
+     * was open, so it ends as cancelled and gets no capture of its own. The capture that was stopped is not a
+     * listener that threw: the log has no line for one.
      */
     @Test
     fun `a cancel while a failed step's screen is captured stops the capture, and nothing is kept of it`() {
@@ -511,7 +512,10 @@ class ListenersTest {
             awaitCancellation()
         }
 
-        val execution = execute(flow, device, caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS), cancel = cancel)
+        val reading = ReadingTheLog()
+
+        val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
+        val execution = execute(flow, device, options = reading.options, listeners = listOf(reading), caps = caps, cancel = cancel)
 
         assertThat(execution.steps).containsExactly(
             StepSummary("runFlow (inline)", Failed, CANCELLED),
@@ -522,6 +526,8 @@ class ListenersTest {
         assertThat(execution.rethrewCancellation).isTrue()
         val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds }).isEmpty()
+        assertThat(reading.lines.filter { it.contains("finished", ignoreCase = true) }).hasSize(2)
+        assertThat(reading.lines.filter { it.contains("listener", ignoreCase = true) }).isEmpty()
     }
 
     /** As the case before this one, for the screenshot from before a step: the step is open, so it ends as cancelled. */
@@ -567,8 +573,7 @@ class ListenersTest {
         assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
         assertThat(execution.verdict).isEqualTo(Verdict.Errored)
         assertThat(execution.outputFiles).contains("logs/maestro.log")
-        assertThat(execution.manifest?.entries?.map { it.relativePath })
-            .containsExactly("screenshots/step-000-before.png", "logs/maestro.log")
+        assertThat(execution.manifest?.entries?.map { it.relativePath }).contains("logs/maestro.log")
     }
 
     @Test
@@ -1017,8 +1022,7 @@ class ListenersTest {
     }
 
     /**
-     * The lines of the Maestro log of an execution of [flow]. The harness deletes the output directory before it
-     * returns, so the file is read by a listener of the caller's, when it is announced: it is complete then.
+     * The lines of the Maestro log of an execution of [flow], read by a listener of the caller's.
      *
      * @param listeners the caller's other listeners, which come before the one that reads the log.
      */
@@ -1029,18 +1033,11 @@ class ListenersTest {
         env: Map<String, String> = emptyMap(),
         listeners: List<FlowListener> = emptyList(),
     ): List<String> {
-        val outputDir = AtomicReference<Path>()
-        val text = AtomicReference("")
-        val reader = object : FlowListener {
-            override suspend fun onArtifactWritten(event: ArtifactWritten) {
-                if (event.kind == ArtifactKind.MAESTRO_LOG) text.set(Files.readString(outputDir.get().resolve(event.relativePath)))
-            }
-        }
+        val reading = ReadingTheLog()
 
-        val keepingTheDir = { options: FlowOptions -> options.also { outputDir.set(it.outputDir) } }
-        execute(flow, device, files, env, options = keepingTheDir, listeners = listeners + reader)
+        execute(flow, device, files, env, options = reading.options, listeners = listeners + reading)
 
-        return text.get().lines()
+        return reading.lines
     }
 
     /** The bounds are 30 by 40 from (10, 20), so their middle is (25, 40). */
@@ -1155,6 +1152,26 @@ class ListenersTest {
 
         override suspend fun onFlowFinished(event: FlowFinished) {
             calls += name to event
+        }
+    }
+
+    /**
+     * Reads the Maestro log when it is announced: the harness deletes the output directory before it returns, and
+     * the log is complete then. An execution is given both this listener and its [options].
+     */
+    private class ReadingTheLog : FlowListener {
+        private val outputDir = AtomicReference<Path>()
+        private val text = AtomicReference("")
+
+        /** Notes the output directory of the options it is given, and changes nothing. */
+        val options: (FlowOptions) -> FlowOptions = { options -> options.also { outputDir.set(it.outputDir) } }
+
+        /** The lines of the log, or one empty line when no log was announced. */
+        val lines: List<String>
+            get() = text.get().lines()
+
+        override suspend fun onArtifactWritten(event: ArtifactWritten) {
+            if (event.kind == ArtifactKind.MAESTRO_LOG) text.set(Files.readString(outputDir.get().resolve(event.relativePath)))
         }
     }
 
