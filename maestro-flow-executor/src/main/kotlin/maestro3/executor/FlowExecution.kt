@@ -58,16 +58,17 @@ internal class FlowExecution(
     clock: Clock,
     device: StepDevice,
 ) {
-    /** The clock of the ports [execute] was given. Until then it is the one this execution was made with. */
-    private var clock: Clock = clock
-
-    private val log = ExecutionLog { this.clock.now() }
+    /** The executor's own log of this execution. It is made when [execute] starts, with the clock of the ports it is given. */
+    private lateinit var log: ExecutionLog
 
     /** The first `Error` anything threw, which [execute] throws on once the execution has ended. */
     private var error: Error? = null
 
-    /** The one way to the listeners, for the interpreter and for the artifact writer. */
-    private val events: Events by lazy { Events(flowFile.id, listeners, { this.clock.now() }, log::line) }
+    /**
+     * The one way to the listeners, for the interpreter and for the artifact writer. It is made when [execute]
+     * starts, with the clock of the ports it is given.
+     */
+    private lateinit var events: Events
 
     /**
      * The ports of this execution: the device, the script engine, reading a script's uploads through the
@@ -126,7 +127,8 @@ internal class FlowExecution(
      * and it is cut off at its cap.
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
-        clock = ports.clock
+        log = ExecutionLog(ports.clock)
+        events = Events(flowFile.id, listeners, ports.clock, log::line)
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
