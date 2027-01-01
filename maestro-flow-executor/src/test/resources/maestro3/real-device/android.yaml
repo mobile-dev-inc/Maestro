@@ -1,0 +1,52 @@
+# The flow the Maestro 3 spike ran on a real Android emulator, with the Wikipedia app of the e2e suite installed
+# and at its first launch:
+#   maestro test --maestro-3 -p android --udid <serial> -e SEARCH_TERM=Kotlin android.yaml
+# It names elements with `visibleText`, `accessibilityLabel` and `id`, and not with `text`: device-core does not
+# answer a selector that looks in all three texts on Android yet, so `text` fails there as `command_unsupported`.
+appId: org.wikipedia
+name: Search Wikipedia on an Android emulator
+tags:
+  - android
+env:
+  SEARCH_TERM: Maestro
+onFlowComplete:
+  - takeScreenshot: after-the-flow
+---
+- launchApp
+- assertVisible:
+    visibleText: All the world's knowledge
+    timeout: 20000
+- repeat:
+    times: 3
+    commands:
+      - tapOn:
+          accessibilityLabel: Forward
+- tapOn:
+    visibleText: Skip
+- tapOn:
+    visibleText: Search
+- runFlow:
+    when:
+      visible:
+        visibleText: A Faster way to Search
+        timeout: 3000
+    commands:
+      - tapOn:
+          accessibilityLabel: Close
+- retry:
+    maxRetries: 2
+    commands:
+      - tapOn:
+          visibleText: Search Wikipedia
+      - assertVisible:
+          id: org.wikipedia:id/search_src_text
+          timeout: 3000
+- runScript:
+    file: scripts/search-query.js
+    env:
+      TERM: ${SEARCH_TERM}
+- inputText: ${output.query}
+- assertVisible:
+    id: search_list0
+    timeout: 15000
+- takeScreenshot: search-results
