@@ -1,9 +1,6 @@
 package maestro.flowexecutor.maestro3.behavior
 
-import kotlinx.coroutines.awaitCancellation
 import maestro.flowexecutor.maestro3.commands.Scripts
-import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
-import maestro.utils.artifacts.ArtifactManifest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -40,19 +37,5 @@ internal class ScriptsWhoseCloseHangs(real: Scripts) : Scripts by real {
     override fun close() {
         called.incrementAndGet()
         CountDownLatch(1).await()
-    }
-}
-
-/** The artifact sink it is given, with a `finish()` that waits until it is cancelled. */
-internal class ArtifactsWhoseFinishHangs(real: ArtifactSink) : ArtifactSink by real {
-    private val called = AtomicInteger()
-
-    /** How many times `finish()` was called. */
-    val finishes: Int
-        get() = called.get()
-
-    override suspend fun finish(): ArtifactManifest {
-        called.incrementAndGet()
-        awaitCancellation()
     }
 }

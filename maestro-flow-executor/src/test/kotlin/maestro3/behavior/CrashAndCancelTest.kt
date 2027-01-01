@@ -23,9 +23,11 @@ import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_F
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.TEARDOWN_TIMED_OUT
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.executor.ArtifactWriter
 import maestro.flowexecutor.maestro3.interpreter.Caps
 import org.junit.jupiter.api.Test
 import java.util.Timer
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.schedule
 
 /**
@@ -408,6 +410,10 @@ class CrashAndCancelTest {
         assertThat(execution.manifest).isNotNull()
     }
 
+    /**
+     * The hang is inside the real artifact writer: an action it does before the manifest never returns. So the
+     * writer's own finishing is what the cap cuts off, and the manifest has to be written all the same.
+     */
     @Test
     fun `finishing the artifacts is capped`() {
         val flow = """
@@ -415,20 +421,26 @@ class CrashAndCancelTest {
             ---
             - tapOn: A
         """
-        lateinit var artifacts: ArtifactsWhoseFinishHangs
+        val reached = AtomicInteger()
+        val neverDone: suspend () -> Unit = {
+            reached.incrementAndGet()
+            awaitCancellation()
+        }
 
         val execution = execute(
             flow,
             caps = Caps(finishArtifactsMs = 200),
-            ports = { it.copy(artifacts = ArtifactsWhoseFinishHangs(it.artifacts).also { hanging -> artifacts = hanging }) },
+            ports = { it.also { built -> (built.artifacts as ArtifactWriter).beforeManifest(neverDone) } },
         )
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
-        assertThat(artifacts.finishes).isAtLeast(1)
+        assertThat(reached.get()).isAtLeast(1)
         assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
         assertThat(execution.failure).isInstanceOf(InternalError::class.java)
         assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
         assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.manifest).isNotNull()
+        assertThat(execution.returned?.artifacts).isEqualTo(execution.manifest)
     }
 
     @Test
@@ -492,6 +504,38 @@ class CrashAndCancelTest {
         assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
     }
 
+    /**
+     * A failed first, and the cancel lands later, while the hook's step is in flight. An executor that only took
+     * the first failure in lifecycle order would report A's.
+     */
+    @Test
+    fun `a cancel decides the verdict over a failure that came before it`() {
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+
+        val execution = cancelledInOnFlowCompleteAfter(StepOutcome.Failed(notFound))
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "C"""", Failed, CANCELLED),
+        ).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+        assertThat(execution.rethrewCancellation).isTrue()
+    }
+
+    @Test
+    fun `a cancel decides the verdict over a crash that came before it`() {
+        val execution = cancelledInOnFlowCompleteAfter(StepOutcome.Failed(AppCrashed(APP_CRASHED, "the app crashed")))
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Failed, APP_CRASHED),
+            StepSummary("""tapOn "C"""", Failed, CANCELLED),
+        ).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+        assertThat(execution.rethrewCancellation).isTrue()
+    }
+
     @Test
     fun `a crash decides the verdict over a step failure`() {
         val flow = """
@@ -533,6 +577,30 @@ class CrashAndCancelTest {
         ).inOrder()
         assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    /**
+     * Executes a flow whose one command, `tapOn: A`, ends as [outcomeOfA], and whose `onFlowComplete` step is in
+     * flight when the caller cancels. The hook has started by then, so the cancel stops no step from starting.
+     */
+    private fun cancelledInOnFlowCompleteAfter(outcomeOfA: StepOutcome): Execution {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "C"))) {
+                cancel.now()
+                awaitCancellation()
+            }
+            outcomeOfA
+        }
+
+        return execute(flow, device, cancel = cancel)
     }
 
     private companion object {
