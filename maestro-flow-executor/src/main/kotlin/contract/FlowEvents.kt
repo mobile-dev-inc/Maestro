@@ -57,7 +57,8 @@ data class FlowStarted(
  * step of the command that runs the subflow as its parent.
  * @property commandId the id of the command this step is an occurrence of, equal to [CommandInfo.id] for
  * that command. A command has one step each time it executes: a command inside a loop gets a new step on
- * every pass, and one inside a retry on every attempt.
+ * every pass, and one inside a retry on every attempt. A command that is skipped, such as one whose condition
+ * does not hold, also gets one step, which finishes [StepOutcome.Skipped], and the commands it holds get none.
  * @property name the command's name, such as `tapOn`.
  * @property description the command described with values filled in. If evaluating it fails, this is the
  * description as written, and the step's [StepFinished] follows at once.

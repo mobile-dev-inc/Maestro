@@ -25,7 +25,10 @@ interface ConformanceHarness<Device> {
 }
 
 /**
- * The flows the suite executes. Each harness writes each one in its executor's flow format. A "top-level
+ * The flows the suite executes. Each harness writes each one in its executor's flow format. Two of them need
+ * something of the flow format itself: a way to tell a command to carry on after a failure
+ * ([CarriesOnAfterAFailure]) and a way to retry a command ([RetryPassesAtSecondAttempt]). An executor without
+ * either cannot pass the suite. A "top-level
  * command" is a command in the flow's own list of commands, not one in a hook, a loop or a subflow.
  *
  * A flow may nest deeper than its scenario asks, such as a loop inside the subflow. The suite checks the
@@ -36,7 +39,10 @@ interface ConformanceHarness<Device> {
  * a flow has no command that is skipped together with what it holds.
  */
 enum class ConformanceScenario {
-    /** At least two top-level commands, none of which holds other commands. Every step passes and has no parent. */
+    /**
+     * At least two top-level commands, none of which holds other commands. Every step passes and has no parent.
+     * A command may be skipped instead: it still has its one step, which finishes `Skipped`.
+     */
     Passes,
 
     /**

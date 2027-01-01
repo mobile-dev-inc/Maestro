@@ -13,7 +13,8 @@ class ScriptedHarness(private val fault: Fault) : ConformanceHarness<FakeDevice>
     override fun device() = FakeDevice()
 
     override fun flow(scenario: ConformanceScenario): ScenarioFlow = when (scenario) {
-        ConformanceScenario.Passes -> single("pass\npass\n")
+        // A command may be skipped, as long as it has its one step.
+        ConformanceScenario.Passes -> single(if (fault == Fault.ACommandIsSkipped) "pass\nskip\npass\n" else "pass\npass\n")
         // The first command may be a retry whose first attempt fails, as long as the retry passes.
         ConformanceScenario.SecondStepFails -> single(if (fault == Fault.FirstCommandRetries) "retry flaky\nfail\npass\n" else "pass\nfail\npass\n")
         ConformanceScenario.LoopOfThreePasses -> single("loop 3 pass\n")

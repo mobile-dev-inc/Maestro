@@ -30,6 +30,8 @@ Three more tests there keep the import rules honest. Every main source file decl
 - A command gets one step each time it executes. A command inside a loop gets a new step on every pass, and one inside a retry on every attempt. A pass or an attempt gets no step of its own, so the events do not say where one ends. A step's parent is always a step of the command its own command is written inside, and a top-level command's step has none.
 - A step that was open when the caller cancelled the flow finishes `Failed` with a `Cancelled` failure, and no step starts after the cancel. A loop, retry or subflow step that fails because a step inside it failed finishes `Failed` with that step's failure, unless its own command was told to carry on after a failure (in Maestro's flow syntax, a command marked optional). Then it finishes `Warned` with that failure, and the flow carries on.
 - `Warned` means the command failed and the flow was told to carry on. Later commands execute, and the flow can still pass.
+- A command that is skipped, such as one whose condition does not hold, gets one step, which finishes `Skipped`. The commands it holds get no step.
+- `StepFinished.failure` is the outcome's failure for `Failed` and `Warned`, and null for `Passed` and `Skipped`.
 - A step inside a retry whose command fails finishes `Failed`, with its failure and the usual try at a screenshot, even when a later attempt passes. The retry's step then finishes `Passed` and the flow can pass. So a `Failed` step can appear in a flow whose verdict is `Passed`: only the result's verdict says whether the flow failed.
 - `InvalidFlowException`'s message is built from its diagnostics, one line each, so a log that prints only the message says what is wrong.
 - A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and gives a command's parent, and `FlowInfo.commandAt` resolves one.
@@ -44,7 +46,7 @@ The events and every type they carry are pinned by `src/test/resources/flow-even
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks twenty rules of the contract, and only these:
+The suite checks twenty-one rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -66,8 +68,9 @@ The suite checks twenty rules of the contract, and only these:
 18. A warned step lets the flow carry on.
 19. A step that fails inside a retry is `Failed`, and the retry can still pass.
 20. A step that holds a failed step fails with its failure.
+21. A step's failure field agrees with its outcome.
 
-The contract has more rules than these twenty. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these twenty-one. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
 The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It also compares the workspace before and after. It asserts only on the events the executor sends, the results it returns, what `readFlow` says, what is in that directory and whether the workspace changed. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
@@ -77,7 +80,7 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 
 | Scenario | The flow |
 |---|---|
-| `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
+| `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent. A command may be skipped instead: it still has its one step, which finishes `Skipped` |
 | `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The first command may be a retry with a step inside it that finishes `Failed`, as long as the retry passes. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
 | `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has exactly one step, and each of the three steps inside has it as its parent |
 | `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has exactly one step, and each of that use's subflow steps has it as its parent |
@@ -87,9 +90,11 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 | `RetryPassesAtSecondAttempt` | One top-level command, a retry, with one command inside it. The command inside fails in the first attempt and passes in the second, so the retry and the flow pass. The harness's fake device has to make that happen, for example with an element that is missing the first time it is asked for and there the second. The command inside must touch the device, and the fake device must be able to take a screenshot |
 | `FailsInsideACommand` | At least three top-level commands. The first passes. The second holds exactly one command, which fails: it is a loop (one pass is enough) or a command that runs a subflow file with one command and no hooks. Nothing carries on after the failure, so the rest do not execute and the flow fails. The command inside must touch the device, and the fake device must be able to take a screenshot |
 
+**The scenarios require two things of every executor's flow format:** a way to tell a command to carry on after a failure (`CarriesOnAfterAFailure`) and a way to retry a command (`RetryPassesAtSecondAttempt`). An executor without either cannot pass the suite.
+
 A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason. In the five scenarios where the flow passes, every command that is not inside a loop or a retry must execute exactly once, the commands of a subflow included, because the suite expects exactly one step for each. So such a flow has no command that is skipped together with what it holds.
 
-Before it checks a rule, the suite checks that the flow did what its scenario asks: `Passes`, `LoopOfThreePasses` and `SubflowUsedTwice` must end with the verdict `Passed`, `SecondStepFails` and `FailsInsideACommand` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. The tests that read the second command of `SecondStepFails` and of `CarriesOnAfterAFailure` also check that `readFlow` gives it no subcommands and no subflow. The retry's tests check that the first command of `RetryPassesAtSecondAttempt` holds exactly one command, and the inner failure test that the second command of `FailsInsideACommand` does. The verdict of `CarriesOnAfterAFailure` and of `RetryPassesAtSecondAttempt` is not checked this way: that those flows pass is a rule, so a wrong verdict there is reported by the rule's test and may be the executor's doing or the flow's. A flow that does not do what its scenario asks is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
+Before it checks a rule, the suite checks that the flow did what its scenario asks: `Passes`, `LoopOfThreePasses` and `SubflowUsedTwice` must end with the verdict `Passed`, `SecondStepFails` and `FailsInsideACommand` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. The tests that read the second command of `SecondStepFails` and of `CarriesOnAfterAFailure` also check that `readFlow` gives it no subcommands and no subflow. The four tests of `CarriesOnAfterAFailure` also check that the flow has exactly three top-level commands and that the third is not skipped. The retry's tests check that the first command of `RetryPassesAtSecondAttempt` holds exactly one command, and that the command inside did not simply pass at its first attempt (which points at the fake device), and the inner failure test that the second command of `FailsInsideACommand` does. The verdict of `CarriesOnAfterAFailure` and of `RetryPassesAtSecondAttempt` is not checked this way: that those flows pass is a rule, so a wrong verdict there is reported by the rule's test and may be the executor's doing or the flow's. A flow that does not do what its scenario asks is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
 
 In `WaitsUntilCancelled` the suite waits up to 30 seconds for the first `StepStarted`, cancels the execution, and waits up to 30 seconds for it to end. In every other scenario it waits up to 30 seconds for the execution to end. An executor that hangs fails the test, with a message that names the scenario, instead of hanging the build.
 
@@ -136,10 +141,12 @@ The suite's listener suspends before it records each event, as a listener that w
 | A step that fails inside a retry is `Failed`, and the retry can still pass | `a retry has one step, and its command a step for each attempt` | In `RetryPassesAtSecondAttempt`, the retry has exactly one step, the command inside it has exactly two, and both name the retry's step as their parent |
 | | `a failed attempt is Failed and the retry passes` | The first of those two steps finishes `Failed` with a failure other than `Cancelled`, before the second starts. The second finishes `Passed`, and so does the retry's step. The result has the verdict `Passed` and no failure |
 | A step that holds a failed step fails with its failure | `a step that holds a failed step fails with its failure` | In `FailsInsideACommand`, the second command and the command inside it have exactly one step each, and the inner step names the other as its parent. The inner step finishes `Failed` with a failure other than `Cancelled`, and first. The second command's step finishes `Failed` with an equal failure: the same class, code, message, detail and every other field |
+| A step's failure field agrees with its outcome | `a step's failure field agrees with its outcome` | In every scenario, every `StepFinished` has a `failure` field equal to its outcome's failure when the outcome is `Failed` or `Warned`, and null when it is `Passed` or `Skipped` |
 
-Two things follow from how these are checked:
+Three things follow from how these are checked:
 
 - **Every step's command id must be one `readFlow` reports.** A step for a command that is not written in the file fails the suite. Such a command gets no command id and no step.
+- **A step that holds a failed step carries an equal failure, in every field.** An executor that wraps another one cannot add context to the failure on the way up, such as the name of the loop or the subflow: the holder's failure and the flow's failure must equal the inner step's.
 - **A step's file is compared with its command's as a normalized absolute path.** The suite's workspace root is a real path, with no symbolic link in it, so an executor that resolves links and one that does not report the same paths.
 
 ### What the suite does not check
@@ -168,7 +175,8 @@ An executor has to cover these in its own tests:
 - A listed file that is only written after `FlowFinished`. The suite reads the output directory once the execution has ended.
 - A step that starts after the caller's cancel and before the open step finishes as cancelled. The cancel test reads from the first `StepFinished` with a `Cancelled` failure.
 - That `StepStarted.description` has values filled in.
-- Step outcomes, and that `StepFinished.failure` agrees with the outcome.
+- Step outcomes other than the ones the rules table names.
+- A command that is skipped together with the commands it holds: that it has one `Skipped` step and they have none. One variant of the scripted executor's harness has a skipped command, which holds nothing.
 - Hooks: that a hook gets no step of its own, and which parent a hook's commands have. No scenario has hooks.
 - The step of a command with inline commands. No scenario has to have one. The parent of every step is checked wherever a harness's flows have them.
 - That `readFlow` and `execute` share no state. The suite uses one executor for both.
@@ -211,7 +219,7 @@ The contract does not say these yet, and the suite checks none of them:
 
 ### How the suite itself is tested
 
-`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. One version is not broken, and no test may fail for it: it starts the `SecondStepFails` flow with a retry whose command fails in the first attempt and passes in the second. The step that failed stays `Failed`, the retry's step passes, and the second command still executes. That version keeps the test that a failure stops the commands after it from reading a failure inside the first command. The rule itself, that a `Failed` step does not by itself fail the flow, is checked by `RetryPassesAtSecondAttempt`.
+`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Two versions are not broken, and no test may fail for them. One has a skipped command in the `Passes` flow, with its one `Skipped` step. The other starts the `SecondStepFails` flow with a retry whose command fails in the first attempt and passes in the second. The step that failed stays `Failed`, the retry's step passes, and the second command still executes. The second version keeps the test that a failure stops the commands after it from reading a failure inside the first command. The rule itself, that a `Failed` step does not by itself fail the flow, is checked by `RetryPassesAtSecondAttempt`.
 
 Every test has been seen failing for at least one broken version. Not every assertion inside a test has. These have no broken version of their own yet:
 
@@ -225,7 +233,7 @@ Every test has been seen failing for at least one broken version. Not every asse
 - `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist, and a link that leads nowhere.
 - `the manifest is written and is the result's artifacts`: a `manifest.json` that changes after `FlowFinished`.
 - The check that the second command of `SecondStepFails` holds no other commands: a second command that runs a subflow. A loop has been seen failing.
-- The same check for `CarriesOnAfterAFailure`, the check that the retry holds exactly one command, and the check that the second command of `FailsInsideACommand` does. None has a harness that gets it wrong.
+- The check that the second command of `CarriesOnAfterAFailure` holds no other commands, the check that the retry holds exactly one command, and the check that the second command of `FailsInsideACommand` does. None has a harness that gets it wrong.
 - `a step that holds a failed step fails with its failure`: an inner step that is not `Failed`, by itself. `FailsInsideACommand` with a subflow in place of the loop has not been run.
 - `a failed attempt is Failed and the retry passes`: a second attempt that is not `Passed`, a first attempt that finishes after the second starts, and a verdict other than `Passed`.
 - `the flow carries on after a warned step`: a third command whose step does not finish `Passed`.

@@ -93,6 +93,24 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     @Test
+    fun `a step's failure field agrees with its outcome`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            val disagree = execution.events.filterIsInstance<StepFinished>().filter { finished ->
+                val expected = when (val outcome = finished.outcome) {
+                    is StepOutcome.Failed -> outcome.failure
+                    is StepOutcome.Warned -> outcome.failure
+                    is StepOutcome.Passed, is StepOutcome.Skipped -> null
+                }
+                finished.failure != expected
+            }
+            assertWithMessage(
+                "${execution.scenario}: the StepFinished events whose failure field is not what the outcome says. " +
+                    "It equals the outcome's failure for Failed and Warned, and is null for Passed and Skipped",
+            ).that(disagree.map { "step ${it.stepId}: outcome ${it.outcome}, failure ${it.failure}" }).isEmpty()
+        }
+    }
+
+    @Test
     fun `step ids increase`() {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
             val ids = execution.stepsStarted.map { it.stepId }
@@ -539,7 +557,7 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a step whose command was told to carry on finishes Warned`() {
         val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
-        checkSecondCommandHoldsNothing(execution)
+        checkCarryOnFlow(execution)
 
         val scenario = execution.scenario
         val step = onlyStepOf(execution, SECOND_COMMAND, "the second command")
@@ -554,7 +572,7 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a warned step has a screenshot`() {
         val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
-        checkSecondCommandHoldsNothing(execution)
+        checkCarryOnFlow(execution)
 
         val step = onlyStepOf(execution, SECOND_COMMAND, "the second command")
         checkHasScreenshot(execution, step, "the second command's, which finishes Warned")
@@ -563,6 +581,7 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `the flow carries on after a warned step`() {
         val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+        checkCarryOnFlow(execution)
 
         val scenario = execution.scenario
         // With no step of the second command that finishes there is nothing to read this from, and the Warned test says so.
@@ -584,6 +603,7 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a flow that carried on after a failure passes`() {
         val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+        checkCarryOnFlow(execution)
 
         checkPassed(execution, "The second command fails and was told to carry on, and every other command passes")
     }
@@ -596,6 +616,13 @@ abstract class FlowExecutorConformanceTest<Device> {
         val retry = retryOf(execution)
         val retryStep = onlyStepOf(execution, retry.id, "the retry")
         val attempts = execution.stepsStarted.filter { it.commandId == retry.subcommands.single().id }
+        if (attempts.size == 1 && outcomeOf(execution, attempts.single().stepId) == StepOutcome.Passed) {
+            fail(
+                "${scenario.label}: the command inside the retry of the harness's flow must fail at its first attempt and pass at its " +
+                    "second, but it has one step, which passed. Check the fake device. " +
+                    "An executor that gives the failed attempt no step looks the same",
+            )
+        }
         assertWithMessage(
             "$scenario: the steps of the command inside the retry (${retry.subcommands.single().id}). " +
                 "It fails in the first attempt and passes in the second, so it must have exactly two",
@@ -692,6 +719,31 @@ abstract class FlowExecutorConformanceTest<Device> {
             "${execution.scenario}: the steps of other commands that started after step ${inner.stepId} failed inside the second command. " +
                 "Nothing carries on after the failure, so the commands after it must not execute",
         ).that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+    }
+
+    /**
+     * What [ConformanceScenario.CarriesOnAfterAFailure] asks of the flow itself, so a flow that gets it wrong is
+     * reported as the harness's mistake: exactly three top-level commands, the second holding no other
+     * commands, and the third not skipped.
+     */
+    private fun checkCarryOnFlow(execution: Execution) {
+        checkSecondCommandHoldsNothing(execution)
+        val flow = try {
+            harness.executor.readFlow(execution.flowFile)
+        } catch (ignored: InvalidFlowException) {
+            // A readFlow that throws for a flow that must load is the command id tests' to report.
+            return
+        }
+        if (flow.commands.size != CARRY_ON_COMMANDS) {
+            fail(
+                "${execution.scenario.label}: the harness's flow must have exactly three top-level commands, " +
+                    "but readFlow gives it ${flow.commands.size}",
+            )
+        }
+        val third = execution.stepsStarted.filter { it.commandId == THIRD_COMMAND }.map { it.stepId }
+        if (third.any { outcomeOf(execution, it) is StepOutcome.Skipped }) {
+            fail("${execution.scenario.label}: the third command of the harness's flow must execute and pass, but its step was skipped")
+        }
     }
 
     /** The id of the one step of a command that executes once. */
@@ -1098,6 +1150,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val WAIT_LIMIT = 30.seconds
         val POLL_INTERVAL = 10.milliseconds
         const val LOOP_PASSES = 3
+        const val CARRY_ON_COMMANDS = 3
 
         val FIRST_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 0)
 

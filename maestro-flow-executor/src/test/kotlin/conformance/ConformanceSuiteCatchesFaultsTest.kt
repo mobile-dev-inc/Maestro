@@ -314,16 +314,54 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.ContainerReportsPassed to setOf(INSIDE_FAILURE),
         Fault.ContainerReportsWarned to setOf(INSIDE_FAILURE),
         Fault.ContainerCarriesAnotherFailure to setOf(INSIDE_FAILURE),
+        Fault.WarnedStepHasNoFailureField to setOf(FAILURE_FIELD),
+        Fault.FailedStepHasNoFailureField to setOf(FAILURE_FIELD),
+        Fault.PassedStepCarriesAFailure to setOf(FAILURE_FIELD),
+        // Nothing fails, and nothing should. A command that is skipped has one step, which finishes Skipped.
+        Fault.ACommandIsSkipped to emptySet(),
     )
 
     @Test
     fun `a failing command that holds other commands is reported as the scenario's`() {
-        val run = runSuite(Fault.None, nestedFailure = true)
+        val run = runSuite(Fault.None, otherFlow = ConformanceScenario.SecondStepFails to "pass\nloop 1 fail\npass\n")
 
         assertThat(run.failures.keys).containsExactly(SCREENSHOT, STOPS_AFTER_FAILURE)
         for ((test, message) in run.failures) {
             assertWithMessage("The failure message of \"$test\"").that(message)
                 .startsWith("Scenario `SecondStepFails`: the second command of the harness's flow must hold no other commands")
+        }
+    }
+
+    @Test
+    fun `a retry whose command passes at once is reported as the scenario's`() {
+        val run = runSuite(Fault.None, otherFlow = ConformanceScenario.RetryPassesAtSecondAttempt to "retry pass\n")
+
+        assertThat(run.failures.keys).containsExactly(RETRY_STEPS)
+        assertThat(run.failures.getValue(RETRY_STEPS)).startsWith(
+            "Scenario `RetryPassesAtSecondAttempt`: the command inside the retry of the harness's flow must fail at its first attempt " +
+                "and pass at its second",
+        )
+    }
+
+    @Test
+    fun `a carry-on flow without exactly three commands is reported as the scenario's`() {
+        val run = runSuite(Fault.None, otherFlow = ConformanceScenario.CarriesOnAfterAFailure to "pass\nwarn\n")
+
+        assertThat(run.failures.keys).containsExactly(WARNED, WARNED_SCREENSHOT, CARRIES_ON, CARRIED_ON_VERDICT)
+        for ((test, message) in run.failures) {
+            assertWithMessage("The failure message of \"$test\"").that(message)
+                .startsWith("Scenario `CarriesOnAfterAFailure`: the harness's flow must have exactly three top-level commands")
+        }
+    }
+
+    @Test
+    fun `a carry-on flow whose third command is skipped is reported as the scenario's`() {
+        val run = runSuite(Fault.None, otherFlow = ConformanceScenario.CarriesOnAfterAFailure to "pass\nwarn\nskip\n")
+
+        assertThat(run.failures.keys).containsExactly(WARNED, WARNED_SCREENSHOT, CARRIES_ON, CARRIED_ON_VERDICT)
+        for ((test, message) in run.failures) {
+            assertWithMessage("The failure message of \"$test\"").that(message)
+                .startsWith("Scenario `CarriesOnAfterAFailure`: the third command of the harness's flow must execute and pass")
         }
     }
 
@@ -357,8 +395,9 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 37
+        const val RULE_TESTS = 38
 
+        const val FAILURE_FIELD = "a step's failure field agrees with its outcome"
         const val WARNED = "a step whose command was told to carry on finishes Warned"
         const val WARNED_SCREENSHOT = "a warned step has a screenshot"
         const val CARRIES_ON = "the flow carries on after a warned step"
@@ -388,7 +427,11 @@ class ConformanceSuiteCatchesFaultsTest {
     /** The outcome of running [FaultyExecutorConformanceSuite]: the tests that ran, and the failed ones' messages. */
     private class SuiteRun(val tests: List<String>, val failures: Map<String, String>)
 
-    private fun runSuite(fault: Fault, mistakenScenario: ConformanceScenario? = null, nestedFailure: Boolean = false): SuiteRun {
+    private fun runSuite(
+        fault: Fault,
+        mistakenScenario: ConformanceScenario? = null,
+        otherFlow: Pair<ConformanceScenario, String>? = null,
+    ): SuiteRun {
         val tests = mutableListOf<String>()
         val failures = mutableMapOf<String, String>()
         val listener = object : TestExecutionListener {
@@ -407,13 +450,17 @@ class ConformanceSuiteCatchesFaultsTest {
 
         System.setProperty(FaultyExecutorConformanceSuite.FAULT_PROPERTY, fault.name)
         mistakenScenario?.let { System.setProperty(FaultyExecutorConformanceSuite.MISTAKEN_SCENARIO_PROPERTY, it.name) }
-        if (nestedFailure) System.setProperty(FaultyExecutorConformanceSuite.NESTED_FAILURE_PROPERTY, "true")
+        otherFlow?.let { (scenario, script) ->
+            System.setProperty(FaultyExecutorConformanceSuite.OTHER_FLOW_SCENARIO_PROPERTY, scenario.name)
+            System.setProperty(FaultyExecutorConformanceSuite.OTHER_FLOW_PROPERTY, script)
+        }
         try {
             LauncherFactory.create().execute(request, listener)
         } finally {
             System.clearProperty(FaultyExecutorConformanceSuite.FAULT_PROPERTY)
             System.clearProperty(FaultyExecutorConformanceSuite.MISTAKEN_SCENARIO_PROPERTY)
-            System.clearProperty(FaultyExecutorConformanceSuite.NESTED_FAILURE_PROPERTY)
+            System.clearProperty(FaultyExecutorConformanceSuite.OTHER_FLOW_SCENARIO_PROPERTY)
+            System.clearProperty(FaultyExecutorConformanceSuite.OTHER_FLOW_PROPERTY)
         }
         assertWithMessage("The launcher ran no tests for $fault").that(tests).isNotEmpty()
         return SuiteRun(tests, failures)

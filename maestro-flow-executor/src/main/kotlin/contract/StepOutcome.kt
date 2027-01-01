@@ -7,7 +7,8 @@ sealed interface StepOutcome {
     data object Passed : StepOutcome
 
     /**
-     * The step did not execute.
+     * The step did not execute. A command that is skipped, such as one whose condition does not hold, gets one
+     * step, which finishes with this outcome. The commands it holds get no step.
      *
      * @property reason why it was skipped, in words.
      */

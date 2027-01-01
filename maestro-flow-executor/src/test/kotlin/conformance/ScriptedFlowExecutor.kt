@@ -332,6 +332,21 @@ enum class Fault {
      * another message than the inner step's.
      */
     ContainerCarriesAnotherFailure,
+
+    /** Sends the `StepFinished` of a `Warned` step with a null `failure` field. */
+    WarnedStepHasNoFailureField,
+
+    /** Sends the `StepFinished` of a `Failed` step with a null `failure` field, also that of a cancelled step. */
+    FailedStepHasNoFailureField,
+
+    /** Sends the `StepFinished` of a `Passed` step with a failure in its `failure` field. */
+    PassedStepCarriesAFailure,
+
+    /**
+     * Leaves the executor as it is. The harness's `Passes` flow has a command that is skipped. This is not a
+     * fault: a skipped command has one step, which finishes `Skipped`.
+     */
+    ACommandIsSkipped,
 }
 
 /**
@@ -344,6 +359,7 @@ enum class Fault {
  * - `fail`: a step that fails.
  * - `warn`: a step that fails in a command told to carry on. The step finishes `Warned`, with a screenshot,
  *   and the flow goes on.
+ * - `skip`: a step that is skipped, as a command whose condition does not hold is.
  * - `wait`: a step that waits on the device until the execution is cancelled.
  * - `flaky`: a step that fails the first time the command executes, with a screenshot, and passes after that.
  * - `retry <command>`: executes the command, and once more if it failed. The retry has one step, and the
@@ -434,11 +450,11 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     }
 }
 
-private enum class Action { Pass, Fail, Warn, Wait, Flaky, Retry, Loop, Run }
+private enum class Action { Pass, Fail, Warn, Skip, Wait, Flaky, Retry, Loop, Run }
 
 /** The commands that are one word and hold nothing. */
 private val ONE_WORD_ACTIONS =
-    mapOf("pass" to Action.Pass, "fail" to Action.Fail, "warn" to Action.Warn, "wait" to Action.Wait, "flaky" to Action.Flaky)
+    mapOf("pass" to Action.Pass, "fail" to Action.Fail, "warn" to Action.Warn, "skip" to Action.Skip, "wait" to Action.Wait, "flaky" to Action.Flaky)
 
 private class Script(val file: Path, val commands: List<ScriptCommand>, val files: List<Path>) {
     val name: String get() = file.fileName.toString().substringBeforeLast('.')
@@ -908,7 +924,7 @@ private class ScriptRun(
 
     /** Does what the command says. [stepId] is the parent of the steps the command holds, if it holds any. */
     private suspend fun perform(command: ScriptCommand, commandId: String, stepId: Int?): Failure? = when (command.action) {
-        Action.Pass -> null
+        Action.Pass, Action.Skip -> null
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
         Action.Warn -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails, and the flow goes on")
         Action.Wait -> {
@@ -942,6 +958,7 @@ private class ScriptRun(
         const val SCREENSHOT_DIGITS = 3
         const val NO_SUCH_STEP = 999
         const val MISSING_FILE = "${BundleLayout.LOGS_DIR}/crash.txt"
+        val PASSED_ANYWAY = ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "This step passed")
     }
 
     private fun stepFinished(stepId: Int, failure: Failure?): StepFinished =
@@ -949,9 +966,10 @@ private class ScriptRun(
 
     private fun stepFinished(stepId: Int, outcome: StepOutcome): StepFinished {
         val carried = when (outcome) {
-            is StepOutcome.Failed -> outcome.failure
-            is StepOutcome.Warned -> outcome.failure
-            else -> null
+            is StepOutcome.Failed -> outcome.failure.takeUnless { fault == Fault.FailedStepHasNoFailureField }
+            is StepOutcome.Warned -> outcome.failure.takeUnless { fault == Fault.WarnedStepHasNoFailureField }
+            is StepOutcome.Passed -> PASSED_ANYWAY.takeIf { fault == Fault.PassedStepCarriesAFailure }
+            is StepOutcome.Skipped -> null
         }
         return StepFinished(flowId, stepId, outcome, carried, consoleOutput = emptyList(), finishedAt = Instant.now())
     }
@@ -988,6 +1006,7 @@ private class ScriptRun(
     }
 
     private fun outcomeWithoutFailure(command: ScriptCommand): StepOutcome {
+        if (command.action == Action.Skip) return StepOutcome.Skipped("Line ${command.line} says to skip")
         val earlier = failedAttempt
         val retried = command.action == Action.Retry && earlier != null
         return if (fault == Fault.RetryStepReportsFailed && retried) StepOutcome.Failed(checkNotNull(earlier)) else StepOutcome.Passed
