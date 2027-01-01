@@ -18,13 +18,20 @@ class FlowOptionsTest {
     }
 
     @Test
-    fun `scriptHttpProxy is the last field, so the fields before it keep their positions`() {
+    fun `the fields are these, in this order`() {
         val fields = FlowOptions::class.primaryConstructor!!.parameters.map { it.name }
-        assertThat(fields.last()).isEqualTo("scriptHttpProxy")
+        assertThat(fields).containsExactly("env", "outputDir", "lines", "appId", "captureFullArtifacts", "scriptHttpProxy").inOrder()
 
-        val options = FlowOptions(emptyMap(), outputDir, 1..3, "com.example.app", true, true, true)
-        assertThat(options.captureDeviceLogs).isTrue()
+        val options = FlowOptions(emptyMap(), outputDir, 1..3, "com.example.app", true)
+        assertThat(options.captureFullArtifacts).isTrue()
         assertThat(options.scriptHttpProxy).isNull()
+    }
+
+    @Test
+    fun `captureFullArtifacts is off unless asked for`() {
+        val options = FlowOptions(env = emptyMap(), outputDir = outputDir)
+
+        assertThat(options.captureFullArtifacts).isFalse()
     }
 
     @Test
