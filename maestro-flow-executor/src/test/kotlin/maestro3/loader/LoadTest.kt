@@ -1351,6 +1351,71 @@ class LoadTest {
     }
 
     /**
+     * The first list is what the syntax doc's "Every command, before and after" adds or changes. The second is
+     * every command of 2.x that the doc does not mention, which its "Commands that don't change" keeps as it is.
+     */
+    @Test
+    fun `every command of the syntax that the spike has not built says not built yet, and only a name in neither list is unknown`() {
+        val addedOrChanged = listOf(
+            "doubleTapOn", "longPressOn", "eraseText", "copyTextFrom", "assertNotVisible", "wait", "swipe", "drag",
+            "swipeUntilVisible", "clearState", "clearKeychain", "setPermissions", "addFile", "addMedia", "travel", "setLocation",
+        )
+        val unchanged = listOf(
+            "back", "pressKey", "hideKeyboard", "pasteText", "setClipboard", "openLink", "stopApp", "killApp", "evalScript",
+            "assertTrue", "assertScreenshot", "assertWithAI", "assertNoDefectsWithAI", "extractTextWithAI",
+            "inputRandomText", "inputRandomNumber", "inputRandomEmail", "inputRandomPersonName", "inputRandomCityName",
+            "inputRandomCountryName", "inputRandomColorName", "setOrientation", "startRecording", "stopRecording",
+            "setAirplaneMode", "toggleAirplaneMode", "setDarkMode", "toggleDarkMode", "assertDarkMode", "assertLightMode", "action",
+        )
+
+        (addedOrChanged + unchanged).forEach { command ->
+            val problem = theOnly(load("appId: com.example\n---\n- $command"))
+
+            assertWithMessage(command).that(problem.code).isEqualTo(COMMAND_NOT_BUILT)
+            assertSays(problem.message, command)
+            assertSays(problem.message, "not built yet")
+            assertThat(problem.line).isEqualTo(3)
+        }
+        listOf("explode", "tapon", "Back", "pressKeys").forEach { command ->
+            val problem = theOnly(load("appId: com.example\n---\n- $command"))
+
+            assertWithMessage(command).that(problem.code).isEqualTo(COMMAND_UNKNOWN)
+        }
+    }
+
+    @Test
+    fun `every key of launchApp and of tapOn that the spike has not built says not built yet`() {
+        val notBuilt = mapOf(
+            "launchApp" to listOf("clearState", "clearKeychain", "permissions", "arguments", "stopApp"),
+            "tapOn" to listOf("repeat"),
+        )
+
+        notBuilt.forEach { (command, keys) ->
+            keys.forEach { key ->
+                val main = if (command == "tapOn") "text: A, " else ""
+                val problem = theOnly(load("appId: com.example\n---\n- $command: {$main$key: 1}"))
+
+                assertWithMessage("$command.$key").that(problem.code).isEqualTo(KEY_NOT_BUILT)
+                assertSays(problem.message, key)
+                assertSays(problem.message, "not built yet")
+            }
+        }
+    }
+
+    @Test
+    fun `a selector key that is not built, or is removed, says so beside a point too`() {
+        val beside = mapOf("below: Header" to "not built yet", "index: 1" to "not built yet", "checked: true" to "removed")
+
+        beside.forEach { (key, says) ->
+            val problems = load("appId: com.example\n---\n- tapOn: {point: [\"50%\", \"50%\"], $key}")
+
+            assertWithMessage(key).that(problems).hasSize(1)
+            assertSays(problems.single().message, key.substringBefore(":"))
+            assertSays(problems.single().message, says)
+        }
+    }
+
+    /**
      * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
      * that are not text.
      */

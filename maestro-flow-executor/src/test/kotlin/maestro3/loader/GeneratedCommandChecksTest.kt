@@ -18,6 +18,7 @@ import maestro.flowexecutor.maestro3.commands.ElementOrPoint
 import maestro.flowexecutor.maestro3.commands.ElementSelector
 import maestro.flowexecutor.maestro3.commands.Expr
 import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.KEY_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.MillisType
@@ -125,15 +126,107 @@ class GeneratedCommandChecksTest {
         }
     }
 
+    @TestFactory
+    fun `every command says label is now description`(): List<DynamicTest> = commandClasses.keys.map { command ->
+        dynamicTest("$command says label is now description") {
+            val flow = flowOf(specOf(command)) { keys -> keys["label"] = "the step" }
+
+            val problems = load(flow, filesNamedIn(specOf(command))).map { it.message }
+
+            assertWithMessage(flow).that(problems).hasSize(1)
+            assertSays(problems.single(), "label")
+            assertSays(problems.single(), "is now")
+            assertSays(problems.single(), "description")
+        }
+    }
+
+    /** A selector is written under `tapOn` and `assertVisible`, and under `visible` and `notVisible` of every condition. */
+    @TestFactory
+    fun `every place a selector is written says which of its 2_x keys are removed`(): List<DynamicTest> =
+        forEverySelector("says each removed selector key is removed") { spec, selector ->
+            REMOVED_SELECTOR_KEYS.forEach { key ->
+                val flow = flowOf(spec) { keys -> writeBeside(keys, selector, key) }
+
+                val problems = load(flow, filesNamedIn(spec)).map { it.message }
+
+                assertWithMessage(flow).that(problems).hasSize(1)
+                assertSays(problems.single(), key)
+                assertSays(problems.single(), "removed")
+            }
+        }
+
+    @TestFactory
+    fun `every place a selector is written says which selector keys are not built`(): List<DynamicTest> =
+        forEverySelector("says each selector key that is not built is not built yet") { spec, selector ->
+            NOT_BUILT_SELECTOR_KEYS.forEach { key ->
+                val flow = flowOf(spec) { keys -> writeBeside(keys, selector, key) }
+
+                val problems = load(flow, filesNamedIn(spec))
+
+                assertWithMessage(flow).that(problems.map { it.code }).containsExactly(KEY_NOT_BUILT)
+                assertSays(problems.single().message, key)
+                assertSays(problems.single().message, "not built yet")
+            }
+        }
+
+    /** A command that takes no element says so of every key of an element that it does not have itself. */
+    @TestFactory
+    fun `every command that takes no element says so of an element's keys`(): List<DynamicTest> {
+        val withAnElement = selectorPlaces().filter { (_, place) -> place.path.isEmpty() }.map { (spec, _) -> spec.name }
+        return commandClasses.keys.filterNot { it in withAnElement }.map { command ->
+            dynamicTest("$command takes no element") {
+                val spec = specOf(command)
+                (ELEMENT_KEYS - spec.keys.map { it.name }.toSet()).forEach { key ->
+                    val flow = flowOf(spec) { keys -> keys[key] = "1" }
+
+                    val problems = load(flow, filesNamedIn(spec)).map { it.message }
+
+                    assertWithMessage(flow).that(problems).hasSize(1)
+                    assertSays(problems.single(), command)
+                    assertSays(problems.single(), "no element")
+                    assertSays(problems.single(), key)
+                }
+            }
+        }
+    }
+
     /**
      * One place a command's YAML can hold a script.
      *
      * @property path the keys it is under, from the command's own keys: empty, `[when, visible]`, `[when]`.
      * @property key the declaration of the key itself.
      * @property entries whether the key holds a map whose values are the scripts, as `env` does.
+     * @property inSelector whether the key is one of those that say which element.
      */
-    private class Place(val path: List<String>, val key: KeySpec, val entries: Boolean) {
+    private class Place(val path: List<String>, val key: KeySpec, val entries: Boolean, val inSelector: Boolean = false) {
         val name: String = (path + key.name).joinToString(".")
+    }
+
+    /** Every place a selector is written, by the place of its `text` key. */
+    private fun selectorPlaces(): List<Pair<CommandSpec, Place>> = commandClasses.flatMap { (command, type) ->
+        val spec = specOf(command)
+        placesOf(spec, type).filter { it.inSelector && it.key.name == "text" }.map { spec to it }
+    }
+
+    private fun forEverySelector(check: String, body: (CommandSpec, Place) -> Unit): List<DynamicTest> =
+        selectorPlaces().map { (spec, place) ->
+            dynamicTest("${(listOf(spec.name) + place.path).joinToString(".")} $check") { body(spec, place) }
+        }
+
+    /** Writes [key] beside the selector at [selector], which is found by `text`. */
+    private fun writeBeside(keys: MutableMap<Any?, Any?>, selector: Place, key: String) {
+        if (selector.path.isEmpty()) {
+            keys["text"] = "Sample"
+            keys[key] = "1"
+        } else {
+            replace(keys, selector.path.first(), linkedMapOf(selector.path.last() to linkedMapOf("text" to "Sample", key to "1")))
+        }
+    }
+
+    /** Holds [message] to [words], ignoring case and backticks. */
+    private fun assertSays(message: String, words: String) {
+        val plain = { text: String -> text.replace("`", "").lowercase() }
+        assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
     }
 
     private fun forEveryPlace(check: String, body: (CommandSpec, Place) -> Unit): List<DynamicTest> =
@@ -155,7 +248,7 @@ class GeneratedCommandChecksTest {
             val field = property.name.orEmpty()
             val holder = property.type.classifier as? KClass<*>
             when {
-                holder == Expr::class -> listOf(Place(path, keyFor(spec, field), entries = false))
+                holder == Expr::class -> listOf(Place(path, keyFor(spec, field), entries = false, inSelector = type == ElementSelector::class))
                 holder == Map::class -> listOf(Place(path, keyFor(spec, field), entries = true))
                 holder == Condition::class -> placesOf(spec, holder, path + keyFor(spec, field).name)
                 holder == Element::class && type == Condition::class -> placesOf(spec, holder, path + field)
@@ -266,6 +359,20 @@ class GeneratedCommandChecksTest {
     private companion object {
         /** Where a script is to be written, in what the YAML writer is given. */
         const val SCRIPT_GOES_HERE = "SCRIPT_GOES_HERE"
+
+        /** What the syntax doc's "Elements and points" lists under "Removed in 3.0", but `label`, which every command had. */
+        val REMOVED_SELECTOR_KEYS = listOf(
+            "checked", "focused", "traits", "width", "height", "tolerance", "start", "end", "waitUntilVisible",
+            "waitToSettleTimeoutMs", "delay", "retryTapIfNoChange", "css",
+        )
+
+        /** What the syntax doc gives a selector that the spike has not built. */
+        val NOT_BUILT_SELECTOR_KEYS = listOf(
+            "below", "above", "leftOf", "rightOf", "childOf", "containsChild", "containsDescendants", "index", "enabled", "selected",
+        )
+
+        /** The keys of an element: which one, and how to wait for it. */
+        val ELEMENT_KEYS = listOf("text", "visibleText", "accessibilityLabel", "placeholder", "id", "timeout", "stable")
 
         /** The classes an `Expr` is reached through, beside a command's other keys. */
         val HOLDERS: List<KClass<*>> = listOf(
