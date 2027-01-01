@@ -192,6 +192,45 @@ class ScriptValuesTest {
     }
 
     /**
+     * `output` is carried as JSON text, so the next evaluation reads what JSON makes of it. Each row is what one
+     * script leaves and what the next reads. The rows marked 2.x are where 2.x, which keeps the object itself,
+     * gives something else.
+     */
+    @Test
+    fun `what output keeps and what it loses from one evaluation to the next`() {
+        val nulls = ScriptValue.ListOf(listOf(ScriptValue.Null, ScriptValue.Null))
+        val rows = listOf(
+            // 2.x: the key is there, with the value undefined.
+            Carried("output.gone = undefined", "'gone' in output", ScriptValue.Bool(false)),
+            Carried("output.list = [undefined, undefined]", "output.list", nulls),
+            // 2.x: a Date, with its methods.
+            Carried("output.at = new Date(Date.UTC(2020, 0, 2, 3, 4, 5))", "output.at", ScriptValue.Text("2020-01-02T03:04:05.000Z")),
+            // 2.x: NaN and Infinity.
+            Carried("output.n = [NaN, Infinity]", "output.n", nulls),
+            Carried("output.zero = -0", "Object.is(output.zero, 0)", ScriptValue.Bool(true)),
+            Carried("output.n = [0.1 + 0.2, 2 ** 53 + 2]", "output.n[0] === 0.1 + 0.2 && output.n[1] === 2 ** 53 + 2", ScriptValue.Bool(true)),
+            // 2.x: the order of a hash map, which is not the order written.
+            Carried("output.z = 0; output.a = 0; output.m = 0; output[2] = 0; output[1] = 0", "Object.keys(output).join()", ORDER_WRITTEN),
+            Carried("output.a = {b: {c: {d: [0, {e: 'deep'}]}}}", "output.a.b.c.d[1].e", ScriptValue.Text("deep")),
+            // 2.x: the function, which a later script can call.
+            Carried("output.greet = () => 'hi'", "'greet' in output", ScriptValue.Bool(false)),
+        )
+
+        rows.forEach { row ->
+            inAnEngine { scripts ->
+                val left = scripts.run(row.leaves, scope())
+                val read = scripts.evaluate(row.reads, scope())
+
+                assertWithMessage(row.leaves).that(left).isInstanceOf(ScriptOutcome.Returned::class.java)
+                assertWithMessage(row.leaves).that(read).isEqualTo(returned(row.expected))
+            }
+        }
+    }
+
+    /** What one script [leaves] in `output`, and what the next one [reads] of it. */
+    private class Carried(val leaves: String, val reads: String, val expected: ScriptValue)
+
+    /**
      * In turn: `output` that contains itself, a BigInt in it, and an `output` that says it is to be written as
      * a number, or as nothing. None can be written as the data of an object, so the script that left it fails,
      * and `output` is what it was before that script.
@@ -453,6 +492,9 @@ class ScriptValuesTest {
     private companion object {
         const val THIRTY = 30.0
         const val ONE_AND_A_HALF = 1.5
+
+        /** The keys `z`, `a`, `m`, `2` and `1` in the order JavaScript lists them: whole numbers first, then as written. */
+        val ORDER_WRITTEN = ScriptValue.Text("1,2,z,a,m")
 
         /** The most items the engine reads of a script's value, in all its lists together. */
         const val MOST_ITEMS = 100_000
