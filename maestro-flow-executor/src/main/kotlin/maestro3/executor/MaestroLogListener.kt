@@ -24,7 +24,7 @@ import maestro.utils.artifacts.ArtifactKind
  * The log is a file of the bundle, which is kept and passed on, so it never holds a value the flow evaluated. A
  * step is named by its id, its command's id and its command's name, and never by its description. A failure is
  * its type and its code, and never its message or its detail. What a script printed is not written, and neither
- * is the path of a file a command names.
+ * is the path of a file whose name the flow gives.
  *
  * @param log the log of the execution, which whoever ends the execution writes as the Maestro log.
  */
@@ -51,12 +51,33 @@ internal class MaestroLogListener(private val log: ExecutionLog) : FlowListener 
         log.line("Step ${event.stepId} finished: ${commandOf.remove(event.stepId)}: $ended")
     }
 
-    /** A file a command names has no path on its line: the name is a value the flow evaluated. */
+    /** A file whose name the flow gives has no path on its line: the name is a value the flow evaluated. */
     override suspend fun onArtifactWritten(event: ArtifactWritten) {
         val ofStep = event.stepId?.let { " for step $it" }.orEmpty()
-        val where = if (event.kind == ArtifactKind.TAKE_SCREENSHOT) "under the name the flow gave it" else event.relativePath
+        val where = if (namedByTheFlow(event.kind)) "under the name the flow gave it" else event.relativePath
         log.line("Wrote ${event.kind.name}$ofStep: $where")
     }
+}
+
+/**
+ * Whether a file of [kind] has a name the flow gives, as a command's own file does, and so no path in the log.
+ * There is no `else`: a kind that is added does not compile until it is put on one side here.
+ */
+private fun namedByTheFlow(kind: ArtifactKind): Boolean = when (kind) {
+    ArtifactKind.TAKE_SCREENSHOT,
+    ArtifactKind.SCREENSHOT_DIFF,
+    ArtifactKind.START_SCREEN_RECORDING,
+    ArtifactKind.AI_ANALYSIS,
+    -> true
+    ArtifactKind.SCREENSHOT,
+    ArtifactKind.SCREEN_RECORDING,
+    ArtifactKind.SCREEN_HIERARCHY,
+    ArtifactKind.COMMAND_METADATA,
+    ArtifactKind.MAESTRO_LOG,
+    ArtifactKind.DEVICE_LOG,
+    ArtifactKind.CRASH_REPORT,
+    ArtifactKind.ANR_REPORT,
+    -> false
 }
 
 /** A failure as the log has it: its type and its code. Its message and its detail can repeat a value the flow evaluated. */
