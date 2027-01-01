@@ -15,6 +15,7 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.id
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.withoutExtension
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
@@ -133,7 +134,19 @@ internal class FlowExecution(
      *
      * @param job the job of the execution: the caller has cancelled when it is cancelled.
      */
-    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? =
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? = refusedOption() ?: loadedAndExecuted(ports, caps, job)
+
+    /**
+     * What is wrong with the options the caller gave, or null when the flow can be executed with them. It is the
+     * caller's mistake and not the flow's, so it is asked before the flow is loaded: nothing of the flow is
+     * read, no `FlowStarted` is sent and nothing is asked of the device.
+     */
+    private fun refusedOption(): InternalError? = when {
+        options.recordScreen -> optionNotBuilt("recordScreen")
+        else -> null
+    }
+
+    private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job): Failure? =
         when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)
@@ -187,6 +200,10 @@ internal class FlowExecution(
     /** The variables the executor sets: the flow file's name, without its extension. */
     private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
 }
+
+/** The failure of an execution whose caller set [option], which Maestro 3 has not built. */
+private fun optionNotBuilt(option: String): InternalError =
+    InternalError(Maestro3FailureCodes.OPTION_NOT_BUILT, "The option `$option` is not built yet in Maestro 3")
 
 /** The name of the Maestro log, without its extension. The artifact writer decides where it goes. */
 private const val MAESTRO_LOG_NAME = "maestro"
