@@ -53,11 +53,12 @@ internal class Interpreter(
      * app is still asked about, each inside its cap.
      *
      * @param baseEnv the variables the executor sets.
-     * @param executionJob the job of the execution. The caller has cancelled when it is cancelled, and only then.
+     * @param executionJob the job of the execution, or null when it has none. The caller has cancelled when it
+     * is cancelled, and only then.
      * @return what failed, each failure where it happened. Which of them is the flow's is [decidingFailure]'s to
      * say, once the execution has ended.
      */
-    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>, executionJob: Job): Failures {
+    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>, executionJob: Job?): Failures {
         val flow = loaded.flow
         val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, executionJob, caps)
         val scope = steps.unlessItThrows("building the starting scope", { Evaluated.Bad(it) }) {

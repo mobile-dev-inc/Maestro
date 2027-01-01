@@ -4,7 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
@@ -113,6 +112,7 @@ internal class FlowExecution(
      * function that orders the failures decides, as it does for every other ending. Once
      * `FlowFinished` has been sent the caller's cancellation is thrown on. A cancel that lands later than that
      * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
+     * Called where there is no job, the execution is one nobody can cancel.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -120,20 +120,20 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        val job = currentCoroutineContext().job
+        val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
             val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
-        val cancelled = job.isCancelled
+        val cancelled = job?.isCancelled == true
         val result = ended(cancelled, executed.then(closed), ports.artifacts, caps)
-        if (cancelled) job.ensureActive()
+        if (cancelled) job?.ensureActive()
         return result
     }
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
-    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failures =
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =
         refusedOption()?.let { Failures(ofFlow = it) } ?: loadedAndExecuted(ports, caps, job)
 
     /**
@@ -153,9 +153,9 @@ internal class FlowExecution(
     /**
      * The flow, loaded and executed through [ports], and what failed in it.
      *
-     * @param job the job of the execution: the caller has cancelled when it is cancelled.
+     * @param job the job of the execution, if it has one: the caller has cancelled when it is cancelled.
      */
-    private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job): Failures =
+    private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =
         when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)

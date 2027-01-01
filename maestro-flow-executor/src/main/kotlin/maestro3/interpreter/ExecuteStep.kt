@@ -59,7 +59,8 @@ private val EVERY_COMMAND: (FlowCommand) -> Boolean = { true }
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
- * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
+ * @param executionJob the job of the execution, or null when it has none, and then nobody can cancel it. A
+ * cancellation is the caller's only when this job is cancelled.
  * @param caps how long `onFlowComplete` may take.
  */
 internal class StepExecutor(
@@ -69,13 +70,13 @@ internal class StepExecutor(
     private val artifacts: ArtifactSink,
     private val events: Events,
     private val subflows: Map<Path, Flow>,
-    private val executionJob: Job,
+    private val executionJob: Job?,
     private val caps: Caps,
 ) {
     private var nextStepId = 0
 
     /** Whether the caller has cancelled the execution. */
-    private val cancelled: Boolean get() = executionJob.isCancelled
+    private val cancelled: Boolean get() = executionJob?.isCancelled == true
 
     /** The first step that ended as a crash of the app, when one did. A crash fails every step around it, so it fails the flow. */
     var crashed: AppCrashed? = null
