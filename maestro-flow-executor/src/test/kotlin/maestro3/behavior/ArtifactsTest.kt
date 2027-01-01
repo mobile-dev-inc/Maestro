@@ -23,6 +23,10 @@ import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.utils.artifacts.ArtifactKind
 import maestro.utils.artifacts.ArtifactManifest
 import org.junit.jupiter.api.Test
+import java.util.concurrent.locks.LockSupport
+import kotlin.concurrent.thread
+import kotlin.random.Random
+import kotlin.system.measureNanoTime
 
 /** What an execution leaves in its output directory, what `manifest.json` says of it, and what is announced. */
 class ArtifactsTest {
@@ -170,6 +174,34 @@ class ArtifactsTest {
         assertThat(execution.returned?.artifacts).isEqualTo(execution.manifest)
         val sentWithFlowFinished = execution.events.filterIsInstance<FlowFinished>().map { it.result.artifacts }
         assertThat(sentWithFlowFinished).containsExactly(execution.manifest)
+    }
+
+    /**
+     * The cancel comes from another thread after a wait of any length up to what the flow takes, so over many
+     * executions it lands at every moment of a write: before the file is listed, while its bytes are written,
+     * and before it is announced.
+     */
+    @Test
+    fun `a cancel at any moment leaves every takeScreenshot file both listed and announced`() {
+        val flow = "appId: com.example\n---\n" + (1..SCREENSHOTS).joinToString("\n") { "- takeScreenshot: shot-$it" }
+        val uncancelledNanos = measureNanoTime { execute(flow) }
+
+        repeat(CANCELLED_EXECUTIONS) {
+            val cancel = Cancel()
+            val canceller = thread {
+                LockSupport.parkNanos(Random.nextLong(uncancelledNanos))
+                runCatching { cancel.now() }
+            }
+
+            val execution = execute(flow, cancel = cancel)
+            canceller.join()
+
+            val announced = execution.events.filterIsInstance<ArtifactWritten>().filter { it.kind == ArtifactKind.TAKE_SCREENSHOT }.map { it.relativePath }
+            val written = execution.outputFiles.filter { it.startsWith("takeScreenshot/") }
+            val listed = execution.manifest!!.entries.filter { it.kind == ArtifactKind.TAKE_SCREENSHOT }.sumOf { it.count ?: 1 }
+            assertThat(announced).containsExactlyElementsIn(written)
+            assertThat(listed).isEqualTo(written.size)
+        }
     }
 
     /** The sink is the real artifact writer, asked to finish twice: what a teardown that finishes it again sees. */
@@ -322,3 +354,6 @@ class ArtifactsTest {
             .containsExactly("logs/maestro.log")
     }
 }
+
+private const val SCREENSHOTS = 30
+private const val CANCELLED_EXECUTIONS = 150

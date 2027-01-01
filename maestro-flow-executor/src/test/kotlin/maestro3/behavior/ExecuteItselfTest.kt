@@ -1,6 +1,7 @@
 package maestro.flowexecutor.maestro3.behavior
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import maestro.flowexecutor.conformance.Bundle
 import maestro.flowexecutor.contract.FlowExecutionResult
@@ -10,6 +11,7 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.executor.FlowExecution
 import maestro.flowexecutor.maestro3.interpreter.Clock
 import org.junit.jupiter.api.Test
@@ -17,8 +19,10 @@ import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
@@ -73,6 +77,40 @@ class ExecuteItselfTest {
         assertThat(execution.hasManifest).isTrue()
     }
 
+    /**
+     * The caller's dispatcher has one thread, and the flow has a script, which is checked as the flow loads. A
+     * load made on the caller's thread would check it there.
+     */
+    @Test
+    fun `the flow is loaded where a thread may block, and not on the caller's thread`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{1 + 1}
+        """
+        val checkedOn = CopyOnWriteArrayList<Thread>()
+        val callers = Executors.newSingleThreadExecutor()
+
+        val execution = try {
+            val callersThread = callers.submit<Thread> { Thread.currentThread() }.get()
+            executeItself(flow, context = callers.asCoroutineDispatcher(), scripts = { ScriptsNotingTheCheck(it, checkedOn) })
+                .also { assertThat(checkedOn).doesNotContain(callersThread) }
+        } finally {
+            callers.shutdown()
+        }
+
+        assertThat(execution.result?.verdict).isEqualTo(Verdict.Passed)
+        assertThat(checkedOn).isNotEmpty()
+    }
+
+    /** The script engine it is given, which notes the thread each syntax check is made on. */
+    private class ScriptsNotingTheCheck(private val real: Scripts, private val checkedOn: MutableList<Thread>) : Scripts by real {
+        override fun syntaxError(source: String): String? {
+            checkedOn += Thread.currentThread()
+            return real.syntaxError(source)
+        }
+    }
+
     /** Keeps the name of every event it hears, in order. */
     private class Noting : FlowListener {
         private val events = CopyOnWriteArrayList<String>()
@@ -101,12 +139,16 @@ class ExecuteItselfTest {
      * Executes [flow] as the harness does, and gives what `execute` threw instead of failing for it.
      *
      * @param withJob whether the coroutine `execute` is called in has a job.
+     * @param context what the coroutine `execute` is called in has beside its job, such as the caller's dispatcher.
+     * @param scripts puts something over the script engine the execution built.
      */
     private fun executeItself(
         flow: String,
         device: FakeDevice = FakeDevice(),
         listeners: List<FlowListener> = emptyList(),
         withJob: Boolean = true,
+        context: CoroutineContext = EmptyCoroutineContext,
+        scripts: (Scripts) -> Scripts = { it },
     ): Itself = inWorkspace(mapOf("flow.yaml" to flow)) { workspace ->
         inWorkspace(emptyMap()) { outputDir ->
             val execution = FlowExecution(
@@ -116,10 +158,10 @@ class ExecuteItselfTest {
                 clock = Clock { Instant.now() },
                 device = device,
             )
-            val scripts = CountingScripts(execution.ports.scripts)
-            val call: suspend () -> FlowExecutionResult = { execution.execute(execution.ports.copy(scripts = scripts)) }
-            val outcome = if (withJob) runBlocking { runCatching { call() } } else withoutJob(call)
-            Itself(outcome.exceptionOrNull(), outcome.getOrNull(), Files.isRegularFile(outputDir.resolve(Bundle.MANIFEST)), scripts.closes)
+            val counting = CountingScripts(scripts(execution.ports.scripts))
+            val call: suspend () -> FlowExecutionResult = { execution.execute(execution.ports.copy(scripts = counting)) }
+            val outcome = if (withJob) runBlocking(context) { runCatching { call() } } else withoutJob(call)
+            Itself(outcome.exceptionOrNull(), outcome.getOrNull(), Files.isRegularFile(outputDir.resolve(Bundle.MANIFEST)), counting.closes)
         }
     }
 
