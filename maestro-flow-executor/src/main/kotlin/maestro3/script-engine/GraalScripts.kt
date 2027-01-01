@@ -72,7 +72,7 @@ internal class GraalScripts(
     override fun stop() = synchronized(calls) {
         if (!calls.executing) return
         calls.stopAsked = true
-        http.cancel()
+        calls.requests?.cancel()
         // A script the engine has not entered yet is not waited for: the call sees that a stop was asked for.
         if (started.isInitialized()) interrupt(started.value.context)
     }
@@ -87,6 +87,7 @@ internal class GraalScripts(
 
     /** A script that is still executing is ended. */
     override fun close() {
+        calls.requests?.cancel()
         http.close()
         synchronized(calls) {
             if (started.isInitialized()) started.value.context.close(true)
@@ -99,14 +100,16 @@ internal class GraalScripts(
      * holding it executes the script's code.
      */
     private fun call(source: String, scope: ScriptScope): ScriptOutcome {
+        val requests = http.requests()
         synchronized(calls) {
             calls.executing = true
             calls.stopAsked = false
+            calls.requests = requests
         }
         val js = started.value
         synchronized(calls) {
             printed.reset()
-            js.give(scope)
+            js.give(scope, requests)
         }
         var read: ScriptValue? = null
         var itself = false
@@ -143,12 +146,12 @@ internal class GraalScripts(
     }
 
     /** Puts in what a script has for one call: the scope's variables, and `http`, which reads files for that scope. */
-    private fun Started.give(scope: ScriptScope) {
+    private fun Started.give(scope: ScriptScope, requests: ScriptRequests) {
         val globals = context.getBindings(JS)
         // A variable with the name of a global that lasts would take that global away, so it is left out. `http`
         // is put in after the variables, so it wins over one with its name.
         scope.env.filterKeys { it !in given }.forEach { (name, value) -> globals.putMember(name, value) }
-        globals.putMember("http", JsApi(http) { reference -> readFile(scope, reference) })
+        globals.putMember("http", JsApi(requests) { reference -> readFile(scope, reference) })
     }
 
     /** Takes out the call's variables and any global the script made: no variable is there for the next call. */
@@ -215,8 +218,14 @@ internal class GraalScripts(
     /**
      * Whether a call is executing and whether it was asked to stop. A stop comes from another thread: both are
      * written holding this object's lock, and [stopAsked] is also read without it, by the call that is executing.
+     *
+     * @property requests the HTTP requests of the call that is executing, or of the last one.
      */
-    private class Calls(var executing: Boolean = false, @Volatile var stopAsked: Boolean = false)
+    private class Calls(
+        var executing: Boolean = false,
+        @Volatile var stopAsked: Boolean = false,
+        @Volatile var requests: ScriptRequests? = null,
+    )
 
     /**
      * A JavaScript engine that has started.

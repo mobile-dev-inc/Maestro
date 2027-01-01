@@ -23,9 +23,10 @@ internal class ScriptApiFailure(val failure: ScriptFailed) : RuntimeException(fa
  * the file: it sends what [readFile] gives for the path as the script writes it. A file can say what it is,
  * `{filePath: "data.csv", mediaType: "text/csv"}`.
  *
+ * @param http the requests of the evaluation this object is given to.
  * @param readFile the bytes of a file to upload, or null when the script may not have it.
  */
-internal class JsApi(private val http: ScriptHttp, private val readFile: (reference: String) -> ByteArray?) {
+internal class JsApi(private val http: ScriptRequests, private val readFile: (reference: String) -> ByteArray?) {
 
     @HostAccess.Export
     @JvmOverloads

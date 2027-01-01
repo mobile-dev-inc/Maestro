@@ -70,16 +70,12 @@ internal sealed interface FormField {
 internal class ScriptHttpResponse(val status: Int, val ok: Boolean, val body: String, val headers: Map<String, String>)
 
 /**
- * A script's HTTP requests. Nothing is connected to until the first request.
+ * The HTTP client of one script engine. Nothing is connected to until the first request.
  *
  * @param proxy the proxy every request goes through, or null to go directly. The execution has checked it
  * with [proxyProblem].
  */
 internal class ScriptHttp(proxy: URI?) {
-
-    /** The request that has been sent and whose response is not all here yet. A script sends one at a time. */
-    @Volatile
-    private var waiting: Call? = null
 
     private val client = lazy {
         OkHttpClient.Builder()
@@ -92,6 +88,35 @@ internal class ScriptHttp(proxy: URI?) {
             .build()
     }
 
+    /** The requests of one evaluation, which a stop of that evaluation ends and no other. */
+    fun requests(): ScriptRequests = ScriptRequests { client.value }
+
+    /** Lets go of the connections that were kept open. */
+    fun close() {
+        if (client.isInitialized()) client.value.connectionPool.evictAll()
+    }
+
+    private companion object {
+        /** How long a request may take, which is what 2.x gives one. */
+        val TIMEOUT: Duration = Duration.ofMinutes(5)
+    }
+}
+
+/**
+ * The HTTP requests of one evaluation. A script sends one at a time.
+ *
+ * @param client the client to send with. It is asked for at the first request.
+ */
+internal class ScriptRequests(private val client: () -> OkHttpClient) {
+
+    /** The request that has been sent and whose response is not all here yet. */
+    @Volatile
+    private var waiting: Call? = null
+
+    /** Whether [cancel] was called. It is called from another thread. */
+    @Volatile
+    private var cancelled = false
+
     /**
      * Sends [request] and waits for the response.
      *
@@ -101,8 +126,10 @@ internal class ScriptHttp(proxy: URI?) {
         val body = request.form?.let(::multipart) ?: request.body?.toRequestBody()
         val call = Request.Builder().url(request.url).method(request.method, body)
         request.headers.forEach { (name, value) -> call.addHeader(name, value) }
-        val sent = client.value.newCall(call.build())
+        val sent = client().newCall(call.build())
+        // In this order, against the order in [cancel]: whichever comes second sees what the first wrote.
         waiting = sent
+        if (cancelled) sent.cancel()
         try {
             return sent.execute().use { response ->
                 ScriptHttpResponse(
@@ -120,15 +147,13 @@ internal class ScriptHttp(proxy: URI?) {
         }
     }
 
-    /** Ends the request that is waiting for its response or reading it. It fails as one that got no response. */
+    /**
+     * Ends the request that is waiting for its response or reading it, and every request sent after this. Each
+     * fails as one that got no response.
+     */
     fun cancel() {
+        cancelled = true
         waiting?.cancel()
-    }
-
-    /** Ends the request that is waiting, and lets go of the connections that were kept open. */
-    fun close() {
-        cancel()
-        if (client.isInitialized()) client.value.connectionPool.evictAll()
     }
 
     private fun multipart(form: Map<String, FormField>): MultipartBody {
@@ -140,10 +165,5 @@ internal class ScriptHttp(proxy: URI?) {
             }
         }
         return body.build()
-    }
-
-    private companion object {
-        /** How long a request may take, which is what 2.x gives one. */
-        val TIMEOUT: Duration = Duration.ofMinutes(5)
     }
 }
