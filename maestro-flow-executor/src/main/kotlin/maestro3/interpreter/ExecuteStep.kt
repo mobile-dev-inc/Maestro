@@ -50,8 +50,8 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: a `runScript` has no condition and no `env`, what its script prints is dropped, and a file the
- * script uploads is looked for from the flow's file.
+ * Not built yet: a `runScript` has no condition and no `env`, and a file the script
+ * uploads is looked for from the flow's file.
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -171,7 +171,7 @@ internal class StepExecutor(
             is RunScriptCommand -> {
                 val evaluate = { evaluator.runScript(command, scope) }
                 reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { _, _ ->
-                    Ended(runScript(command, scope))
+                    runScript(command, scope)
                 }
             }
         }
@@ -196,12 +196,18 @@ internal class StepExecutor(
             }
         }
 
-    /** The script file of a `runScript`, executed once. A script that throws is the step's failure. */
-    private suspend fun runScript(command: RunScriptCommand, scope: Scope): StepOutcome =
-        when (val outcome = scriptCall { scripts.run(command.script.source, scope.script) }) {
+    /**
+     * The script file of a `runScript`, executed once. A script that throws is the step's failure. What the
+     * script printed is the step's, however the script ended.
+     */
+    private suspend fun runScript(command: RunScriptCommand, scope: Scope): Ended {
+        val script = scriptCall { scripts.run(command.script.source, scope.script) }
+        val outcome = when (script) {
             is ScriptOutcome.Returned -> StepOutcome.Passed
-            is ScriptOutcome.Threw -> StepOutcome.Failed(outcome.failure)
+            is ScriptOutcome.Threw -> StepOutcome.Failed(script.failure)
         }
+        return Ended(outcome, console = script.console)
+    }
 
     /**
      * The passes of a `repeat`, each a step for every command inside it, under [stepId]. The loop ends when
