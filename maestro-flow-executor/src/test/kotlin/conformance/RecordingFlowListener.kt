@@ -1,11 +1,11 @@
 package maestro.flowexecutor.conformance
 
 import kotlinx.coroutines.yield
+import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.FlowEvent
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowStarted
-import maestro.flowexecutor.contract.OutputWritten
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepStarted
 import java.util.concurrent.CopyOnWriteArrayList
@@ -43,7 +43,7 @@ class RecordingFlowListener : FlowListener {
         record(event)
     }
 
-    override suspend fun onOutputWritten(event: OutputWritten) {
+    override suspend fun onArtifactWritten(event: ArtifactWritten) {
         record(event)
     }
 

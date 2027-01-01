@@ -11,6 +11,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.CommandInfo
@@ -24,7 +25,6 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InvalidFlowException
-import maestro.flowexecutor.contract.OutputWritten
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
@@ -535,7 +535,7 @@ abstract class FlowExecutorConformanceTest<Device> {
 
         override suspend fun onStepFinished(event: StepFinished) = error("This listener throws on purpose")
 
-        override suspend fun onOutputWritten(event: OutputWritten) = error("This listener throws on purpose")
+        override suspend fun onArtifactWritten(event: ArtifactWritten) = error("This listener throws on purpose")
 
         override suspend fun onFlowFinished(event: FlowFinished) = error("This listener throws on purpose")
     }

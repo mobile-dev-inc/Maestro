@@ -17,6 +17,9 @@ dependencies {
     // detekt.yml configures the formatting rule set, which detekt loads from this plugin.
     detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:${libs.versions.detekt.get()}")
 
+    // The contract's public types name the artifact manifest types, so whoever uses the contract needs them too.
+    api(project(":maestro-utils"))
+
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
     testImplementation(libs.google.truth)

@@ -1,5 +1,6 @@
 package maestro.flowexecutor.contract
 
+import maestro.utils.artifacts.ArtifactKind
 import java.nio.file.Path
 import java.time.Instant
 
@@ -78,7 +79,7 @@ data class StepStarted(
  * A step ended. Every [StepStarted] is followed by exactly one of these with the same [stepId], including
  * after a cancel.
  *
- * The event carries no files. A failure screenshot or hierarchy is an [OutputWritten] with the step's id.
+ * The event carries no files. A failure screenshot or hierarchy is an [ArtifactWritten] with the step's id.
  *
  * @property stepId the id of the step that ended.
  * @property outcome how the step ended.
@@ -97,18 +98,23 @@ data class StepFinished(
 ) : FlowEvent
 
 /**
- * The executor wrote a file. It may come at any point before [FlowFinished].
+ * The executor wrote a file. One of these fires for every file the manifest lists
+ * ([FlowExecutionResult.artifacts]), once the file is complete and before [FlowFinished].
+ *
+ * This is where a file's step is. The manifest folds the files of many steps into one entry, a folder with a
+ * count, so it cannot say which step a file belongs to. A failed step's screenshot is one of these, with that
+ * step's id.
  *
  * @property stepId the id of the step the file belongs to, or null for a file that belongs to the whole
  * execution.
- * @property kind what the file is: one of [OutputKinds].
- * @property path where the file is.
+ * @property kind what the file is.
+ * @property relativePath where the file is, relative to [FlowOptions.outputDir].
  */
-data class OutputWritten(
+data class ArtifactWritten(
     override val flowId: String,
     val stepId: Int?,
-    val kind: String,
-    val path: Path,
+    val kind: ArtifactKind,
+    val relativePath: String,
 ) : FlowEvent
 
 /**

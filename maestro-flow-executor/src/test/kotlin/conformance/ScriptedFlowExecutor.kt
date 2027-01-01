@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.CommandIds.FlowList
@@ -25,17 +26,17 @@ import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.InvalidFlowException
-import maestro.flowexecutor.contract.Output
-import maestro.flowexecutor.contract.OutputKinds
-import maestro.flowexecutor.contract.OutputWritten
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.id
+import maestro.utils.artifacts.ArtifactEntry
+import maestro.utils.artifacts.ArtifactFormat
+import maestro.utils.artifacts.ArtifactKind
+import maestro.utils.artifacts.ArtifactManifest
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
@@ -154,7 +155,7 @@ enum class Fault {
     /** Sends the `StepFinished` of the last step inside a loop or a subflow after its parent's. */
     ParentFinishesBeforeChild,
 
-    /** Sends an `OutputWritten` after `FlowFinished`. */
+    /** Sends an `ArtifactWritten` after `FlowFinished`. */
     SendsEventAfterFlowFinished,
 
     /** Gives the `FlowInvalid` of a flow that does not load no diagnostics. */
@@ -391,7 +392,7 @@ private class ScriptRun(
                     is FlowStarted -> listener.onFlowStarted(event)
                     is StepStarted -> listener.onStepStarted(event)
                     is StepFinished -> listener.onStepFinished(event)
-                    is OutputWritten -> listener.onOutputWritten(event)
+                    is ArtifactWritten -> listener.onArtifactWritten(event)
                     is FlowFinished -> listener.onFlowFinished(event)
                 }
             } catch (thrown: Exception) {
@@ -407,20 +408,24 @@ private class ScriptRun(
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
                 verdict = Verdict.Errored,
                 failure = InternalError(code = FailureCodes.INTERNAL_ERROR, message = "A listener threw"),
-                outputs = emptyList(),
+                artifacts = ArtifactManifest(),
             )
-            else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, outputs = emptyList())
+            else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, artifacts = ArtifactManifest())
         }
         if (sendFlowFinished) {
             val flowFinished = FlowFinished(flowId, result, finishedAt = Instant.now())
             emit(flowFinished, afterCancel)
             if (fault == Fault.SendsFlowFinishedTwice) emit(flowFinished, afterCancel)
             if (fault == Fault.SendsEventAfterFlowFinished) {
-                emit(OutputWritten(flowId, stepId = null, kind = OutputKinds.STEP_RECORD, path = Paths.get("steps.json")), afterCancel)
+                emit(
+                    ArtifactWritten(flowId, stepId = null, kind = ArtifactKind.MAESTRO_LOG, relativePath = "logs/maestro.log"),
+                    afterCancel,
+                )
             }
         }
         if (fault == Fault.ReturnsDifferentResult) {
-            return result.copy(outputs = listOf(Output(stepId = null, kind = OutputKinds.STEP_RECORD, path = Paths.get("steps.json"))))
+            val extra = ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, "logs/crash.txt")
+            return result.copy(artifacts = ArtifactManifest(result.artifacts.entries + extra))
         }
         return result
     }

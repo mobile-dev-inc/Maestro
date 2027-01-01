@@ -16,14 +16,18 @@ import kotlin.io.path.readLines
  * package is one more test that calls [assertImportsOnly]. Two more tests keep those rules honest: every
  * file's package matches its folder, and there are no Java files.
  *
+ * `maestro-utils` is the module both executors may import. The contract takes one package of it, the
+ * artifact manifest's, because `Orchestra` uses the manifest types and can't depend on the module that
+ * wraps it.
+ *
  * The tests read the `import` lines of the source files. A name written out in full in the code, without an
  * import, is not seen.
  */
 class ImportRulesTest {
 
     @Test
-    fun `contract imports only the standard library and itself`() {
-        assertImportsOnly(folder = "contract", allowed = listOf("kotlin.", "java.", "$ROOT_PACKAGE.contract."))
+    fun `contract imports only the standard library, itself and the artifact package`() {
+        assertImportsOnly(folder = "contract", allowed = listOf("kotlin.", "java.", "$ROOT_PACKAGE.contract.", ARTIFACT_PACKAGE))
     }
 
     /**
@@ -92,6 +96,9 @@ class ImportRulesTest {
 
     private companion object {
         const val ROOT_PACKAGE = "maestro.flowexecutor"
+
+        /** The one package of `maestro-utils` the contract may import. It holds the artifact manifest types. */
+        const val ARTIFACT_PACKAGE = "maestro.utils.artifacts."
 
         /** Gradle runs a module's tests from the module's directory. */
         val MAIN_SOURCES: Path = Paths.get("src/main/kotlin")

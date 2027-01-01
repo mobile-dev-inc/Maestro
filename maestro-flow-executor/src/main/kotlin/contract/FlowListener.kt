@@ -16,8 +16,8 @@ package maestro.flowexecutor.contract
  *   [StepStarted.parentStepId]).
  * - **One command, many steps.** A command inside a loop gets one step per pass. An executor may also give
  *   several steps to one command for other reasons, all with that command's id.
- * - **Outputs arrive before the end.** An [OutputWritten] may come at any point before [FlowFinished]. The
- *   result's outputs is the complete list.
+ * - **Artifacts are announced.** Every file the manifest lists gets one [ArtifactWritten], once the file is
+ *   complete and before [FlowFinished]. The manifest ([FlowExecutionResult.artifacts]) is the complete list.
  * - **[FlowFinished] always fires,** including after a cancel and for a flow that does not load. For a flow
  *   that does not load, [FlowStarted] does not fire.
  */
@@ -28,7 +28,7 @@ interface FlowListener {
 
     suspend fun onStepFinished(event: StepFinished) = Unit
 
-    suspend fun onOutputWritten(event: OutputWritten) = Unit
+    suspend fun onArtifactWritten(event: ArtifactWritten) = Unit
 
     suspend fun onFlowFinished(event: FlowFinished) = Unit
 }

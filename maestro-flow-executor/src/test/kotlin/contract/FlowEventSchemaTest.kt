@@ -2,6 +2,10 @@ package maestro.flowexecutor.contract
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import maestro.utils.artifacts.ArtifactEntry
+import maestro.utils.artifacts.ArtifactFormat
+import maestro.utils.artifacts.ArtifactKind
+import maestro.utils.artifacts.ArtifactManifest
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.time.Instant
@@ -16,6 +20,9 @@ import kotlin.reflect.full.primaryConstructor
  *
  * `FlowInfo` and `CommandInfo` are pinned with it. No event carries them, but every `StepStarted` carries a
  * command id, and a command id is made of their field names.
+ *
+ * The four artifact manifest types are pinned too. They live in `maestro-utils`, and the result and
+ * `ArtifactWritten` carry them, so they are part of what a listener receives.
  */
 class FlowEventSchemaTest {
 
@@ -37,18 +44,18 @@ class FlowEventSchemaTest {
         val notPlain = schemaClasses().flatMap { owner ->
             fieldsOf(owner).flatMap { (field, type) ->
                 classesIn(type)
-                    .filterNot { it in PLAIN_TYPES || it.isContractType() }
+                    .filterNot { it in PLAIN_TYPES || it.isSchemaType() }
                     .map { "${owner.simpleName}.$field holds ${it.qualifiedName}" }
             }
         }
 
-        assertWithMessage("An event may hold only contract types and plain values").that(notPlain).isEmpty()
+        assertWithMessage("An event may hold only contract types, the artifact manifest types and plain values").that(notPlain).isEmpty()
     }
 
     @Test
     fun `the five events are the schema's roots`() {
         assertThat(FlowEvent::class.sealedSubclasses.map { it.simpleName })
-            .containsExactly("FlowStarted", "StepStarted", "StepFinished", "OutputWritten", "FlowFinished")
+            .containsExactly("FlowStarted", "StepStarted", "StepFinished", "ArtifactWritten", "FlowFinished")
     }
 
     @Test
@@ -65,16 +72,16 @@ class FlowEventSchemaTest {
     }
 
     @Test
-    fun `the list of output kinds holds every kind once`() {
-        assertThat(OutputKinds.all).containsExactlyElementsIn(constantsOf(OutputKinds))
-        assertThat(OutputKinds.all).containsNoDuplicates()
+    fun `the schema holds the four manifest types and nothing else from outside the contract`() {
+        val outside = schemaClasses().filterNot { it.java.packageName == FlowEvent::class.java.packageName }
+
+        assertThat(outside).containsExactly(ArtifactManifest::class, ArtifactEntry::class, ArtifactKind::class, ArtifactFormat::class)
     }
 
     private fun renderSchema(): String {
         val lines = mutableListOf("schemaVersion: $FLOW_EVENT_SCHEMA_VERSION")
         lines += schemaClasses().sortedBy { it.simpleName }.map { render(it) }
         lines += "failureCodes: ${FailureCodes.all.joinToString(", ")}"
-        lines += "outputKinds: ${OutputKinds.all.joinToString(", ")}"
         return lines.joinToString("\n", postfix = "\n")
     }
 
@@ -95,13 +102,13 @@ class FlowEventSchemaTest {
         return if (type.isMarkedNullable) "$rendered?" else rendered
     }
 
-    /** Every contract class the events reach, and every one `FlowInfo` and `CommandInfo` reach. */
+    /** Every schema class the events reach, and every one `FlowInfo` and `CommandInfo` reach. */
     private fun schemaClasses(): Set<KClass<*>> {
         val reached = linkedSetOf<KClass<*>>()
         val pending = ArrayDeque<KClass<*>>(FlowEvent::class.sealedSubclasses + FlowInfo::class + CommandInfo::class)
         while (pending.isNotEmpty()) {
             val type = pending.removeFirst()
-            if (type.isContractType() && reached.add(type)) {
+            if (type.isSchemaType() && reached.add(type)) {
                 pending.addAll(type.sealedSubclasses)
                 pending.addAll(fieldsOf(type).flatMap { (_, fieldType) -> classesIn(fieldType) })
             }
@@ -119,7 +126,8 @@ class FlowEventSchemaTest {
     private fun classesIn(type: KType): List<KClass<*>> =
         listOf(type.classifier as KClass<*>) + type.arguments.mapNotNull { it.type }.flatMap { classesIn(it) }
 
-    private fun KClass<*>.isContractType() = java.packageName == FlowEvent::class.java.packageName
+    /** A type in the contract's package, or one of the artifact manifest types the contract takes from `maestro-utils`. */
+    private fun KClass<*>.isSchemaType() = java.packageName == FlowEvent::class.java.packageName || this in ARTIFACT_TYPES
 
     private fun <T : Any> constantsOf(holder: T): List<String> =
         holder::class.memberProperties.filter { it.isConst }.map { it.getter.call() as String }
@@ -128,6 +136,9 @@ class FlowEventSchemaTest {
         const val GOLDEN_FILE = "flow-event-schema.golden.txt"
 
         val PLAIN_TYPES =
-            setOf(String::class, Int::class, Boolean::class, List::class, Map::class, Path::class, Instant::class)
+            setOf(String::class, Int::class, Long::class, Boolean::class, List::class, Map::class, Path::class, Instant::class)
+
+        val ARTIFACT_TYPES =
+            setOf(ArtifactManifest::class, ArtifactEntry::class, ArtifactKind::class, ArtifactFormat::class)
     }
 }

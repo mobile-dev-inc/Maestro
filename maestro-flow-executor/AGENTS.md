@@ -8,27 +8,28 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 
 | Folder | What it holds |
 |---|---|
-| `src/main/kotlin/contract/` | The contract: `FlowExecutor`, `FlowListener`, the types and events they carry, `FailureCodes` and `OutputKinds` |
+| `src/main/kotlin/contract/` | The contract: `FlowExecutor`, `FlowListener`, the types and events they carry (`ArtifactWritten` among them), and `FailureCodes` |
 | `src/test/kotlin/contract/` | The contract's own unit tests, and the golden-file test for the event schema |
 | `src/test/kotlin/conformance/` | The conformance suite, the executor that proves it, and each executor's conformance test |
 | `src/test/kotlin/architecture/` | `ImportRulesTest`, which holds the module's import rules |
 
-**The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`) and itself.** Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
+**The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`), itself, and `maestro.utils.artifacts`.** That package of `maestro-utils` holds the artifact manifest types. The contract takes them from there because `Orchestra` uses them and can't depend on the module that wraps it. `maestro-utils` is the module both executors may import, and this one package is all of it the contract may. Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
 
 Two more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. And the main sources hold no Java file, which the rules would not read.
 
 ## The contract
 
 - `FlowExecutor<Device>` has two methods. `readFlow` describes a flow without executing it and needs no device. `execute` executes a flow on a device and returns a `FlowExecutionResult`.
-- `FlowListener` receives the five events of an execution: `FlowStarted`, `StepStarted`, `StepFinished`, `OutputWritten` and `FlowFinished`.
-- `FailureCodes` and `OutputKinds` are the lists of strings that failures and output files are named by, shared by every executor.
+- `FlowListener` receives the five events of an execution: `FlowStarted`, `StepStarted`, `StepFinished`, `ArtifactWritten` and `FlowFinished`.
+- `FailureCodes` is the list of strings that failures are named by, shared by every executor.
+- An execution's files are described by the artifact manifest types in `maestro.utils.artifacts`. The result carries an `ArtifactManifest`, which is what `manifest.json` in the output directory holds, and an `ArtifactWritten` event names each file with its `ArtifactKind` and its step.
 - A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and gives a command's parent, and `FlowInfo.commandAt` resolves one.
 
 The KDoc on each type says what an executor must do with it. `FlowFile.id` is an extension property, so it needs its own import: `import maestro.flowexecutor.contract.id`.
 
 ## The event schema
 
-The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`, which should be increased with every such change. The build does not check that: the test's failure message asks for it, and the version is the first line of the golden file, so a reviewer sees whether it moved.
+The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. The four manifest types (`ArtifactManifest`, `ArtifactEntry`, `ArtifactKind`, `ArtifactFormat`) are pinned too, though they live in `maestro-utils`. So adding an `ArtifactKind` changes the golden file, on purpose: the backend has to support a kind before an executor writes it. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`, which should be increased with every such change. The build does not check that: the test's failure message asks for it, and the version is the first line of the golden file, so a reviewer sees whether it moved.
 
 ## The conformance suite
 
@@ -101,7 +102,7 @@ An executor has to cover these in its own tests:
 
 - That every event carries the flow id.
 - `FlowStarted`: that it fires for a flow that loads, that no step is sent before it, and what it carries.
-- Outputs: `OutputWritten` events, their kinds, and the result's list of outputs.
+- Artifacts: `ArtifactWritten` events, their kinds, the result's manifest, and what is in the output directory.
 - Which failure gives which verdict, and the failure codes.
 - That `StepStarted.description` has values filled in.
 - Step outcomes, and that `StepFinished.failure` agrees with the outcome.

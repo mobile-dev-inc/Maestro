@@ -5,7 +5,7 @@ package maestro.flowexecutor.contract
  * the verdict (see [Verdict]).
  *
  * A failure is plain data. It holds no exception and no file. Evidence files such as a failure screenshot
- * arrive as [OutputWritten] events with the failed step's id.
+ * arrive as [ArtifactWritten] events with the failed step's id.
  */
 sealed interface Failure {
     /** A stable string naming the failure: one of [FailureCodes]. A client handles a code once. */
