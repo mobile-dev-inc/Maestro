@@ -1266,6 +1266,26 @@ class LoadTest {
         }
     }
 
+    @Test
+    fun `a decode problem, a link problem and a missing appId are reported in the same pass`() {
+        val flow = """
+            - tapOn: {}
+            - runFlow: gone.yaml
+            - runFlow: sub.yaml
+        """
+        val sub = """
+            - explode
+            - runScript: gone.js
+        """
+
+        val problems = load(flow, files = mapOf("sub.yaml" to sub))
+
+        val appId = problems.filter { it.code == APP_ID_MISSING }
+        assertThat(appId.map { it.file.fileName.toString() }).containsExactly("flow.yaml")
+        assertThat((problems - appId.toSet()).map { it.file.fileName.toString() to it.line })
+            .containsExactly("flow.yaml" to 1, "flow.yaml" to 2, "sub.yaml" to 1, "sub.yaml" to 2)
+    }
+
     /**
      * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
      * that are not text.
