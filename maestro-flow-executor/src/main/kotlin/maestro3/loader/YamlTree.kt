@@ -234,7 +234,8 @@ private fun value(node: ScalarNode, file: Path): PositionedValue {
 /**
  * The value of [node], by its tag. With the library's default settings a value with no tag written gets one
  * by YAML 1.2's JSON schema: `true`, `false`, `null`, an empty value and a JSON number are typed, and
- * everything else is text. A tag the flow writes itself is honoured when the value is what the tag says.
+ * everything else is text. A tag the flow writes itself is honoured when the value is what the tag says, by the
+ * same schema: `!!float 1d` is a number to Java and not to YAML.
  *
  * The library gives a value written `${NAME}`, with no quotes, a tag of its own. Nothing here acts on it: the
  * value is text, and a script like any other.
@@ -247,12 +248,14 @@ private fun scalar(node: ScalarNode): ScriptValue? = when (node.tag) {
     Tag.STR, Tag.ENV_TAG -> ScriptValue.Text(node.value)
     Tag.NULL -> ScriptValue.Null.takeIf { node.value in NULLS }
     Tag.BOOL -> BOOLEANS[node.value]?.let { ScriptValue.Bool(it) }
-    Tag.INT, Tag.FLOAT ->
-        node.value.toDoubleOrNull()?.let {
-            ScriptValue.Number(it)
-        } ?: ScriptValue.Text(node.value).takeIf { node.value in NOT_FINITE }
+    Tag.INT -> number(node.value, YAML_INT)
+    Tag.FLOAT -> number(node.value, YAML_FLOAT) ?: ScriptValue.Text(node.value).takeIf { node.value in NOT_FINITE }
     else -> null
 }
+
+/** [written] as a number, when it is one by [grammar]. Java reads more as a number than YAML writes as one. */
+private fun number(written: String, grammar: Regex): ScriptValue.Number? =
+    written.takeIf { grammar.matches(it) }?.toDoubleOrNull()?.let { ScriptValue.Number(it) }
 
 /**
  * The last line [node] itself is written on. The library puts the end of a block of text, and of a map or a
@@ -293,6 +296,10 @@ private const val TOO_LARGE =
 private val VALUE_TAGS = setOf(Tag.STR, Tag.ENV_TAG, Tag.NULL, Tag.BOOL, Tag.INT, Tag.FLOAT)
 private val NULLS = setOf("", "null", "~")
 private val BOOLEANS = mapOf("true" to true, "false" to false)
+
+/** A whole number and a number, as YAML 1.2's JSON schema writes them. The library types an untagged value by the same two. */
+private val YAML_INT = Regex("""-?(0|[1-9][0-9]*)""")
+private val YAML_FLOAT = Regex("""-?(0|[1-9][0-9]*)(\.[0-9]*)?([eE][-+]?[0-9]+)?""")
 
 /** What YAML 1.2 writes for a number that is not finite. */
 private val NOT_FINITE = setOf(".inf", "-.inf", ".nan")
