@@ -17,6 +17,9 @@ import maestro.utils.artifacts.ArtifactKind
  * The one way anything reaches a listener. Every event of an execution is sent from here, to each listener in
  * the order given, and each call is awaited before the next is made.
  *
+ * Every listener hears the events in one order: each event reaches every listener before the next is sent, also
+ * when a listener caused that next one. It is used by one coroutine at a time.
+ *
  * A listener decides nothing: what one throws is written to the log and the event goes on to the next listener.
  * An event that has started to be sent reaches every listener, also when the execution is cancelled meanwhile.
  * So a listener that never returns holds the execution, whatever cap it is inside: a call to one is never cut off.
@@ -34,6 +37,11 @@ internal class Events(
     private val clock: Clock,
     private val log: (String) -> Unit,
 ) {
+    /** The events that are still to be sent, in the order they came. */
+    private val waiting = ArrayDeque<Sending>()
+
+    /** Whether an event is on its way to the listeners now. */
+    private var sending = false
 
     suspend fun flowStarted(name: String, tags: List<String>, appId: String?) {
         val event = FlowStarted(flowId, name, tags, appId, clock.now())
@@ -85,18 +93,35 @@ internal class Events(
         toEach("onFlowFinished") { it.onFlowFinished(event) }
     }
 
+    /**
+     * Sends one event to each listener. An event a listener causes while it handles another, such as the
+     * announcement of a file it wrote, waits until that other has reached every listener and is sent then,
+     * before this returns to whoever sent the first.
+     */
     private suspend fun toEach(method: String, call: suspend (FlowListener) -> Unit) = withContext(NonCancellable) {
+        waiting += Sending(method, call)
+        if (!sending) {
+            sending = true
+            while (waiting.isNotEmpty()) toEach(waiting.removeFirst())
+            sending = false
+        }
+    }
+
+    private suspend fun toEach(event: Sending) {
         var error: Error? = null
         listeners.forEach { listener ->
             @Suppress("TooGenericExceptionCaught") // Whatever a listener throws is the listener's, and changes nothing.
             try {
-                call(listener)
+                event.call(listener)
             } catch (thrown: Exception) {
-                log("A listener threw from $method, which changes nothing: $thrown")
+                log("A listener threw from ${event.method}, which changes nothing: $thrown")
             } catch (thrown: Error) {
                 error = error ?: thrown
             }
         }
         error?.let { throw it }
     }
+
+    /** One event on its way to the listeners: the listener method it is sent to, and the call that sends it. */
+    private class Sending(val method: String, val call: suspend (FlowListener) -> Unit)
 }
