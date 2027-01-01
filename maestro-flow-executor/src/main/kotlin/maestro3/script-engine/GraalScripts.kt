@@ -114,7 +114,8 @@ internal class GraalScripts(
                 when {
                     calls.stopAsked || threw?.isInterrupted == true -> failed(FailureCodes.SCRIPT_THREW, "the script was stopped")
                     threw != null -> ScriptOutcome.Threw(failureOf(threw), console())
-                    else -> ScriptOutcome.Returned(js.scriptValue(checkNotNull(gave)), console())
+                    else -> js.scriptValue(checkNotNull(gave))?.let { ScriptOutcome.Returned(it, console()) }
+                        ?: failed(FailureCodes.SCRIPT_THREW, "the script gave a list that contains itself")
                 }
             } finally {
                 js.takeBack()
@@ -207,20 +208,27 @@ internal class GraalScripts(
      */
     private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value, val given: Set<String>) {
 
-        /** What [value] is, by its own kind. Nothing is coerced. */
-        fun scriptValue(value: Value): ScriptValue = when {
+        /**
+         * What [value] is, by its own kind. Nothing is coerced. Null when it is a list that contains itself,
+         * which has no end to read to.
+         *
+         * @param inside the lists [value] is an item of, from the outermost in.
+         */
+        fun scriptValue(value: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
             value.isString -> ScriptValue.Text(value.asString())
             value.isBoolean -> ScriptValue.Bool(value.asBoolean())
             value.isNumber && value.fitsInDouble() -> ScriptValue.Number(value.asDouble())
             value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
-            value.hasArrayElements() -> ScriptValue.ListOf(items(value))
+            value.hasArrayElements() -> items(value, inside)?.let { ScriptValue.ListOf(it) }
             value.canExecute() -> ScriptValue.Other("a function")
             else -> ScriptValue.Other("an object")
         }
 
-        private fun items(list: Value): List<ScriptValue> {
-            val count = list.arraySize.toInt()
-            return List(count) { index -> scriptValue(list.getArrayElement(index.toLong())) }
+        /** The items of [list], or null when it is one of the lists it is [inside] or an item of it contains itself. */
+        private fun items(list: Value, inside: List<Value>): List<ScriptValue>? {
+            if (inside.any { it == list }) return null
+            val items = List(list.arraySize.toInt()) { index -> scriptValue(list.getArrayElement(index.toLong()), inside + list) }
+            return items.filterNotNull().takeIf { it.size == items.size }
         }
     }
 
