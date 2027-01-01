@@ -239,7 +239,26 @@ internal object CommandSpecs {
     )
 
     /** Each command 2.x had and 3.0 has not, with what to use in its place. */
-    val removedCommands: Map<String, String> = mapOf("extendedWaitUntil" to "use `assertVisible` with a `timeout`")
+    val removedCommands: Map<String, String> = mapOf(
+        "extendedWaitUntil" to "use `assertVisible` with a `timeout`",
+        "scroll" to "use `swipe`, which is what makes a list scroll",
+        "scrollUntilVisible" to "it is now `swipeUntilVisible`",
+        "waitForAnimationToEnd" to "a command waits for its own element, so name the element that shows the screen is ready",
+    )
+
+    /** Each key a selector had in 2.x and has no more, with what the problem says of it. */
+    val removedSelectorKeys: Map<String, String> = mapOf(
+        "checked" to "is removed: it is not reliable across platforms",
+        "focused" to "is removed: it is not reliable across platforms",
+        "traits" to "is removed: nothing is known to use it",
+        "width" to "is removed: pixel sizes depend on the device",
+        "height" to "is removed: pixel sizes depend on the device",
+        "tolerance" to "is removed: pixel sizes depend on the device",
+        "start" to "is removed: use `drag`",
+        "end" to "is removed: use `drag`",
+        "waitUntilVisible" to "is removed: every tap waits for its element",
+        "css" to "is removed: how a flow names an element of a web page is not decided yet",
+    )
 
     /** The commands of 3.0 that are not built yet. */
     val notBuilt: Set<String> = setOf(

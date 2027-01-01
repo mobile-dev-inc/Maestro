@@ -52,10 +52,11 @@ internal class FieldDecoders(
     private val declared: List<KeySpec>,
     private val entries: List<Pair<PositionedValue, Positioned>>,
     private val at: Positioned,
-    private val removedKeys: Map<String, String> = emptyMap(),
+    removedKeys: Map<String, String> = emptyMap(),
     laterKeys: Set<String> = emptySet(),
 ) {
     private val claimed = LinkedHashSet<String>()
+    private val removedKeys = removedKeys.toMutableMap()
     private val laterKeys = laterKeys.toMutableSet()
 
     /** The lines the keys' owner takes up. */
@@ -143,6 +144,7 @@ internal class FieldDecoders(
 
     private fun selector(missing: String?): ElementSelector? {
         laterKeys += CommandSpecs.notBuiltKeys[CommandSpecs.EVERY_SELECTOR].orEmpty()
+        CommandSpecs.removedSelectorKeys.forEach { (key, says) -> removedKeys.putIfAbsent(key, says) }
         val selector = ElementSelector(
             text = text("text"),
             visibleText = text("visibleText"),
