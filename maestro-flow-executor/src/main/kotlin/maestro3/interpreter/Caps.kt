@@ -11,7 +11,7 @@ package maestro.flowexecutor.maestro3.interpreter
  * @property finishArtifactsMs finishing the artifacts and writing the manifest.
  * @property captureMs one capture of the screen for a failed step.
  */
-class Caps(
+internal class Caps(
     val onFlowCompleteMs: Long = 120_000,
     val stopOpenMs: Long = 15_000,
     val crashCheckMs: Long = 15_000,

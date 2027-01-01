@@ -20,7 +20,7 @@ import java.nio.file.Path
  * @param announce told about each file once it is complete, with the step it belongs to, if any.
  */
 @Suppress("UnusedPrivateProperty", "UnusedParameter") // Not built yet. The signatures are the final ones.
-class ArtifactWriter(
+internal class ArtifactWriter(
     outputDir: Path,
     private val announce: suspend (stepId: Int?, kind: ArtifactKind, relativePath: String) -> Unit,
 ) : ArtifactSink {

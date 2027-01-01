@@ -1,7 +1,7 @@
 package maestro.flowexecutor.maestro3.commands
 
 /** How long an element is waited for, and whether it has to stop moving, when the flow does not say. */
-object Defaults {
+internal object Defaults {
     /** An element a command acts on or asserts is waited for this long. */
     const val ELEMENT_TIMEOUT_MS = 5000L
 

@@ -12,7 +12,7 @@ import maestro.flowexecutor.maestro3.commands.ScriptSyntax
  * @param scriptSyntax checks each script in the flow, so a typo is reported when the flow loads.
  */
 @Suppress("UnusedPrivateProperty") // Not built yet. The constructor is the class's final one.
-class Loader(private val scriptSyntax: ScriptSyntax) {
+internal class Loader(private val scriptSyntax: ScriptSyntax) {
 
     /**
      * Loads [flowFile] and every flow it reaches through `runFlow`.
@@ -24,7 +24,7 @@ class Loader(private val scriptSyntax: ScriptSyntax) {
 }
 
 /** What came of loading a flow. */
-sealed interface LoadResult {
+internal sealed interface LoadResult {
     /** The flow and every subflow it reaches are checked. */
     data class Loaded(val flow: LoadedFlow) : LoadResult
 

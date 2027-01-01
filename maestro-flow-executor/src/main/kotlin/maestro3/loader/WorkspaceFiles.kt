@@ -17,7 +17,7 @@ import java.nio.file.Path
  */
 // Not built yet. The signatures are the final ones.
 @Suppress("UnusedPrivateProperty", "UnusedParameter", "FunctionOnlyReturningConstant")
-class WorkspaceFiles(root: Path) {
+internal class WorkspaceFiles(root: Path) {
 
     /**
      * Where [reference] leads.
@@ -48,7 +48,7 @@ class WorkspaceFiles(root: Path) {
 }
 
 /** Where a path that a flow or a script writes leads. */
-sealed interface Resolved {
+internal sealed interface Resolved {
     /**
      * A file inside the workspace. Only [WorkspaceFiles] makes one, so holding one means the check was made.
      *

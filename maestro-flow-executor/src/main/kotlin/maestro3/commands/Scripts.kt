@@ -3,7 +3,7 @@ package maestro.flowexecutor.maestro3.commands
 import maestro.flowexecutor.contract.ScriptFailed
 
 /** The part of the script port the loader may use: it checks a script and executes nothing. */
-fun interface ScriptSyntax {
+internal fun interface ScriptSyntax {
     /** What is wrong with [source] as JavaScript, or null when it parses. */
     fun syntaxError(source: String): String?
 }
@@ -12,7 +12,7 @@ fun interface ScriptSyntax {
  * The script port. The script engine implements it, and there is one per execution. It keeps no variables:
  * each call is given what the script can read, which is a [ScriptScope] and nothing of the device or the app.
  */
-interface Scripts : ScriptSyntax, AutoCloseable {
+internal interface Scripts : ScriptSyntax, AutoCloseable {
     /**
      * Evaluates one `${...}`.
      *
@@ -36,7 +36,7 @@ interface Scripts : ScriptSyntax, AutoCloseable {
 }
 
 /** How one call of a script ended. */
-sealed interface ScriptOutcome {
+internal sealed interface ScriptOutcome {
     /** What the script printed with `console.log`, a line each. */
     val console: List<String>
 

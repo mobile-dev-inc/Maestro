@@ -22,7 +22,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
  */
 @Suppress("UnusedPrivateProperty") // Not built yet. The constructor is the class's final one.
-class DeviceCoreAdapter(private val device: Device, override val platform: DevicePlatform?) : StepDevice {
+internal class DeviceCoreAdapter(private val device: Device, override val platform: DevicePlatform?) : StepDevice {
 
     @Suppress("UnusedParameter") // Not built yet.
     override suspend fun perform(step: DeviceStep): Performed =

@@ -6,10 +6,10 @@ package maestro.flowexecutor.maestro3.commands
  * @property optional whether a failed expectation becomes a warning.
  * @property description what to call the step, in place of the generated description.
  */
-data class CommonKeys(val optional: Expr<Boolean>, val description: Expr<String>?)
+internal data class CommonKeys(val optional: Expr<Boolean>, val description: Expr<String>?)
 
 /** A command as written in a flow. One command gives a step each time it is reached. */
-sealed interface FlowCommand {
+internal sealed interface FlowCommand {
     /** The command's name in YAML, such as `tapOn`. */
     val name: String
 
@@ -21,13 +21,13 @@ sealed interface FlowCommand {
 }
 
 /** A command the interpreter executes itself: a condition, a loop, a subflow, a script. */
-sealed interface ControlCommand : FlowCommand
+internal sealed interface ControlCommand : FlowCommand
 
 /** A command that is evaluated to one [DeviceStep]. */
-sealed interface DeviceCommand : FlowCommand
+internal sealed interface DeviceCommand : FlowCommand
 
 /** What a `runFlow` executes: a flow file, or the commands written under it. Never both, and never neither. */
-sealed interface FlowToRun {
+internal sealed interface FlowToRun {
     /** The commands of another flow file. */
     data class InFile(val file: SubflowRef) : FlowToRun
 
@@ -41,7 +41,7 @@ sealed interface FlowToRun {
  * @property whenCondition the `when:` key.
  * @property env variables the commands inside can read.
  */
-data class RunFlowCommand(
+internal data class RunFlowCommand(
     val flow: FlowToRun,
     val whenCondition: Condition?,
     val env: Map<String, Expr<String>>,
@@ -56,7 +56,7 @@ data class RunFlowCommand(
  *
  * @property whileCondition the `while:` key.
  */
-data class RepeatCommand(
+internal data class RepeatCommand(
     val times: Expr<Int>?,
     val whileCondition: Condition?,
     val commands: List<FlowCommand>,
@@ -67,7 +67,7 @@ data class RepeatCommand(
 }
 
 /** `retry`: its commands again, up to [maxRetries] more times, while they fail an expectation. */
-data class RetryCommand(
+internal data class RetryCommand(
     val maxRetries: Expr<Int>,
     val commands: List<FlowCommand>,
     override val common: CommonKeys,
@@ -82,7 +82,7 @@ data class RetryCommand(
  * @property whenCondition the `when:` key.
  * @property env variables the script can read.
  */
-data class RunScriptCommand(
+internal data class RunScriptCommand(
     val script: ScriptFile,
     val whenCondition: Condition?,
     val env: Map<String, Expr<String>>,
@@ -93,7 +93,7 @@ data class RunScriptCommand(
 }
 
 /** `tapOn`: one tap on an element or at a point. */
-data class TapOnCommand(
+internal data class TapOnCommand(
     val target: ElementOrPoint,
     override val common: CommonKeys,
     override val at: SourceRange,
@@ -102,7 +102,7 @@ data class TapOnCommand(
 }
 
 /** `assertVisible`: the element is on screen. */
-data class AssertVisibleCommand(
+internal data class AssertVisibleCommand(
     val element: Element,
     override val common: CommonKeys,
     override val at: SourceRange,
@@ -111,7 +111,7 @@ data class AssertVisibleCommand(
 }
 
 /** `inputText`: types into the focused field. */
-data class InputTextCommand(
+internal data class InputTextCommand(
     val text: Expr<String>,
     override val common: CommonKeys,
     override val at: SourceRange,
@@ -124,7 +124,7 @@ data class InputTextCommand(
  *
  * @property appId the app, or null for the app the flow tests.
  */
-data class LaunchAppCommand(
+internal data class LaunchAppCommand(
     val appId: Expr<String>?,
     override val common: CommonKeys,
     override val at: SourceRange,
@@ -137,7 +137,7 @@ data class LaunchAppCommand(
  *
  * @property fileName the artifact's name, without an extension.
  */
-data class TakeScreenshotCommand(
+internal data class TakeScreenshotCommand(
     val fileName: Expr<String>,
     override val common: CommonKeys,
     override val at: SourceRange,

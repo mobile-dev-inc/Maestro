@@ -22,7 +22,7 @@ import java.net.URI
  * script writes it, or null when the script may not have it. The engine opens no file and resolves no path.
  */
 @Suppress("UnusedPrivateProperty", "UnusedParameter") // Not built yet. The signatures are the final ones.
-class GraalScripts(
+internal class GraalScripts(
     proxy: URI?,
     platform: DevicePlatform?,
     private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,

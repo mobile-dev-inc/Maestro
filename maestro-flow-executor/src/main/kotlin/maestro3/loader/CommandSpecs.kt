@@ -3,7 +3,7 @@ package maestro.flowexecutor.maestro3.loader
 import maestro.flowexecutor.maestro3.commands.ValueType
 
 /** What a key belongs to, which decides where it may be written. */
-enum class KeyOwner { Selector, Element, Command, EveryCommand }
+internal enum class KeyOwner { Selector, Element, Command, EveryCommand }
 
 /**
  * One key a command takes.
@@ -13,7 +13,7 @@ enum class KeyOwner { Selector, Element, Command, EveryCommand }
  * such as a list of commands.
  * @property field the property of the command's class that the key fills.
  */
-class KeySpec(val name: String, val type: ValueType<*>?, val owner: KeyOwner, val field: String)
+internal class KeySpec(val name: String, val type: ValueType<*>?, val owner: KeyOwner, val field: String)
 
 /**
  * What the loader knows about one command: its keys, and what to say about the ones it no longer has.
@@ -24,7 +24,7 @@ class KeySpec(val name: String, val type: ValueType<*>?, val owner: KeyOwner, va
  * @property example the command written out in YAML, which the generated checks load.
  * @property removedKeys each key the command had in 2.x and has no more, with what to use in its place.
  */
-class CommandSpec(
+internal class CommandSpec(
     val name: String,
     val keys: List<KeySpec>,
     val mainArgument: String?,
@@ -37,7 +37,7 @@ class CommandSpec(
  *
  * Not built yet: every collection is empty.
  */
-object CommandSpecs {
+internal object CommandSpecs {
     /** The commands that load. */
     val all: List<CommandSpec> = emptyList()
 

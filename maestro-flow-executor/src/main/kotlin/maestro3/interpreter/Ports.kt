@@ -11,7 +11,7 @@ import maestro.utils.artifacts.ArtifactManifest
 import java.time.Instant
 
 /** The device, as the interpreter uses it. The device adapter implements it. */
-interface StepDevice {
+internal interface StepDevice {
     /** The device's platform, or null when whoever connected the device did not say. */
     val platform: DevicePlatform?
 
@@ -37,7 +37,7 @@ interface StepDevice {
  * @property evidence what the step found on the screen, when it looked for an element.
  * @property screenshot the PNG a screenshot step took. The interpreter chooses the artifact it becomes.
  */
-class Performed(val outcome: StepOutcome, val evidence: StepEvidence? = null, val screenshot: ByteArray? = null)
+internal class Performed(val outcome: StepOutcome, val evidence: StepEvidence? = null, val screenshot: ByteArray? = null)
 
 /**
  * What was on screen at one moment.
@@ -45,7 +45,7 @@ class Performed(val outcome: StepOutcome, val evidence: StepEvidence? = null, va
  * @property screenshotPng null when the screenshot could not be taken.
  * @property hierarchyJson null when the hierarchy could not be read.
  */
-class ScreenCapture(val screenshotPng: ByteArray?, val hierarchyJson: String?)
+internal class ScreenCapture(val screenshotPng: ByteArray?, val hierarchyJson: String?)
 
 /** The time. Everything that stamps an event reads it from here. */
 fun interface Clock {
@@ -54,7 +54,7 @@ fun interface Clock {
 }
 
 /** Where a file the execution produces goes. The artifact writer implements it. */
-interface ArtifactSink {
+internal interface ArtifactSink {
     /**
      * Puts one file in the bundle. It throws when the file cannot be written.
      *
@@ -68,7 +68,7 @@ interface ArtifactSink {
 }
 
 /** What came of writing one file. */
-sealed interface ArtifactWrite {
+internal sealed interface ArtifactWrite {
     /**
      * The file is in the bundle.
      *

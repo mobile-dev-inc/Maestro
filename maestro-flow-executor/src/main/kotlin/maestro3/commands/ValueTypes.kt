@@ -3,7 +3,7 @@ package maestro.flowexecutor.maestro3.commands
 import dev.mobile.devicecore.prototype.api.ScreenPoint
 
 /** What a script, or a YAML scalar or array, can give. */
-sealed interface ScriptValue {
+internal sealed interface ScriptValue {
     /** Text. */
     data class Text(val value: String) : ScriptValue
 
@@ -31,7 +31,7 @@ sealed interface ScriptValue {
 }
 
 /** What a [ValueType] made of a value. */
-sealed interface Parsed<out T> {
+internal sealed interface Parsed<out T> {
     /** The value fits the type. */
     data class Ok<T>(val value: T) : Parsed<T>
 
@@ -49,43 +49,43 @@ sealed interface Parsed<out T> {
  *
  * @property takes the type in words, as a message says it: "`timeout` takes a number".
  */
-sealed class ValueType<T>(val takes: String) {
+internal sealed class ValueType<T>(val takes: String) {
     /** Reads [value] as this type. Nothing is turned into text and read again. */
     abstract fun from(value: ScriptValue): Parsed<T>
 }
 
 /** Any text. */
-object TextType : ValueType<String>("text") {
+internal object TextType : ValueType<String>("text") {
     override fun from(value: ScriptValue): Parsed<String> = Parsed.Bad(NOT_BUILT)
 }
 
 /** Text with something in it, such as an app id. */
-object NonBlankTextType : ValueType<String>("text that is not blank") {
+internal object NonBlankTextType : ValueType<String>("text that is not blank") {
     override fun from(value: ScriptValue): Parsed<String> = Parsed.Bad(NOT_BUILT)
 }
 
 /** A whole number, 0 or more. */
-object WholeNumberType : ValueType<Int>("a whole number") {
+internal object WholeNumberType : ValueType<Int>("a whole number") {
     override fun from(value: ScriptValue): Parsed<Int> = Parsed.Bad(NOT_BUILT)
 }
 
 /** A time in milliseconds: a whole number, 0 or more. */
-object MillisType : ValueType<Long>("a number") {
+internal object MillisType : ValueType<Long>("a number") {
     override fun from(value: ScriptValue): Parsed<Long> = Parsed.Bad(NOT_BUILT)
 }
 
 /** True or false. */
-object BoolType : ValueType<Boolean>("true or false") {
+internal object BoolType : ValueType<Boolean>("true or false") {
     override fun from(value: ScriptValue): Parsed<Boolean> = Parsed.Bad(NOT_BUILT)
 }
 
 /** A percentage, written `"50%"`. */
-object PercentType : ValueType<Double>("a percentage from 0% to 100%") {
+internal object PercentType : ValueType<Double>("a percentage from 0% to 100%") {
     override fun from(value: ScriptValue): Parsed<Double> = Parsed.Bad(NOT_BUILT)
 }
 
 /** A point on the screen: a list of two percentages. */
-object PointType : ValueType<ScreenPoint>("a point") {
+internal object PointType : ValueType<ScreenPoint>("a point") {
     override fun from(value: ScriptValue): Parsed<ScreenPoint> = Parsed.Bad(NOT_BUILT)
 }
 
@@ -94,7 +94,7 @@ object PointType : ValueType<ScreenPoint>("a point") {
  *
  * @property names the names the field takes.
  */
-class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of ${names.joinToString(", ")}") {
+internal class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of ${names.joinToString(", ")}") {
     override fun from(value: ScriptValue): Parsed<E> = Parsed.Bad(NOT_BUILT)
 }
 
@@ -108,6 +108,6 @@ class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of ${names.
  * @param gave what was given.
  */
 @Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
-fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue): String = NOT_BUILT
+internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue): String = NOT_BUILT
 
 private const val NOT_BUILT = "not built"

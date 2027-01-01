@@ -4,7 +4,7 @@ package maestro.flowexecutor.maestro3.commands
  * The failure codes Maestro 3 gives that the contract's list does not have yet. Every other code is one of the
  * contract's `FailureCodes`. These are here until the contract's list takes them.
  */
-object Maestro3FailureCodes {
+internal object Maestro3FailureCodes {
     /** `ExpectationFailed`: no element matched, or a wait for one timed out. */
     const val ELEMENT_NOT_FOUND = "element_not_found"
 

@@ -9,7 +9,7 @@ import java.nio.file.Path
  * @property files every file the flow depends on, itself not included.
  * @property mentioningFile the flow file, as what a path written in it is resolved from.
  */
-class Flow(
+internal class Flow(
     val header: FlowHeader,
     val commands: List<FlowCommand>,
     val files: List<WorkspaceFile>,
@@ -23,7 +23,7 @@ class Flow(
  * @property name the flow's name, or null when the file gives none.
  * @property file the flow file.
  */
-class FlowHeader(
+internal class FlowHeader(
     val appId: Expr<String>?,
     val name: String?,
     val tags: List<String>,
@@ -40,7 +40,7 @@ class FlowHeader(
  * the flow that uses it.
  * @property warnings problems that did not stop the flow loading.
  */
-class LoadedFlow(val flow: Flow, val subflows: Map<Path, Flow>, val warnings: List<Diagnostic>)
+internal class LoadedFlow(val flow: Flow, val subflows: Map<Path, Flow>, val warnings: List<Diagnostic>)
 
 /**
  * The flow file a `runFlow` names.
@@ -48,7 +48,7 @@ class LoadedFlow(val flow: Flow, val subflows: Map<Path, Flow>, val warnings: Li
  * @property path the checked real path, which is a key of [LoadedFlow.subflows].
  * @property written the path as the flow writes it.
  */
-data class SubflowRef(val path: Path, val written: String)
+internal data class SubflowRef(val path: Path, val written: String)
 
 /**
  * The script file a `runScript` names, read at load.
@@ -58,14 +58,14 @@ data class SubflowRef(val path: Path, val written: String)
  * @property source the file's text.
  * @property mentioningFile the script file, as what a path its code writes is resolved from.
  */
-data class ScriptFile(val path: Path, val written: String, val source: String, val mentioningFile: MentioningFile)
+internal data class ScriptFile(val path: Path, val written: String, val source: String, val mentioningFile: MentioningFile)
 
 /** A file in the workspace that a flow depends on, by its checked real path. */
-data class WorkspaceFile(val path: Path)
+internal data class WorkspaceFile(val path: Path)
 
 /**
  * A file of the workspace, as the file that mentions a path: what the path is resolved from. Nothing here can
  * be read from it. The loader's workspace files make one and are the only code that can open one, so a path
  * cannot be resolved anywhere else.
  */
-interface MentioningFile
+internal interface MentioningFile

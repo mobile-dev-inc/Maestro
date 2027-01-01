@@ -13,7 +13,7 @@ enum class DevicePlatform { Android, Ios }
  * writes, for a file to upload, is resolved from it. It is set where a flow file's commands start and where a
  * `runScript` file starts, and nowhere else.
  */
-data class ScriptScope(val env: Map<String, String>, val mentioningFile: MentioningFile)
+internal data class ScriptScope(val env: Map<String, String>, val mentioningFile: MentioningFile)
 
 /**
  * What a command can read while a flow executes. A scope does not change. It is passed down, and a `runFlow`
@@ -26,7 +26,7 @@ data class ScriptScope(val env: Map<String, String>, val mentioningFile: Mention
  * @property appId the app the flow tests, evaluated once when the flow starts. An execution whose flow names
  * no app ends before it has a scope.
  */
-data class Scope(val script: ScriptScope, val appId: AppId) {
+internal data class Scope(val script: ScriptScope, val appId: AppId) {
     /**
      * This scope with [env] added. A variable in [env] wins over one of the same name here.
      *
@@ -45,5 +45,5 @@ data class Scope(val script: ScriptScope, val appId: AppId) {
  * @param external what the caller passes in.
  */
 @Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
-fun startingEnv(base: Map<String, String>, flowEnv: Map<String, String>, external: Map<String, String>): Map<String, String> =
+internal fun startingEnv(base: Map<String, String>, flowEnv: Map<String, String>, external: Map<String, String>): Map<String, String> =
     emptyMap()

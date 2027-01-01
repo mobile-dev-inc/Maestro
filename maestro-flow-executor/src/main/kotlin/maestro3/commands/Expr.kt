@@ -8,10 +8,10 @@ import java.nio.file.Path
  *
  * Only the evaluator reads one. An architecture rule holds that, because the types cannot.
  */
-sealed interface Expr<out T>
+internal sealed interface Expr<out T>
 
 /** A value written in the flow, already checked against its field's type. */
-data class Literal<T>(val value: T) : Expr<T>
+internal data class Literal<T>(val value: T) : Expr<T>
 
 /**
  * A field that is one `${...}` and nothing else. The script's result goes through [type] when the step is
@@ -21,7 +21,7 @@ data class Literal<T>(val value: T) : Expr<T>
  * @property type what the field takes.
  * @property at where the script is written.
  */
-data class Script<T>(val source: String, val type: ValueType<T>, val at: SourceLocation) : Expr<T>
+internal data class Script<T>(val source: String, val type: ValueType<T>, val at: SourceLocation) : Expr<T>
 
 /**
  * Text with one or more `${...}` inside it.
@@ -29,7 +29,7 @@ data class Script<T>(val source: String, val type: ValueType<T>, val at: SourceL
  * @property parts the text and the scripts, in the order written.
  * @property at where the text starts.
  */
-data class TextTemplate(val parts: List<Part>, val at: SourceLocation) : Expr<String> {
+internal data class TextTemplate(val parts: List<Part>, val at: SourceLocation) : Expr<String> {
     /** One piece of a template. */
     sealed interface Part {
         /** Text to keep as it is. */
@@ -46,7 +46,7 @@ data class TextTemplate(val parts: List<Part>, val at: SourceLocation) : Expr<St
  * @property line counted from 1.
  * @property column counted from 1, or null when it is not known.
  */
-data class SourceLocation(val file: Path, val line: Int, val column: Int?)
+internal data class SourceLocation(val file: Path, val line: Int, val column: Int?)
 
 /** The lines a command takes up in a flow file, both counted from 1 and both included. */
-data class SourceRange(val file: Path, val startLine: Int, val endLine: Int)
+internal data class SourceRange(val file: Path, val startLine: Int, val endLine: Int)

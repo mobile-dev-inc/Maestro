@@ -19,7 +19,7 @@ import dev.mobile.devicecore.prototype.api.visible
  * @property placeholder matches the placeholder only.
  * @property id matches the element's id.
  */
-data class ElementSelector(
+internal data class ElementSelector(
     val text: Expr<String>?,
     val visibleText: Expr<String>?,
     val accessibilityLabel: Expr<String>?,
@@ -33,13 +33,13 @@ data class ElementSelector(
  * @property timeout how long to wait for the element, in milliseconds.
  * @property stable whether the element has to stop moving.
  */
-data class Element(val selector: ElementSelector, val timeout: Expr<Long>, val stable: Expr<Boolean>)
+internal data class Element(val selector: ElementSelector, val timeout: Expr<Long>, val stable: Expr<Boolean>)
 
 /** A point on the screen, as written. Evaluated, it is device-core's [ScreenPoint]. */
-data class Point(val at: Expr<ScreenPoint>)
+internal data class Point(val at: Expr<ScreenPoint>)
 
 /** What a command such as `tapOn` acts on. */
-sealed interface ElementOrPoint {
+internal sealed interface ElementOrPoint {
     /** The command acts on an element. */
     data class OnElement(val element: Element) : ElementOrPoint
 
@@ -54,7 +54,7 @@ sealed interface ElementOrPoint {
  * @property notVisible an element that has to be off screen.
  * @property isTrue the `true:` key.
  */
-data class Condition(val visible: Element?, val notVisible: Element?, val isTrue: Expr<Boolean>?)
+internal data class Condition(val visible: Element?, val notVisible: Element?, val isTrue: Expr<Boolean>?)
 
 /**
  * The device-core selector for the keys given. Every text key is a pattern and ignores case. Several keys
@@ -62,7 +62,7 @@ data class Condition(val visible: Element?, val notVisible: Element?, val isTrue
  *
  * @throws IllegalArgumentException when no key is given.
  */
-fun selector(
+internal fun selector(
     text: String? = null,
     visibleText: String? = null,
     accessibilityLabel: String? = null,
@@ -81,7 +81,7 @@ fun selector(
 }
 
 /** The selector for the keys given, with how long to wait for the element and whether it has to stop moving. */
-fun element(
+internal fun element(
     text: String? = null,
     visibleText: String? = null,
     accessibilityLabel: String? = null,
@@ -95,7 +95,7 @@ fun element(
 }
 
 /** The point that is [xPercent] of the way across the screen and [yPercent] of the way down. */
-fun point(xPercent: Double, yPercent: Double): ScreenPoint =
+internal fun point(xPercent: Double, yPercent: Double): ScreenPoint =
     ScreenPoint(Ratio(xPercent / PERCENT), Ratio(yPercent / PERCENT))
 
 private fun shown(pattern: String, source: TextSource): Selector =

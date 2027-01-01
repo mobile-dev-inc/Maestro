@@ -9,4 +9,4 @@ import java.net.URI
  * Not built yet: every proxy is accepted.
  */
 @Suppress("UnusedParameter", "FunctionOnlyReturningConstant") // Not built yet. The signature is the final one.
-fun proxyProblem(proxy: URI?): String? = null
+internal fun proxyProblem(proxy: URI?): String? = null

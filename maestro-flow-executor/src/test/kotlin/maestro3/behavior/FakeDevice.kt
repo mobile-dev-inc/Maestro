@@ -27,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * @param answer what each step gives. What it throws comes out of `perform` as it is.
  */
-class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcome) : StepDevice {
+internal class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcome) : StepDevice {
 
     /** A device on which each step listed gives its outcome and every other step passes. */
     constructor(vararg answers: Pair<DeviceStep, StepOutcome>) : this(listed(answers.toMap()))
