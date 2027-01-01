@@ -176,12 +176,14 @@ class ScriptValuesTest {
 
     /**
      * In turn: `output` that contains itself, a BigInt in it, and an `output` that says it is to be written as
-     * a number. None can be written as the data of an object, so the script that left it fails, and `output` is
-     * what it was before that script.
+     * a number, or as nothing. None can be written as the data of an object, so the script that left it fails,
+     * and `output` is what it was before that script.
      */
     @Test
     fun `a script that leaves in output what cannot be kept as data fails, and output is as it was before`() {
-        listOf("output.self = output", "output.big = 1n", "output.toJSON = () => 5").forEach { leaves ->
+        val cannotBeKept =
+            listOf("output.self = output", "output.big = 1n", "output.toJSON = () => 5", "output.toJSON = () => undefined")
+        cannotBeKept.forEach { leaves ->
             inAnEngine { scripts ->
                 scripts.run("""output.before = "kept"""", scope())
 
