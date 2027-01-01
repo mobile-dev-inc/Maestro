@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.commands
 import dev.mobile.devicecore.prototype.api.ScreenPoint
 import java.math.BigDecimal
 import java.math.MathContext
+import java.math.RoundingMode
 import kotlin.math.abs
 
 /** What a script, or a YAML scalar or array, can give. */
@@ -239,12 +240,24 @@ private fun writtenPositive(number: Double): String {
     }
 }
 
-/** The decimal number with the fewest digits that is closer to [number] than to any other double. */
+/**
+ * The decimal number JavaScript writes for [number]: of those with the fewest digits that read back as the
+ * same number, the closest to it, and of two equally close the one whose last digit is even. At each length
+ * the candidates are the exact value cut off and the next one up. Rounding to the nearer alone misses a power
+ * of two, where the numbers below are packed twice as close as those above.
+ */
 private fun shortestDecimal(number: Double): BigDecimal {
     val exact = BigDecimal(number)
-    val rounded = (1..MOST_DIGITS_OF_A_DOUBLE).asSequence().map { exact.round(MathContext(it)) }
-    return (rounded.firstOrNull { it.toDouble() == number } ?: exact).stripTrailingZeros()
+    val shortest = (1..MOST_DIGITS_OF_A_DOUBLE).firstNotNullOfOrNull { digits ->
+        val candidates = listOf(RoundingMode.DOWN, RoundingMode.UP).map { exact.round(MathContext(digits, it)) }
+        candidates.filter { it.toDouble() == number }.minWithOrNull(closestTo(exact))
+    }
+    return (shortest ?: exact).stripTrailingZeros()
 }
+
+/** Orders decimal numbers by how far each is from [exact], and two that are equally far with the even one first. */
+private fun closestTo(exact: BigDecimal): Comparator<BigDecimal> =
+    compareBy<BigDecimal> { (it - exact).abs() }.thenBy { it.unscaledValue().testBit(0) }
 
 /** JavaScript writes a number in full up to this many digits before the decimal point. */
 private const val MOST_PLAIN_DIGITS = 21
