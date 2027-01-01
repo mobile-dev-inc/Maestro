@@ -250,6 +250,9 @@ enum class Fault {
     /** Takes no screenshot for a failed step, and announces the log as that step's `SCREENSHOT` instead. */
     AnnouncesTheLogAsTheScreenshot,
 
+    /** Throws `InvalidFlowException` from `readFlow` for every flow, also one that `execute` runs. */
+    ReadFlowRejectsEveryFlow,
+
     /** Reports the step that failed as `Passed`, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsPassed,
 
@@ -286,8 +289,16 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
 
     private var readCount = 0
 
+    companion object {
+        /** What the diagnostic of [Fault.ReadFlowRejectsEveryFlow] says. */
+        const val REFUSAL = "The scripted executor refuses to read this flow"
+    }
+
     override fun readFlow(flowFile: FlowFile): FlowInfo {
         readCount += 1
+        if (fault == Fault.ReadFlowRejectsEveryFlow) {
+            throw InvalidFlowException(listOf(Diagnostic("refused", REFUSAL, flowFile.path, line = 1, column = null)))
+        }
         val differs = fault == Fault.UnstableReadFlowIds && readCount % 2 == 0
         return ScriptLoader(flowFile, fault, swapsIds = differs || fault == Fault.SwapsCommandInfoIds).load().toFlowInfo()
     }

@@ -57,8 +57,19 @@ interface FlowExecutor<Device> {
 /**
  * Thrown by [FlowExecutor.readFlow] for a flow that cannot be read or loaded. [diagnostics] holds every
  * problem found, not only the first.
+ *
+ * The message is built from the diagnostics: one line for each, with its file, its line, its column when it
+ * has one, and its message. So a log or a test report that prints only the message still says what is wrong.
  */
-class InvalidFlowException(val diagnostics: List<Diagnostic>) : Exception()
+class InvalidFlowException(val diagnostics: List<Diagnostic>) : Exception(describe(diagnostics))
+
+private fun describe(diagnostics: List<Diagnostic>): String {
+    if (diagnostics.isEmpty()) return "The flow does not load. No diagnostics were given."
+    val lines = diagnostics.map {
+        "${it.file}:${it.line}${it.column?.let { column -> ":$column" }.orEmpty()}: ${it.message}"
+    }
+    return "The flow does not load:\n${lines.joinToString("\n")}"
+}
 
 /**
  * One problem or remark about a flow, at a place in a file. An [InvalidFlowException] and a [FlowInvalid]

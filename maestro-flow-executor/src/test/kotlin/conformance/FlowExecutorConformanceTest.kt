@@ -190,11 +190,11 @@ abstract class FlowExecutorConformanceTest<Device> {
         )
         for (execution in scenarios.map { execute(it) }) {
             val scenario = execution.scenario
-            val flow = harness.executor.readFlow(execution.flowFile)
+            val flow = readFlow(execution)
             val commands = commandsIn(flow)
 
             assertWithMessage("$scenario: the command ids of a second readFlow, against those of the first")
-                .that(commandIds(harness.executor.readFlow(execution.flowFile)))
+                .that(commandIds(readFlow(execution)))
                 .containsExactlyElementsIn(commands.map { it.id }).inOrder()
             for (command in commands) {
                 val pointsAt = flow.commandAt(command.id)
@@ -230,7 +230,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val execution = execute(ConformanceScenario.SubflowUsedTwice)
 
         val scenario = execution.scenario
-        val subflows = harness.executor.readFlow(execution.flowFile).commands.mapNotNull { it.subflow }
+        val subflows = readFlow(execution).commands.mapNotNull { it.subflow }
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
             .that(subflows.size).isEqualTo(2)
         val (first, second) = subflows.map { commandIds(it).toSet() }
@@ -271,7 +271,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val execution = execute(ConformanceScenario.LoopOfThreePasses)
 
         val scenario = execution.scenario
-        val loops = harness.executor.readFlow(execution.flowFile).commands.filter { it.subcommands.isNotEmpty() }
+        val loops = readFlow(execution).commands.filter { it.subcommands.isNotEmpty() }
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives subcommands")
             .that(loops.size).isEqualTo(1)
         val loop = loops.single()
@@ -289,7 +289,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         val execution = execute(ConformanceScenario.SubflowUsedTwice)
 
         val scenario = execution.scenario
-        val runners = harness.executor.readFlow(execution.flowFile).commands.filter { it.subflow != null }
+        val runners = readFlow(execution).commands.filter { it.subflow != null }
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
             .that(runners.size).isEqualTo(2)
         for ((use, runner) in runners.withIndex()) {
@@ -528,6 +528,17 @@ abstract class FlowExecutorConformanceTest<Device> {
          * one, because after a cancel `execute` returns nothing.
          */
         val reported: FlowExecutionResult? get() = flowsFinished.firstOrNull()?.result
+    }
+
+    /**
+     * What `readFlow` gives for the flow of an execution, which must load. If it throws instead, the failure
+     * says what the diagnostics are, whatever the exception's own message is.
+     */
+    private fun readFlow(execution: Execution): FlowInfo = try {
+        harness.executor.readFlow(execution.flowFile)
+    } catch (invalid: InvalidFlowException) {
+        val diagnostics = invalid.diagnostics.joinToString("\n") { "  ${it.file}:${it.line}: ${it.message} (${it.code})" }
+        fail("${execution.scenario}: readFlow threw InvalidFlowException for a flow that must load. Its diagnostics:\n$diagnostics", invalid)
     }
 
     /** Executes a scenario's flow and checks that the flow did what the scenario asks. */

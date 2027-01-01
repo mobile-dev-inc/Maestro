@@ -176,10 +176,28 @@ class ConformanceSuiteCatchesFaultsTest {
         // The screenshot test passes, as it must: the failed step has an ArtifactWritten of kind SCREENSHOT. What
         // gives the fault away is that the file it names is listed as the log.
         Fault.AnnouncesTheLogAsTheScreenshot to setOf(ANNOUNCEMENT),
+        // The four tests that read the flow fail. The flow that must not load is not among them.
+        Fault.ReadFlowRejectsEveryFlow to setOf(
+            "command ids match between readFlow and execute",
+            "a subflow used twice gives two sets of command ids",
+            LOOP_PARENT,
+            SUBFLOW_PARENT,
+        ),
         Fault.ReportsFailedStepAsPassed to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsWarned to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsCancelled to setOf(SCREENSHOT),
     )
+
+    @Test
+    fun `a readFlow that throws for a flow that must load is reported with its diagnostics`() {
+        val run = runSuite(Fault.ReadFlowRejectsEveryFlow)
+
+        assertThat(run.failures).isNotEmpty()
+        for ((test, message) in run.failures) {
+            assertWithMessage("The failure message of \"$test\"").that(message).contains("readFlow threw InvalidFlowException")
+            assertWithMessage("The failure message of \"$test\"").that(message).contains("flow.script:1: ${ScriptedFlowExecutor.REFUSAL}")
+        }
+    }
 
     @Test
     fun `a cancel scenario that ends by itself is reported as the scenario's, with what execute threw`() {
