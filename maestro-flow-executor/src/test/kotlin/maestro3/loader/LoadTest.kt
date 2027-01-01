@@ -22,7 +22,8 @@ import org.junit.jupiter.api.assertThrows
  * What the loader says about a flow that does not load, and which flows do load. YAML text in, diagnostics out.
  *
  * The flow is `flow.yaml`: `appId:` is line 1, `---` line 2 and the first command line 3. A message is held to
- * the words the rule gives it, not to a whole sentence. Where the rule does not say which line of a command a
+ * the words the rule gives it, not to a whole sentence, and ignoring case and backticks: the syntax doc writes
+ * "a Point has no timeout" and "timeout takes a number", and a loader that says so word for word is right. Where the rule does not say which line of a command a
  * problem is on, the case accepts any line of that command.
  */
 class LoadTest {
@@ -39,9 +40,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("assertVisible")
-        assertThat(problem.message).contains("has no")
-        assertThat(problem.message).contains("repeat")
+        assertSays(problem.message, "assertVisible")
+        assertSays(problem.message, "has no")
+        assertSays(problem.message, "repeat")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -57,8 +58,8 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("point has no")
-        assertThat(problem.message).contains("timeout")
+        assertSays(problem.message, "point has no")
+        assertSays(problem.message, "timeout")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -73,7 +74,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("""["50%", "50%"]""")
+        assertSays(problem.message, """["50%", "50%"]""")
         assertThat(problem.line).isIn(3..4)
     }
 
@@ -87,7 +88,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains(""""50%"""")
+        assertSays(problem.message, """"50%"""")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -103,9 +104,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("inputText")
-        assertThat(problem.message).contains("focused field")
-        assertThat(problem.message).contains("element")
+        assertSays(problem.message, "inputText")
+        assertSays(problem.message, "focused field")
+        assertSays(problem.message, "element")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -121,7 +122,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("`timeout` takes a number")
+        assertSays(problem.message, "timeout takes a number")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -138,7 +139,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("`times` takes a whole number")
+        assertSays(problem.message, "times takes a whole number")
         assertThat(problem.line).isIn(3..4)
     }
 
@@ -155,7 +156,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("`maxRetries` takes a whole number")
+        assertSays(problem.message, "maxRetries takes a whole number")
         assertThat(problem.line).isIn(3..4)
     }
 
@@ -179,7 +180,7 @@ class LoadTest {
         listOf(quoted, bare).forEach { flow ->
             val problem = theOnly(load(flow))
 
-            assertThat(problem.message).contains("`optional` takes true or false")
+            assertSays(problem.message, "optional takes true or false")
             assertThat(problem.line).isIn(3..5)
         }
     }
@@ -196,7 +197,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("${'$'}{S * 1000}")
+        assertSays(problem.message, "${'$'}{S * 1000}")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -210,8 +211,8 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("tapOn")
-        assertThat(problem.message).contains("needs an element or a point")
+        assertSays(problem.message, "tapOn")
+        assertSays(problem.message, "needs an element or a point")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -227,7 +228,7 @@ class LoadTest {
         val problem = theOnly(load(flow))
 
         listOf("text", "visibleText", "accessibilityLabel", "placeholder", "id").forEach { key ->
-            assertThat(problem.message).contains(key)
+            assertSays(problem.message, key)
         }
         assertThat(problem.line).isIn(3..4)
     }
@@ -244,11 +245,11 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("colour")
+        assertSays(problem.message, "colour")
         listOf(
             "text", "visibleText", "accessibilityLabel", "placeholder", "id", "timeout", "stable", "point", "optional", "description",
         ).forEach { key ->
-            assertThat(problem.message).contains(key)
+            assertSays(problem.message, key)
         }
         assertThat(problem.line).isIn(3..5)
     }
@@ -264,9 +265,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("colour")
+        assertSays(problem.message, "colour")
         listOf("appId", "name", "tags", "env", "onFlowStart", "onFlowComplete").forEach { key ->
-            assertThat(problem.message).contains(key)
+            assertSays(problem.message, key)
         }
         assertThat(problem.line).isEqualTo(2)
     }
@@ -290,8 +291,8 @@ class LoadTest {
 
             val problem = theOnly(load(flow))
 
-            assertThat(problem.message).contains(removed.substringBefore(":"))
-            assertThat(problem.message).contains(says)
+            assertSays(problem.message, removed.substringBefore(":"))
+            assertSays(problem.message, says)
             assertThat(problem.line).isIn(3..5)
         }
     }
@@ -307,9 +308,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("extendedWaitUntil")
-        assertThat(problem.message).contains("assertVisible")
-        assertThat(problem.message).contains("timeout")
+        assertSays(problem.message, "extendedWaitUntil")
+        assertSays(problem.message, "assertVisible")
+        assertSays(problem.message, "timeout")
         assertThat(problem.line).isIn(3..4)
     }
 
@@ -325,8 +326,8 @@ class LoadTest {
             val problem = theOnly(load(flow))
 
             assertThat(problem.code).isEqualTo(COMMAND_NOT_BUILT)
-            assertThat(problem.message).contains(command)
-            assertThat(problem.message).contains("not built yet")
+            assertSays(problem.message, command)
+            assertSays(problem.message, "not built yet")
             assertThat(problem.line).isEqualTo(3)
         }
     }
@@ -342,7 +343,7 @@ class LoadTest {
         val problem = theOnly(load(flow))
 
         assertThat(problem.code).isEqualTo(COMMAND_UNKNOWN)
-        assertThat(problem.message).contains("explode")
+        assertSays(problem.message, "explode")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -369,8 +370,8 @@ class LoadTest {
             val problem = theOnly(load(flow))
 
             assertWithMessage(written).that(problem.code).isEqualTo(KEY_NOT_BUILT)
-            assertThat(problem.message).contains(key)
-            assertThat(problem.message).contains("not built yet")
+            assertSays(problem.message, key)
+            assertSays(problem.message, "not built yet")
             assertThat(problem.line).isEqualTo(3)
         }
     }
@@ -385,7 +386,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("file path is read when the flow loads")
+        assertSays(problem.message, "file path is read when the flow loads")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -432,7 +433,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("gone.yaml")
+        assertSays(problem.message, "gone.yaml")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -451,7 +452,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow, files = mapOf("sub.yaml" to sub)))
 
-        assertThat(problem.message).contains("needs an element or a point")
+        assertSays(problem.message, "needs an element or a point")
         assertThat(problem.file.fileName.toString()).isEqualTo("sub.yaml")
         assertThat(problem.line).isEqualTo(2)
     }
@@ -469,8 +470,8 @@ class LoadTest {
 
         val problem = theOnly(load(flow, files = mapOf("b.yaml" to b)))
 
-        assertThat(problem.message).contains("flow.yaml")
-        assertThat(problem.message).contains("b.yaml")
+        assertSays(problem.message, "flow.yaml")
+        assertSays(problem.message, "b.yaml")
     }
 
     @Test
@@ -486,7 +487,7 @@ class LoadTest {
         }
 
         val problem = theOnly(problems)
-        assertThat(problem.message).contains("outside the workspace")
+        assertSays(problem.message, "outside the workspace")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -504,7 +505,7 @@ class LoadTest {
         }
 
         val problem = theOnly(problems)
-        assertThat(problem.message).contains("outside the workspace")
+        assertSays(problem.message, "outside the workspace")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -519,7 +520,7 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("gone.js")
+        assertSays(problem.message, "gone.js")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -537,7 +538,7 @@ class LoadTest {
         }
 
         val problem = theOnly(problems)
-        assertThat(problem.message).contains("outside the workspace")
+        assertSays(problem.message, "outside the workspace")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -555,7 +556,7 @@ class LoadTest {
         }
 
         val problem = theOnly(problems)
-        assertThat(problem.message).contains("outside the workspace")
+        assertSays(problem.message, "outside the workspace")
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
         assertThat(problem.line).isEqualTo(3)
     }
@@ -572,7 +573,7 @@ class LoadTest {
             val outsideTheRoot = { given: FlowFile -> FlowFile(outside.resolve("flow.yaml"), given.workspaceRoot) }
 
             val problem = theOnly(load(flow, flowFile = outsideTheRoot))
-            assertThat(problem.message).contains("outside the workspace")
+            assertSays(problem.message, "outside the workspace")
 
             assertThrows<InvalidFlowException> { read(flow, flowFile = outsideTheRoot) }
 
@@ -679,8 +680,8 @@ class LoadTest {
 
             val problem = theOnly(load(flow))
 
-            assertThat(problem.message).contains(command)
-            assertThat(problem.message).contains("has no shorthand")
+            assertSays(problem.message, command)
+            assertSays(problem.message, "has no shorthand")
             assertThat(problem.line).isEqualTo(3)
         }
     }
@@ -697,10 +698,10 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("repeat")
-        assertThat(problem.message).contains("needs")
-        assertThat(problem.message).contains("times")
-        assertThat(problem.message).contains("while")
+        assertSays(problem.message, "repeat")
+        assertSays(problem.message, "needs")
+        assertSays(problem.message, "times")
+        assertSays(problem.message, "while")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -716,9 +717,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("runFlow")
-        assertThat(problem.message).contains("needs a file or")
-        assertThat(problem.message).contains("commands")
+        assertSays(problem.message, "runFlow")
+        assertSays(problem.message, "needs a file or")
+        assertSays(problem.message, "commands")
         assertThat(problem.line).isEqualTo(3)
     }
 
@@ -735,9 +736,9 @@ class LoadTest {
 
         val problem = theOnly(load(flow, files = mapOf("sub.yaml" to "- tapOn: Login")))
 
-        assertThat(problem.message).contains("runFlow")
-        assertThat(problem.message).contains("takes a file or")
-        assertThat(problem.message).contains("not both")
+        assertSays(problem.message, "runFlow")
+        assertSays(problem.message, "takes a file or")
+        assertSays(problem.message, "not both")
         assertThat(problem.line).isIn(3..5)
     }
 
@@ -753,11 +754,18 @@ class LoadTest {
 
         val problem = theOnly(load(flow))
 
-        assertThat(problem.message).contains("label")
-        assertThat(problem.message).contains("is now")
-        assertThat(problem.message).contains("description")
+        assertSays(problem.message, "label")
+        assertSays(problem.message, "is now")
+        assertSays(problem.message, "description")
         assertThat(problem.line).isIn(3..5)
     }
+
+    /** Holds [message] to [words], ignoring case and backticks. */
+    private fun assertSays(message: String, words: String) {
+        assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
+    }
+
+    private fun plain(text: String): String = text.replace("`", "").lowercase()
 
     /** The flow's one problem. It fails, with every message, when there is none or more than one. */
     private fun theOnly(problems: List<Diagnostic>): Diagnostic {

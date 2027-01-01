@@ -146,8 +146,12 @@ class ConversionTableTest {
 
     @Test
     fun `the message for a bad value names the key, what it takes and the script that gave nothing`() {
-        assertThat(valueInvalidMessage("timeout", MillisType, "TIMEOUT", Undefined))
-            .isEqualTo("`timeout` takes a number, and \${TIMEOUT} gave nothing")
+        val message = valueInvalidMessage("timeout", MillisType, "SECONDS", Undefined).replace("`", "").lowercase()
+
+        // The three parts the rule names, and no more: no document gives the sentence.
+        assertThat(message).contains("timeout")
+        assertThat(message).contains(MillisType.takes)
+        assertThat(message).contains("\${seconds}")
     }
 
     /** The names of a field that takes one of a fixed list, such as a direction. */

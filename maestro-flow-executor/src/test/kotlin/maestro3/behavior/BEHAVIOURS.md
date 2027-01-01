@@ -27,6 +27,10 @@ How to read the table:
   pattern: the words after the last `<placeholder>` are how the name of every case in the family
   ends, and each case a factory produces has to end as exactly one such row says.
 
+A message, of a load problem or of a failure, is held to the words its rule names and to no whole
+sentence, and it is compared ignoring case and backticks. The syntax doc writes "a Point has no
+timeout" and "timeout takes a number", and an executor that says exactly that is right.
+
 A test name cannot hold `.` or `:`, so a case says `maestro platform` for `maestro.platform`,
 `Java type` for `Java.type`, and so on.
 

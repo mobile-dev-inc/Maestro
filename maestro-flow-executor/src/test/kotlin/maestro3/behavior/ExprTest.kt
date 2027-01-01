@@ -56,7 +56,11 @@ class ExprTest {
         assertThat(finished).hasSize(1)
         assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to VALUE_INVALID)
         assertThat(finished.single().failure).isInstanceOf(FlowInvalid::class.java)
-        assertThat(finished.single().failure?.message).contains("`timeout` takes a number, and \${T} gave nothing")
+        // The key, what it takes and the script, ignoring case and backticks: no document gives the sentence.
+        val message = finished.single().failure?.message.orEmpty().replace("`", "").lowercase()
+        assertThat(message).contains("timeout")
+        assertThat(message).contains("a number")
+        assertThat(message).contains("\${t}")
         assertThat(device.steps).isEmpty()
     }
 
