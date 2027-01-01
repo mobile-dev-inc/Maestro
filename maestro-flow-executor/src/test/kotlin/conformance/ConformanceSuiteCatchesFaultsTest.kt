@@ -51,7 +51,9 @@ class ConformanceSuiteCatchesFaultsTest {
      * means deciding what it must break.
      */
     private val testsThatMustFail: Map<Fault, Set<String>> = mapOf(
-        Fault.DropsStepFinished to setOf("steps pair up"),
+        // The screenshot test fails too: it needs a step of the failing command that finishes Failed, and the
+        // step that fails never finishes.
+        Fault.DropsStepFinished to setOf("steps pair up", SCREENSHOT),
         // Three parent tests fail too. When every step has the same id, a step inside a loop that finishes also
         // closes the id its parent has, and a step's parent cannot be told from the step itself.
         Fault.RepeatsStepIds to setOf(
@@ -77,8 +79,10 @@ class ConformanceSuiteCatchesFaultsTest {
         ),
         Fault.SwallowsCancellation to setOf("execute rethrows a cancellation"),
         // Three parent tests fail too. They find the steps of the loop and of the commands that run a subflow
-        // by command id, and no step carries those ids. The ids steps do carry are not command ids at all.
+        // by command id, and no step carries those ids. The ids steps do carry are not command ids at all. The
+        // screenshot test fails for the same reason: it finds the failing command's steps by command id.
         Fault.CountsCommandIds to setOf(
+            SCREENSHOT,
             "command ids match between readFlow and execute",
             "a loop gives one step per pass with the command's id",
             "a subflow used twice gives two sets of command ids",
@@ -105,8 +109,14 @@ class ConformanceSuiteCatchesFaultsTest {
             "a throwing listener does not change the verdict",
         ),
         // Two parent tests fail too: the two commands that run the subflow carry each other's ids, so the step
-        // found for one use is the parent of the other use's steps.
-        Fault.PermutesCommandIds to setOf("command ids match between readFlow and execute", SUBFLOW_PARENT, PARENT_FROM_ID),
+        // found for one use is the parent of the other use's steps. The screenshot test fails too: the step that
+        // carries the failing command's id is its neighbour's, which passes.
+        Fault.PermutesCommandIds to setOf(
+            "command ids match between readFlow and execute",
+            SUBFLOW_PARENT,
+            PARENT_FROM_ID,
+            SCREENSHOT,
+        ),
         Fault.ReportsTopLevelFile to setOf("command ids match between readFlow and execute"),
         Fault.SendsFlowFinishedTwice to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.ReturnsDifferentResult to setOf("flow finished always fires"),
@@ -119,8 +129,9 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.StepIdsStartAtOne to setOf("step ids increase"),
         Fault.SkipsAStepId to setOf("step ids increase"),
         // A parent test fails too: a step inside a subflow carries an id under the true place of the command that
-        // runs the subflow, and that command's step carries its neighbour's id.
-        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID),
+        // runs the subflow, and that command's step carries its neighbour's id. The screenshot test fails too: it
+        // looks for the second command by the id the contract gives it, and the failing step carries the third's.
+        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID, SCREENSHOT),
         Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
         Fault.ContainersHaveNoStep to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
         Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open", PARENT_FROM_ID),
@@ -151,6 +162,12 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.DoesNotAnnounceTheScreenshot to setOf(ANNOUNCED, SCREENSHOT),
         Fault.TakesNoFailureScreenshot to setOf(SCREENSHOT),
         Fault.FailureScreenshotHasNoStep to setOf(SCREENSHOT),
+        // Nothing fails, and nothing should. One command may have several steps, so the failing command may have
+        // a step of its own and a step for the attempt inside it, with the screenshot on the inner one.
+        Fault.FailingCommandHasTwoSteps to emptySet(),
+        Fault.ReportsFailedStepAsPassed to setOf(SCREENSHOT),
+        Fault.ReportsFailedStepAsWarned to setOf(SCREENSHOT),
+        Fault.ReportsFailedStepAsCancelled to setOf(SCREENSHOT),
     )
 
     @Test

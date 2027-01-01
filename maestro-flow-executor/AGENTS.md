@@ -101,7 +101,7 @@ The suite's listener suspends before it records each event, as a listener that w
 | Everything is listed | `every file in the output directory is listed and every listed file exists` | In every scenario, every entry's file exists, or its folder exists and holds as many files as its count, at any depth. Every file in the output directory but `manifest.json` is one the manifest lists. An entry with a count is a folder, and it lists every file under it |
 | The workspace is never written to | `the workspace is unchanged` | In every scenario, every file and directory under the workspace root is the same, byte for byte, after the execution as before it |
 | Artifacts are announced | `every listed file is announced once before FlowFinished` | In every scenario, the paths of the `ArtifactWritten` events before `FlowFinished` are exactly the files the manifest lists, each once. A folder entry lists every file under its folder, so each of those needs its own event |
-| A failed step that looks at the screen has its screenshot | `a failed step has a screenshot` | Every step that finishes `Failed` in a scenario, with a failure other than `Cancelled`, has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. In the scenarios as written that is one step: the second step of `SecondStepFails`, whose command looks at the screen, on a fake device that can take a screenshot |
+| A failed step that looks at the screen has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: at least one step of the second command (`/commands/1`) finishes `Failed` with a failure other than `Cancelled`, and at least one such step has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. The command may have several steps, and one with a screenshot is enough. Nothing is asked of other commands' steps or of other scenarios |
 
 Two things follow from how these are checked:
 
@@ -135,7 +135,7 @@ An executor has to cover these in its own tests:
 
 ### How the suite itself is tested
 
-`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. One version is not broken: it gives a loop a step per pass, which the contract allows, and no test may fail for it.
+`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Two versions are not broken, and no test may fail for them: one gives a loop a step per pass, and one gives the failing command two steps, with the screenshot on the inner one. The contract allows both.
 
 Every test has been seen failing for at least one broken version. Not every assertion inside a test has. These have no broken version of their own yet:
 
@@ -146,7 +146,7 @@ Every test has been seen failing for at least one broken version. Not every asse
 - `a subflow used twice gives two sets of command ids`: a count of subflow uses other than two, a use with no command ids, and steps reported for the first use only.
 - The loop and subflow parent tests: a count of loops or subflow uses other than expected.
 - `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist.
-- `a failed step has a screenshot`: a screenshot announced with another kind, and a failed step inside a loop or a subflow. No scripted scenario has one, and the step of the loop or subflow around it fails too, without looking at the screen.
+- `a failed step has a screenshot`: a screenshot announced with another kind.
 - `the workspace is unchanged`: a file that is deleted, and a directory that appears. `BundleTest` covers the directory in the snapshot itself.
 - The 30-second limits, and a scenario flow whose main file is missing.
 

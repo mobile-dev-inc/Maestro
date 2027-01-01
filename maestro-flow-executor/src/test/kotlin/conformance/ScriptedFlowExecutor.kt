@@ -215,6 +215,22 @@ enum class Fault {
 
     /** Announces the failed step's screenshot with a null step id. */
     FailureScreenshotHasNoStep,
+
+    /**
+     * Gives a command that fails two steps, both `Failed` and both with the command's id: a step of its own, and
+     * inside it a step for the attempt, which has the screenshot. This is not a fault: one command may have
+     * several steps.
+     */
+    FailingCommandHasTwoSteps,
+
+    /** Reports the step that failed as `Passed`, and takes no screenshot for it. The flow still fails. */
+    ReportsFailedStepAsPassed,
+
+    /** Reports the step that failed as `Warned`, and takes no screenshot for it. The flow still fails. */
+    ReportsFailedStepAsWarned,
+
+    /** Reports the step that failed as `Failed` with a `Cancelled` failure, and takes no screenshot for it. The flow still fails. */
+    ReportsFailedStepAsCancelled,
 }
 
 /**
@@ -607,10 +623,24 @@ private class ScriptRun(
         } finally {
             openSteps.removeLast()
         }
-        if (command.action == Action.Fail) takeFailureScreenshot(stepId)
+        if (command.action == Action.Fail) captureFailure(command, commandId, stepId, failure)
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
         if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
         return failure
+    }
+
+    /** What a `fail` step does before its `StepFinished`: it takes the screenshot, unless a fault says otherwise. */
+    private suspend fun captureFailure(command: ScriptCommand, commandId: String, stepId: Int, failure: Failure?) {
+        when (fault) {
+            Fault.ReportsFailedStepAsPassed, Fault.ReportsFailedStepAsWarned, Fault.ReportsFailedStepAsCancelled -> Unit
+            Fault.FailingCommandHasTwoSteps -> {
+                val attempt = nextStepId()
+                emit(StepStarted(flowId, attempt, stepId, commandId, command.name, command.text, command.file, command.line, Instant.now()))
+                takeFailureScreenshot(attempt)
+                emit(stepFinished(attempt, failure))
+            }
+            else -> takeFailureScreenshot(stepId)
+        }
     }
 
     /** Sends a `StepFinished`. The fault holds a nested step's back until the next one has been sent. */
@@ -671,12 +701,24 @@ private class ScriptRun(
         const val MISSING_FILE = "${BundleLayout.LOGS_DIR}/crash.txt"
     }
 
-    private fun stepFinished(stepId: Int, failure: Failure?) = StepFinished(
-        flowId = flowId,
-        stepId = stepId,
-        outcome = if (failure == null) StepOutcome.Passed else StepOutcome.Failed(failure),
-        failure = failure,
-        consoleOutput = emptyList(),
-        finishedAt = Instant.now(),
-    )
+    private fun stepFinished(stepId: Int, failure: Failure?): StepFinished {
+        val outcome = outcomeOf(failure)
+        val carried = when (outcome) {
+            is StepOutcome.Failed -> outcome.failure
+            is StepOutcome.Warned -> outcome.failure
+            else -> null
+        }
+        return StepFinished(flowId, stepId, outcome, carried, consoleOutput = emptyList(), finishedAt = Instant.now())
+    }
+
+    /** A step's outcome. The faults misreport a step that failed, and leave a cancelled one alone. */
+    private fun outcomeOf(failure: Failure?): StepOutcome = when {
+        failure == null -> StepOutcome.Passed
+        failure is Cancelled -> StepOutcome.Failed(failure)
+        fault == Fault.ReportsFailedStepAsPassed -> StepOutcome.Passed
+        fault == Fault.ReportsFailedStepAsWarned -> StepOutcome.Warned(failure)
+        fault == Fault.ReportsFailedStepAsCancelled ->
+            StepOutcome.Failed(Cancelled(code = FailureCodes.CANCELLED, message = "Nobody cancelled this step"))
+        else -> StepOutcome.Failed(failure)
+    }
 }

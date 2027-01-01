@@ -392,25 +392,35 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     /**
-     * The scenarios have one step that fails without being cancelled: the second step of
-     * [ConformanceScenario.SecondStepFails], whose command looks at the screen. The fake device can give a
-     * screenshot, so the executor's capture works and the screenshot must be announced.
+     * Read in [ConformanceScenario.SecondStepFails] only, and only from the steps of its second command, which
+     * looks at the screen and holds no other commands. The fake device can give a screenshot, so the executor's
+     * capture works and the screenshot must be announced.
+     *
+     * The command may have several steps, so one failed step with a screenshot is enough. Nothing is asked of
+     * any other command's steps, nor of any other scenario.
      */
     @Test
     fun `a failed step has a screenshot`() {
-        for (execution in ConformanceScenario.entries.map { execute(it) }) {
-            val stepsWithScreenshot = execution.events.filterIsInstance<ArtifactWritten>()
-                .filter { it.kind == ArtifactKind.SCREENSHOT }.mapNotNull { it.stepId }
-            val failedSteps = execution.events.filterIsInstance<StepFinished>().filter { finished ->
-                val failure = (finished.outcome as? StepOutcome.Failed)?.failure
-                // A step the caller cancelled did not fail, and the device may be gone.
-                failure != null && failure !is Cancelled
-            }
-            for (finished in failedSteps) {
-                assertWithMessage("${execution.scenario}: the steps with an ArtifactWritten of kind SCREENSHOT. Step ${finished.stepId} failed and must be one")
-                    .that(stepsWithScreenshot).contains(finished.stepId)
-            }
-        }
+        val execution = execute(ConformanceScenario.SecondStepFails)
+
+        val scenario = execution.scenario
+        val stepsOfCommand = execution.stepsStarted.filter { it.commandId == FAILING_COMMAND }.map { it.stepId }.toSet()
+        val failedSteps = execution.events.filterIsInstance<StepFinished>().filter { finished ->
+            val failure = (finished.outcome as? StepOutcome.Failed)?.failure
+            // A step that finishes with a Cancelled did not fail: the caller stopped it.
+            finished.stepId in stepsOfCommand && failure != null && failure !is Cancelled
+        }.map { it.stepId }
+        assertWithMessage(
+            "$scenario: the steps of the second command ($FAILING_COMMAND) that finish Failed, with a failure that is not a Cancelled. " +
+                "There must be at least one",
+        ).that(failedSteps).isNotEmpty()
+
+        val stepsWithScreenshot = execution.events.filterIsInstance<ArtifactWritten>()
+            .filter { it.kind == ArtifactKind.SCREENSHOT }.mapNotNull { it.stepId }
+        assertWithMessage(
+            "$scenario: the steps with an ArtifactWritten of kind SCREENSHOT. " +
+                "At least one of the failed steps of the second command, $failedSteps, must be among them",
+        ).that(stepsWithScreenshot.intersect(failedSteps.toSet())).isNotEmpty()
     }
 
     private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {
@@ -652,5 +662,8 @@ abstract class FlowExecutorConformanceTest<Device> {
         val WAIT_LIMIT = 30.seconds
         val POLL_INTERVAL = 10.milliseconds
         const val LOOP_PASSES = 3
+
+        /** The id of the second top-level command, which is the one that fails in `SecondStepFails`. */
+        val FAILING_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 1)
     }
 }
