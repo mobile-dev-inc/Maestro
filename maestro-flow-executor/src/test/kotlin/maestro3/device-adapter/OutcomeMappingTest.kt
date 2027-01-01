@@ -1,0 +1,192 @@
+package maestro.flowexecutor.maestro3.deviceadapter
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import dev.mobile.devicecore.prototype.api.AbsentVia
+import dev.mobile.devicecore.prototype.api.AppId
+import dev.mobile.devicecore.prototype.api.AppUnresponsive
+import dev.mobile.devicecore.prototype.api.Crash
+import dev.mobile.devicecore.prototype.api.DeviceEnvError
+import dev.mobile.devicecore.prototype.api.EvidenceSource
+import dev.mobile.devicecore.prototype.api.InjectionUnavailable
+import dev.mobile.devicecore.prototype.api.Outcome
+import dev.mobile.devicecore.prototype.api.Resolution
+import dev.mobile.devicecore.prototype.api.SearchedSurface
+import dev.mobile.devicecore.prototype.api.Sourced
+import dev.mobile.devicecore.prototype.api.StateEvidence
+import dev.mobile.devicecore.prototype.api.StateOutcome
+import dev.mobile.devicecore.prototype.api.TargetId
+import dev.mobile.devicecore.prototype.api.absent
+import kotlinx.coroutines.runBlocking
+import maestro.flowexecutor.contract.AppCrashed
+import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.Failure
+import maestro.flowexecutor.contract.FailureCodes.APP_CRASHED
+import maestro.flowexecutor.contract.FailureCodes.APP_UNRESPONSIVE
+import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.DeviceStep
+import maestro.flowexecutor.maestro3.commands.LaunchAppStep
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_LAUNCH_FAILED
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.COMMAND_UNSUPPORTED
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.DEVICE_TRANSPORT_FAILED
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_BLOCKED
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_STILL_VISIBLE
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCREEN_UNREADABLE
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.commands.selector
+import org.junit.jupiter.api.Test
+import java.io.IOException
+import kotlin.reflect.KClass
+import dev.mobile.devicecore.prototype.api.AppCrashed as DeviceCoreAppCrashed
+
+/**
+ * What each thing device-core can answer or throw becomes: the failure's type and its code. One case per row of
+ * the design's mapping table, each through the adapter's `perform` on a device that answers or throws it.
+ */
+class OutcomeMappingTest {
+    private val device = RecordingDevice()
+    private val adapter = DeviceCoreAdapter(device, platform = null)
+
+    @Test
+    fun `an action that acted and a state that was reached are Passed`() {
+        assertThat(outcomeOf(TAP)).isEqualTo(StepOutcome.Passed)
+        assertThat(outcomeOf(SEE)).isEqualTo(StepOutcome.Passed)
+        assertThat(outcomeOf(GONE)).isEqualTo(StepOutcome.Passed)
+    }
+
+    @Test
+    fun `an absent element or a wait for presence that timed out is ExpectationFailed, element not found`() {
+        device.tapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Absent(AbsentVia.CAP_WHILE_QUIET, capMs = it.withinMs))
+        }
+        device.waitAnswers = { timedOut(it.toString(), capMs = it.withinMs, Resolution.Absent(SearchedSurface.WHOLE_SCREEN)) }
+
+        assertFailure(TAP, ExpectationFailed::class, ELEMENT_NOT_FOUND)
+        assertFailure(SEE, ExpectationFailed::class, ELEMENT_NOT_FOUND)
+    }
+
+    @Test
+    fun `a wait for absence that timed out is ExpectationFailed, element still visible`() {
+        device.waitAnswers = {
+            timedOut(it.toString(), capMs = it.withinMs, RecordingDevice.reached(it.toString()).seen.resolution)
+        }
+
+        assertFailure(GONE, ExpectationFailed::class, ELEMENT_STILL_VISIBLE)
+    }
+
+    @Test
+    fun `a blocked element is ExpectationFailed, element blocked`() {
+        device.tapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Blocked("another element is in front of it"))
+        }
+
+        assertFailure(TAP, ExpectationFailed::class, ELEMENT_BLOCKED)
+    }
+
+    @Test
+    fun `a screen that cannot be read or injected into is ExpectationFailed, screen unreadable`() {
+        device.tapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Unavailable("the screen could not be read"))
+        }
+        device.waitAnswers = {
+            RecordingDevice.reached(it.toString()).copy(outcome = StateOutcome.Unavailable("the screen could not be read"))
+        }
+        assertFailure(TAP, ExpectationFailed::class, SCREEN_UNREADABLE)
+        assertFailure(SEE, ExpectationFailed::class, SCREEN_UNREADABLE)
+
+        device.tapAnswers = { throw InjectionUnavailable("the app was not prepared for a tap") }
+        assertFailure(TAP, ExpectationFailed::class, SCREEN_UNREADABLE)
+    }
+
+    @Test
+    fun `a launch that fails is ExpectationFailed, app launch failed`() {
+        device.launchAnswers = {
+            throw DeviceEnvError.OperationFailed("launchApp", NO_DIAGNOSTIC, "no app with that id is installed")
+        }
+
+        assertFailure(LAUNCH, ExpectationFailed::class, APP_LAUNCH_FAILED)
+    }
+
+    /** device-core reports a launch the transport stopped as its own error, with what the transport threw as the cause. */
+    @Test
+    fun `a launch that fails on the transport is DeviceUnavailable, device transport failed`() {
+        device.launchAnswers = {
+            throw DeviceEnvError.TransportFailure("launchApp", IOException("the device is not reachable"))
+        }
+
+        assertFailure(LAUNCH, DeviceUnavailable::class, DEVICE_TRANSPORT_FAILED)
+    }
+
+    @Test
+    fun `a crashed app and an unresponsive app are AppCrashed, with different codes`() {
+        device.tapAnswers = { throw DeviceCoreAppCrashed(CRASH) }
+        assertFailure(TAP, AppCrashed::class, APP_CRASHED)
+
+        device.tapAnswers = {
+            throw AppUnresponsive(attributedTo = "tap", waitedMs = 5000, trace = Sourced(null, EvidenceSource.UNAVAILABLE))
+        }
+        assertFailure(TAP, AppCrashed::class, APP_UNRESPONSIVE)
+    }
+
+    @Test
+    fun `a command the target does not support is FlowInvalid, command unsupported`() {
+        device.tapAnswers = { throw NotImplementedError("tap is not built for this target") }
+        assertFailure(TAP, FlowInvalid::class, COMMAND_UNSUPPORTED)
+
+        device.tapAnswers = { throw DeviceEnvError.UnsupportedOnTarget("tap", TargetId("a-target")) }
+        assertFailure(TAP, FlowInvalid::class, COMMAND_UNSUPPORTED)
+    }
+
+    @Test
+    fun `any other environment error or a lost connection is DeviceUnavailable`() {
+        device.tapAnswers = { throw DeviceEnvError.OperationFailed("tap", NO_DIAGNOSTIC, "the device did not take the tap") }
+        assertFailure(TAP, DeviceUnavailable::class, DEVICE_UNAVAILABLE)
+
+        device.tapAnswers = { throw IOException("the connection to the device was lost") }
+        assertFailure(TAP, DeviceUnavailable::class, DEVICE_UNAVAILABLE)
+    }
+
+    private fun assertFailure(step: DeviceStep, type: KClass<out Failure>, code: String) {
+        val outcome = outcomeOf(step)
+
+        assertWithMessage("the outcome of $step").that(outcome).isInstanceOf(StepOutcome.Failed::class.java)
+        val failure = (outcome as StepOutcome.Failed).failure
+        assertWithMessage("the failure of $step").that(failure).isInstanceOf(type.java)
+        assertWithMessage("the code of $step's failure").that(failure.code).isEqualTo(code)
+    }
+
+    private fun outcomeOf(step: DeviceStep): StepOutcome = runBlocking { adapter.perform(step) }.outcome
+
+    /** The evidence of a wait whose state did not hold in time, with what the last look found. */
+    private fun timedOut(target: String, capMs: Long, lastLook: Resolution): StateEvidence {
+        val reached = RecordingDevice.reached(target)
+        return reached.copy(
+            outcome = StateOutcome.TimedOut(AbsentVia.CAP_WHILE_QUIET, capMs),
+            seen = reached.seen.copy(resolution = lastLook),
+            waitedMs = capMs,
+        )
+    }
+
+    private companion object {
+        val TAP = TapOnStep(element(text = "A"))
+        val SEE = AssertVisibleStep(element(text = "A"))
+        val GONE = AssertNotVisibleStep(selector(text = "A").absent(0))
+        val LAUNCH = LaunchAppStep(AppId("com.example"))
+
+        /** An operation that failed and left nothing to debug it with. */
+        val NO_DIAGNOSTIC = Sourced<dev.mobile.devicecore.prototype.api.Diagnostic>(null, EvidenceSource.UNAVAILABLE)
+
+        val CRASH = object : Crash {
+            override val appId = AppId("com.example")
+
+            override suspend fun report(timeoutMs: Long): String? = null
+        }
+    }
+}
