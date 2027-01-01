@@ -8,6 +8,7 @@ import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
@@ -212,6 +213,74 @@ class RepeatTest {
         assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("repeat")
         assertThat(execution.steps.map { it.outcome }).containsExactly(Passed)
         assertThat(device.steps).isEmpty()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** The condition's script counts how often it is asked, in `output`. Asked once, it would stay true for all five passes. */
+    @Test
+    fun `a while condition is evaluated again before every pass`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 5
+                while:
+                  true: ${'$'}{(output.asked = (output.asked || 0) + 1) <= 2}
+                commands:
+                  - tapOn: Next
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "Next")), TapOnStep(element(text = "Next")))
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Passed, Passed, Passed)
+    }
+
+    /** The condition is asked before each of the two passes, and not again once the count is reached. */
+    @Test
+    fun `what a while condition prints arrives on the repeat step's consoleOutput`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 2
+                while:
+                  true: ${'$'}{console.log("asking"), true}
+                commands:
+                  - tapOn: Next
+        """
+
+        val execution = execute(flow)
+
+        val repeat = execution.events.filterIsInstance<StepStarted>().first { it.name == "repeat" }
+        val finished = execution.events.filterIsInstance<StepFinished>().first { it.stepId == repeat.stepId }
+        assertThat(finished.consoleOutput).containsExactly("asking", "asking")
+    }
+
+    @Test
+    fun `optional on repeat absorbs an expectation failure inside it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 3
+                optional: true
+                commands:
+                  - tapOn: Next
+            - tapOn: After
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "Next")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat 3 times", Warned, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "Next"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "After"""", Passed),
+        ).inOrder()
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
 }
