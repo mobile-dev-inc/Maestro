@@ -1505,7 +1505,7 @@ class LoadTest {
     fun `a script ends at the brace that closes it, and a brace inside a JavaScript string does not count`() {
         val timeout = { script: String -> "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${${script.replace("'", "''")}}'}" }
         val oneScript = listOf(
-            " {a: 1}.a ",
+            " ({a: 1}).a ",
             "\"}\"",
             "\"{\"",
             "'}'",
