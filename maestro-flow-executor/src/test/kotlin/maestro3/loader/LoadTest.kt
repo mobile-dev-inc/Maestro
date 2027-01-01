@@ -26,9 +26,11 @@ import maestro.flowexecutor.maestro3.commands.TextTemplate
 import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
 import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.fail
 import java.nio.file.Files
+import java.time.Duration
 
 /**
  * What the loader says about a flow that does not load, and which flows do load. YAML text in, diagnostics out.
@@ -1284,6 +1286,33 @@ class LoadTest {
         assertThat(appId.map { it.file.fileName.toString() }).containsExactly("flow.yaml")
         assertThat((problems - appId.toSet()).map { it.file.fileName.toString() to it.line })
             .containsExactly("flow.yaml" to 1, "flow.yaml" to 2, "sub.yaml" to 1, "sub.yaml" to 2)
+    }
+
+    @Test
+    fun `a file whose anchors expand past the limit is one problem, and not a hang`() {
+        // Each level is a list of the level before it, twice over: 25 lines that stand for 2^25 values.
+        val levels = (1..24).joinToString("\n") { "  A$it: &a$it [*a${it - 1}, *a${it - 1}]" }
+        val flow = "appId: com.example\nenv:\n  A0: &a0 [x, x]\n$levels\n---\n- tapOn: Login"
+        val small = "appId: com.example\nenv:\n  A: &a x\n  B: *a\n---\n- tapOn: Login"
+
+        assertThat(load(small)).isEmpty()
+        val problem = assertTimeoutPreemptively(Duration.ofSeconds(20)) { theOnly(load(flow)) }
+
+        assertSays(problem.message, "too large")
+        assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
+    }
+
+    @Test
+    fun `a file nested too deep is one problem, and not a stack overflow`() {
+        fun repeats(deep: Int): String = if (deep == 0) "{tapOn: A}" else "{repeat: {times: 1, commands: [${repeats(deep - 1)}]}}"
+        val deepest = 5000
+        val flow = "appId: com.example\n---\n- tapOn: ${"[".repeat(deepest)}${"]".repeat(deepest)}"
+
+        assertThat(load("appId: com.example\n---\n- ${repeats(deep = 10)}")).isEmpty()
+        val problem = theOnly(load(flow))
+
+        assertSays(problem.message, "nested")
+        assertThat(problem.line).isEqualTo(3)
     }
 
     /**
