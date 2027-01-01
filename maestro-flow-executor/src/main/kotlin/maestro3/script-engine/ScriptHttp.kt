@@ -17,7 +17,8 @@ import java.time.Duration
 
 /**
  * What is wrong with [proxy] as the proxy for a script's HTTP requests, or null when it can be used or there is
- * none. A proxy that can be used has the scheme `http` or `https`, a host and a port, and nothing else.
+ * none. A proxy that can be used has the scheme `http` or `https` in any case, a host and a port, and no user
+ * info and no path, a lone `/` included. A query or a fragment is not looked at.
  *
  * The message does not repeat the address, which may hold a password.
  */
