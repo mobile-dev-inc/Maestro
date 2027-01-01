@@ -113,7 +113,7 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
         when {
             spec != null -> return command(spec, item, keys)
             removed != null -> problem("`$name` is removed: $removed", item.at)
-            name in CommandSpecs.notBuilt -> problem("`$name` is not built yet", item.at, Maestro3DiagnosticCodes.COMMAND_NOT_BUILT)
+            name in CommandSpecs.notBuilt || name in CommandSpecs.unchangedNotBuilt -> problem("`$name` is not built yet", item.at, Maestro3DiagnosticCodes.COMMAND_NOT_BUILT)
             else -> problem("there is no command `$name`", item.at, Maestro3DiagnosticCodes.COMMAND_UNKNOWN)
         }
         return null

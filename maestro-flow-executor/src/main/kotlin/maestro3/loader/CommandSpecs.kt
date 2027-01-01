@@ -260,11 +260,24 @@ internal object CommandSpecs {
         "css" to "is removed: how a flow names an element of a web page is not decided yet",
     )
 
-    /** The commands of 3.0 that are not built yet. */
+    /** The commands the syntax doc adds or changes in 3.0 that are not built yet. */
     val notBuilt: Set<String> = setOf(
         "doubleTapOn", "longPressOn", "eraseText", "copyTextFrom", "assertNotVisible", "wait", "swipe", "drag",
         "swipeUntilVisible", "clearState", "clearKeychain", "setPermissions", "addFile", "addMedia", "travel",
         "setLocation",
+    )
+
+    /**
+     * The commands 3.0 keeps as 2.x has them, none of which is built yet. The syntax doc's "Commands that don't
+     * change" says "all other commands stay the same" and does not list them, so this is every command of 2.x
+     * that the doc does not mention.
+     */
+    val unchangedNotBuilt: Set<String> = setOf(
+        "back", "pressKey", "hideKeyboard", "pasteText", "setClipboard", "openLink", "stopApp", "killApp", "evalScript",
+        "assertTrue", "assertScreenshot", "assertWithAI", "assertNoDefectsWithAI", "extractTextWithAI",
+        "inputRandomText", "inputRandomNumber", "inputRandomEmail", "inputRandomPersonName", "inputRandomCityName",
+        "inputRandomCountryName", "inputRandomColorName", "setOrientation", "startRecording", "stopRecording",
+        "setAirplaneMode", "toggleAirplaneMode", "setDarkMode", "toggleDarkMode", "assertDarkMode", "assertLightMode", "action",
     )
 
     /**
