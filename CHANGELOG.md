@@ -15,6 +15,7 @@
 - CLI: a flow whose `env` fails to evaluate now fails wherever it runs (`maestro test`, `maestro record` and the MCP `run` tool)
 - CLI: an `executionOrder` in `config.yaml` that can't be followed is reported as a normal one-line error
 - CLI: `maestro test --api-key` now reaches `assertWithAI`, `assertNoDefectsWithAI` and `extractTextWithAI`
+- CLI: `assertWithAI`, `assertNoDefectsWithAI` and `extractTextWithAI` now work in suite runs (a folder, several files, or any `--format`) when a key is available, from `--api-key` or a login. Before, they never called the service there and always ended as a warning or a failure
 - MCP: `run` loads every flow in `files` before running any of them, and fails without running anything when one doesn't load. It runs exactly the files named, in the order given; a file named twice runs twice
 - MCP: `run` calls execute one at a time, also when they are for different devices. A call made while another is running waits for it, and stops waiting if it is cancelled
 - MCP: inline `yaml` passed to `run` can refer to files relative to the server's working directory (`runFlow: shared/login.yaml`), and what the flow writes (screenshots, recordings) goes to the run's output folder instead of the working directory

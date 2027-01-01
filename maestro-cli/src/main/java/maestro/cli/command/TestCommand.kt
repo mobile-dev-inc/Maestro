@@ -310,8 +310,7 @@ class TestCommand : Callable<Int> {
             throw CliError("Invalid screen size format. Please use the format {Width}x{Height}, e.g. 1920x1080.")
         }
 
-        val showsSuite = flowFiles.isSingleFile.not() || format != ReportFormat.NOOP
-        val flows = Flows(executorFor(aiApiKey(showsSuite)))
+        val flows = Flows(executorFor(aiApiKey()))
         val plan = plan(flows.executor)
 
         // Update TestDebugReporter with the resolved test output directory
@@ -350,13 +349,10 @@ class TestCommand : Callable<Int> {
 
     /**
      * The key the AI commands (`assertWithAI` and the others) call their service with: the one given with
-     * `--api-key`, or else the one a login left. Without a key an AI command fails, or warns when optional,
-     * and makes no request.
-     *
-     * @param showsSuite whether the run is shown one line a flow: several flows, or one with a report format.
+     * `--api-key`, or else the one a login left. It is the same for one flow and for a suite. Without a key
+     * an AI command fails, or warns when optional, and makes no request.
      */
-    @Suppress("UNUSED_PARAMETER")
-    private fun aiApiKey(showsSuite: Boolean): String? = apiKey ?: ApiKey.getToken()
+    private fun aiApiKey(): String? = apiKey ?: ApiKey.getToken()
 
     /**
      * How many devices the run could have used, for the event that says a run of several flows failed: the
