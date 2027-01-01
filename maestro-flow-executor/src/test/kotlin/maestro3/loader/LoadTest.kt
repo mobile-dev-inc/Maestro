@@ -1470,6 +1470,14 @@ class LoadTest {
     }
 
     @Test
+    fun `a value with 50,000 scripts in it loads`() {
+        val scripts = "\${A}".repeat(50_000)
+
+        assertThat(load("appId: com.example\n---\n- inputText: \"Total \${A} of \${B}\"")).isEmpty()
+        assertThat(load("appId: com.example\n---\n- inputText: \"$scripts\"")).isEmpty()
+    }
+
+    @Test
     fun `a value of the wrong kind has the code value_invalid, and any other mistake in a flow has flow_invalid`() {
         val codes = mapOf(
             "- tapOn: {text: A, timeout: soon}" to VALUE_INVALID,
