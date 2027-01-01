@@ -377,10 +377,12 @@ internal class GraalScripts(
          * A variable nobody declared reads as `undefined` and is not an error, so `NAME || "default"` works: the
          * global object's prototype says it has every name.
          *
-         * `keep` gives what is carried to the next evaluation: the JSON text of `output` and the copied text. It
-         * reads the `output` and `maestro` objects made here, whatever the script made of the globals with those
-         * names, and throws when `output` is not written as an object: as something else, or as nothing, which
-         * has no first character to read.
+         * `keep` gives what is carried to the next evaluation: the JSON text of `output` and the copied text.
+         * `output` is what the global of that name holds when the script has ended, when that is an object and not
+         * a list: a script can write `output = {...}`, as in 2.x. When it is anything else, or gone, `output` is
+         * the object made here. The copied text is read from the `maestro` made here, whatever the script made of
+         * the global. `keep` throws when `output` is not written as an object: as something else, or as nothing,
+         * which has no first character to read.
          */
         val SET_UP: Source = Source.newBuilder(
             JS,
@@ -392,7 +394,9 @@ internal class GraalScripts(
                 Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
                 const output = JSON.parse(kept)
                 const maestro = { platform: platform, copiedText: copiedText }
+                const world = globalThis
                 const stringify = JSON.stringify
+                const isList = Array.isArray
                 globalThis.output = output
                 globalThis.maestro = maestro
                 globalThis.http = http
@@ -406,7 +410,8 @@ internal class GraalScripts(
                 return {
                     isUndefined: (value) => value === undefined,
                     keep() {
-                        const text = stringify(output)
+                        const left = world.output
+                        const text = stringify(typeof left === "object" && left !== null && !isList(left) ? left : output)
                         if (text[0] !== "{") throw new TypeError("it is not written as an object")
                         const copied = maestro.copiedText
                         return [text, typeof copied === "string" ? copied : null]
