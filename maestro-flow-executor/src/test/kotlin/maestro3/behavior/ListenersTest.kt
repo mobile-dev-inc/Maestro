@@ -336,6 +336,40 @@ class ListenersTest {
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREEN_HIERARCHY }).isEmpty()
     }
 
+    /**
+     * Evidence capture hears `StepStarted` first and writes a file while it handles it. The caller still hears
+     * of the step before it hears of the step's file, and of the failure before the failure's files.
+     */
+    @Test
+    fun `a file evidence capture writes for an event is announced after that event`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+
+        val heard = execution.events.mapNotNull { event ->
+            when (event) {
+                is StepStarted -> "StepStarted"
+                is StepFinished -> "StepFinished"
+                is ArtifactWritten -> event.relativePath.takeIf { event.stepId != null }
+                is FlowStarted, is FlowFinished -> null
+            }
+        }
+        assertThat(heard).containsExactly(
+            "StepStarted",
+            "screenshots/step-000-before.png",
+            "StepFinished",
+            "screenshots/step-000.png",
+            "screen-hierarchy/step-000.json",
+        ).inOrder()
+    }
+
     /** The option adds to what a failed step gets and takes nothing away: the step has both screenshots. */
     @Test
     fun `with screenshotEveryStep a failed step has its screenshot from before and the one of its failure`() {

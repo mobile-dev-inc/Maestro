@@ -19,10 +19,12 @@ import maestro.utils.artifacts.ArtifactKind
 
 /**
  * The shipped listener that keeps what was on screen when a step went wrong: a screenshot and a hierarchy for
- * a step that failed or ended with a warning, each a file of that step. A part the device could not give is left out, and the step's outcome is what it was either way.
+ * a step that failed or ended with a warning, each a file of that step. A part the device could not give is
+ * left out, and the step's outcome is what it was either way.
  *
- * Nothing is captured for a step the caller cancelled, nor for a `runScript`, which never touches the device,
- * and nothing is asked of a device that is gone. A step around any of those that failed still gets its own.
+ * Nothing is captured for a step the caller cancelled. Nothing is captured for a `runScript`, which never
+ * touches the device, though a step around one that failed gets its own. And nothing is asked of a device once
+ * a step has found it gone.
  *
  * It is the first listener of an execution, so the device has been asked for the screen of a failed step before
  * any listener of the caller's hears that the step finished.
