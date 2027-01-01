@@ -16,8 +16,8 @@ import java.nio.file.Path
 /**
  * What came of decoding one flow file.
  *
- * @property flow the flow, with each command that has a problem left out, so that the files the others name can
- * still be looked for. Null when the file is not a flow at all. It is a flow to execute only when
+ * @property flow the flow, with each command that has a problem of its own left out, so that the files the others
+ * name can still be looked for. Null when the file is not a flow at all. It is a flow to execute only when
  * [diagnostics] is empty.
  * @property diagnostics every problem found in the file.
  */
@@ -48,6 +48,9 @@ internal fun decode(
 /** One decode of one file: it collects the diagnostics as it goes. */
 internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val mentioningFile: MentioningFile) {
     private val diagnostics = mutableListOf<Diagnostic>()
+
+    /** How many of [diagnostics] are of a command inside another, and so not the outer command's own. */
+    private var ofCommandsInside = 0
 
     /** Records a diagnostic at [at]. */
     fun diagnostic(message: String, at: SourceLocation, code: String = FailureCodes.FLOW_INVALID) {
@@ -87,8 +90,17 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
         return Flow(decoded, commands(commands), files = emptyList(), mentioningFile = mentioningFile)
     }
 
-    /** The commands in [list]. One that has a diagnostic is left out. */
-    fun commands(list: PositionedList): List<FlowCommand> = list.items.mapNotNull(::command)
+    /**
+     * The commands in [list]. One that has a diagnostic of its own is left out. A command that holds a list of
+     * commands is not left out for theirs: it keeps the ones that did decode, so the files they name are still
+     * looked for.
+     */
+    fun commands(list: PositionedList): List<FlowCommand> {
+        val before = diagnostics.size
+        val commands = list.items.mapNotNull(::command)
+        ofCommandsInside += diagnostics.size - before
+        return commands
+    }
 
     private fun command(item: Positioned): FlowCommand? {
         val written = when (item) {
@@ -130,10 +142,12 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
             return null
         }
         val before = diagnostics.size
+        val insideBefore = ofCommandsInside
         val keys = FieldDecoders(this, owner, spec, entries.orEmpty(), item, spec.withoutElement)
         val command = spec.build(keys)
         keys.reportUnclaimed()
-        return command.takeIf { diagnostics.size == before }
+        val own = diagnostics.size - before - (ofCommandsInside - insideBefore)
+        return command.takeIf { own == 0 }
     }
 
     private companion object {
