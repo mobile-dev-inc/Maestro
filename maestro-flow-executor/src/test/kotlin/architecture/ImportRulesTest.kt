@@ -42,8 +42,7 @@ class ImportRulesTest {
         assertWithMessage("The Kotlin files found in $MAIN_SOURCES").that(files).isNotEmpty()
 
         val misplaced = files.mapNotNull { file ->
-            val folder = MAIN_SOURCES.relativize(file).parent?.joinToString(".") { it.toString().replace("-", "") }
-            val expected = listOfNotNull(ROOT_PACKAGE, folder).joinToString(".")
+            val expected = SourceRules.packageFor(MAIN_SOURCES.relativize(file).joinToString("/"))
             val declared = packageOf(file)
             if (declared == expected) null else "${MAIN_SOURCES.relativize(file)} declares package $declared, not $expected"
         }
@@ -110,7 +109,7 @@ class ImportRulesTest {
     @Test
     fun `maestro3 imports nothing from maestro2 or maestro-orchestra`() {
         val forbidden = maestro3Sources().flatMap { SourceRules.importViolations(it) }.filter { violation ->
-            OTHER_EXECUTOR_PACKAGES.any { violation.contains(" imports $it") }
+            OTHER_EXECUTOR_PACKAGES.any { violation.contains(" imports $it") || violation.contains(" names $it") }
         }
 
         assertWithMessage("Imports of $OTHER_EXECUTOR_PACKAGES under $MAESTRO3_SOURCES").that(forbidden).isEmpty()
@@ -139,10 +138,15 @@ class ImportRulesTest {
 
     @Test
     fun `no when over a command, a step, a failure or an outcome has an else`() {
-        val members = familyMembers(MAESTRO3_SOURCES.resolve("commands"), COMMAND_FAMILIES) +
-            familyMembers(MAIN_SOURCES.resolve("contract"), CONTRACT_FAMILIES)
+        val commands = sourcesIn(MAESTRO3_SOURCES.resolve("commands"))
+        val members = SourceRules.sealedFamilyMembers(commands, COMMAND_FAMILIES) +
+            SourceRules.sealedFamilyMembers(sourcesIn(MAIN_SOURCES.resolve("contract")), CONTRACT_FAMILIES)
         assertWithMessage("The cases of Failure and StepOutcome found in $MAIN_SOURCES/contract")
             .that(members.keys).containsAtLeast("ExpectationFailed", "InternalError", "Passed", "Failed")
+        // Once the commands and the steps are declared, finding none of them would make this test pass for nothing.
+        val declared = commands.map { it.path.substringAfterLast('/') }
+        if ("FlowCommands.kt" in declared) assertWithMessage("The commands found in $MAESTRO3_SOURCES/commands").that(members).containsKey("TapOnCommand")
+        if ("DeviceSteps.kt" in declared) assertWithMessage("The steps found in $MAESTRO3_SOURCES/commands").that(members).containsKey("TapOnStep")
 
         val elses = maestro3Sources().flatMap { SourceRules.elseOverSealedFamily(it, members) }
 
@@ -154,6 +158,51 @@ class ImportRulesTest {
         val reads = maestro3Sources().flatMap { SourceRules.exprReadOutsideEvaluator(it) }
 
         assertWithMessage("Uses of a case of Expr under $MAESTRO3_SOURCES outside the evaluator").that(reads).isEmpty()
+    }
+
+    /** The device adapter may import a step from `commands` and little else, and the rule knows a step by its name. */
+    @Test
+    fun `every device step has a name that ends in Step`() {
+        val steps = SourceRules.sealedFamilyMembers(sourcesIn(MAESTRO3_SOURCES.resolve("commands")), setOf("DeviceStep")).keys
+
+        val misnamed = steps.filterNot { it.endsWith("Step") }
+
+        assertWithMessage("Members of DeviceStep whose name does not end in Step").that(misnamed).isEmpty()
+    }
+
+    @Test
+    fun `the artifact writer knows nothing of where the workspace is`() {
+        val writer = maestro3Sources().filter { it.path == "maestro3/executor/ArtifactWriter.kt" }
+        val forbidden = writer.flatMap { SourceRules.importViolations(it) }
+
+        assertWithMessage("What $MAESTRO3_SOURCES/executor/ArtifactWriter.kt may not import or name").that(forbidden).isEmpty()
+    }
+
+    @Test
+    fun `the shipped listeners know nothing of control flow`() {
+        val listeners = sourcesIn(MAESTRO3_SOURCES.resolve("executor")).filter { it.path.endsWith("Listener.kt") }
+        val forbidden = listeners.flatMap { SourceRules.importViolations(it) }
+
+        assertWithMessage("What the listeners in $MAESTRO3_SOURCES/executor may not import or name").that(forbidden).isEmpty()
+    }
+
+    /** An alias could be imported where the type it stands for could not. */
+    @Test
+    fun `maestro3 gives no device-core, Graal or YAML type another name`() {
+        val aliases = maestro3Sources().flatMap { SourceRules.aliasedLibraryTypes(it) }
+
+        assertWithMessage("Type aliases under $MAESTRO3_SOURCES for a device-core, Graal or YAML type").that(aliases).isEmpty()
+    }
+
+    /**
+     * Every rule reads one of these folders by name. A folder with another name, such as `con-tract` or
+     * `maestro-3`, would be read by none of them, and so would a file beside the folders.
+     */
+    @Test
+    fun `the main sources hold only the contract and the two executors`() {
+        val unexpected = SourceRules.unexpectedTopLevelEntries(entriesOf(MAIN_SOURCES).map { it.fileName.toString() })
+
+        assertWithMessage("Folders and files directly under $MAIN_SOURCES that are not contract, maestro2 or maestro3").that(unexpected).isEmpty()
     }
 
     /** A folder with no rule would be checked by none of the folder tests above. So would a Kotlin file beside the folders. */
@@ -181,10 +230,6 @@ class ImportRulesTest {
         assertWithMessage("Files in $MAESTRO3_SOURCES/$folder may import only what starts with one of ${SourceRules.MAESTRO3_FOLDERS[folder]}")
             .that(forbidden).isEmpty()
     }
-
-    /** The members of the sealed interfaces named in [parents] that a folder declares, each with its package. */
-    private fun familyMembers(folder: Path, parents: Set<String>): Map<String, String> =
-        sourcesIn(folder).fold(emptyMap()) { found, file -> found + SourceRules.sealedFamilyMembers(file, parents) }
 
     private fun maestro3Sources(): List<SourceFile> = sourcesIn(MAESTRO3_SOURCES)
 

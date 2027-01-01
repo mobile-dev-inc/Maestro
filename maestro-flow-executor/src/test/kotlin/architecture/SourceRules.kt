@@ -13,9 +13,9 @@ class SourceFile(val path: String, val text: String)
  * per thing it refuses, so a rule can be seen refusing a snippet without a bad file in `src/main`. A file
  * outside `maestro3/` is not checked.
  *
- * The rules read text, not types. They see a name only as it is written, so an import with an alias
- * (`import a.B as C`) hides `B` from the `else` rule and the `Expr` rule, and a name written out in full
- * without an import is not seen by the import rule.
+ * The rules read text, not types, so each one is a list of the ways of writing something, and a way that is
+ * not on the list passes. Known gaps: an import with an alias (`import a.B as C`) hides `B` from the `else`
+ * rule, and a `when` whose subject has a family's type but whose branches name no member is not seen.
  */
 object SourceRules {
     private const val ROOT_PACKAGE = "maestro.flowexecutor"
@@ -32,21 +32,37 @@ object SourceRules {
         "AppId", "Match", "TextSource", "Relation", "withState", "visible", "still", "absent",
     ).map { "$DEVICE_CORE.prototype.api.$it" }
 
-    /** What the script engine needs from `commands`: the interface it implements and the values that cross it. */
-    private val SCRIPT_TYPES = listOf("Scripts", "ScriptOutcome", "ScriptValue", "Scope").map { "$MAESTRO3.commands.$it" }
+    /**
+     * What the script engine needs from `commands`: the interface it implements and the values that cross it.
+     */
+    private val SCRIPT_TYPES = listOf("Scripts", "ScriptSyntax", "ScriptOutcome", "ScriptValue", "Scope").map {
+        "$MAESTRO3.commands.$it"
+    }
+
+    /**
+     * What the device adapter needs from `commands`: the steps it performs and the codes of the failures it
+     * gives. A step is known by its name, which ends in `Step`.
+     */
+    private val STEP_TYPES = listOf("$MAESTRO3.commands.*Step", "$MAESTRO3.commands.Maestro3FailureCodes")
 
     /** What the device adapter needs from `interpreter`: the interface it implements and the values that cross it. */
     private val DEVICE_PORT_TYPES = listOf(
         "StepDevice", "Performed", "ScreenCapture", "DevicePlatform", "StepEvidence", "ElementEvidence", "Bounds", "Point",
     ).map { "$MAESTRO3.interpreter.$it" }
 
+    /** The interpreter's ports: the interfaces other components implement or are given, and the values that cross them. */
+    private val PORT_TYPES = DEVICE_PORT_TYPES +
+        listOf("StepEvidenceListener", "ArtifactSink", "ArtifactWrite", "Clock").map { "$MAESTRO3.interpreter.$it" }
+
     private val ARTIFACT_TYPES = listOf("ArtifactKind", "ArtifactFormat", "ArtifactManifest").map {
         "maestro.utils.artifacts.$it"
     }
 
     /**
-     * Each component folder under `maestro3/`, and what its files may import. An entry that ends in `.` admits
-     * every name under it. Any other entry admits that one name and the names nested in it.
+     * Each component folder under `maestro3/`, and what its files may import or name in full. An entry that ends
+     * in `.` admits every name under it. An entry with a `*` admits the names that fit it, the `*` standing for
+     * part of one name. Any other entry admits that one name. An entry that admits a name admits the names
+     * nested in it.
      */
     val MAESTRO3_FOLDERS: Map<String, List<String>> = mapOf(
         "commands" to EVERY_FOLDER + "$MAESTRO3.commands." + DEVICE_CORE_VALUES,
@@ -54,11 +70,54 @@ object SourceRules {
         "interpreter" to EVERY_FOLDER + listOf("$MAESTRO3.interpreter.", "$MAESTRO3.commands.") + DEVICE_CORE_VALUES + ARTIFACT_TYPES,
         "script-engine" to EVERY_FOLDER + listOf("$MAESTRO3.scriptengine.", "org.graalvm.", "okhttp3.", "okio.") + SCRIPT_TYPES,
         "device-adapter" to EVERY_FOLDER +
-            listOf("$MAESTRO3.deviceadapter.", "$DEVICE_CORE.", "$MAESTRO3.commands.", "com.fasterxml.jackson.") + DEVICE_PORT_TYPES,
+            listOf("$MAESTRO3.deviceadapter.", "$DEVICE_CORE.", "com.fasterxml.jackson.") + STEP_TYPES + DEVICE_PORT_TYPES,
         "executor" to EVERY_FOLDER + listOf("$MAESTRO3.", "maestro.utils.", "com.fasterxml.jackson."),
     )
 
-    /** The files and folders (a folder ends in `/`) that may catch, and what each one converts. */
+    /**
+     * What one file may name beyond its folder's list. The contract types an executor by its device, so the
+     * class that implements `FlowExecutor` has to name device-core's `Device`. Nothing else in `executor/` may.
+     */
+    private val FILE_ADMITS =
+        mapOf("maestro3/executor/Maestro3FlowExecutor.kt" to listOf("$DEVICE_CORE.prototype.api.Device"))
+
+    /** What some files may not name although their folder's list admits it. The component table's narrower rows. */
+    private val REFUSALS = listOf(
+        Refusal(
+            files = Regex("maestro3/loader/.*"),
+            names = listOf("Scripts", "ScriptOutcome", "Scope", "Evaluator", "evaluate").map { "$MAESTRO3.commands.$it" },
+            why = "the loader does not execute scripts",
+        ),
+        Refusal(
+            files = Regex("maestro3/executor/ArtifactWriter\\.kt"),
+            names = listOf("$MAESTRO3.loader.", "$ROOT_PACKAGE.contract.FlowFile"),
+            why = "the artifact writer does not know where the workspace is",
+        ),
+        Refusal(
+            files = Regex("maestro3/executor/[^/]*Listener\\.kt"),
+            names = listOf("$MAESTRO3.loader.", "$MAESTRO3.interpreter.") +
+                listOf("Flow", "LoadedFlow", "*Command").map { "$MAESTRO3.commands.$it" },
+            except = PORT_TYPES,
+            why = "a shipped listener does not know control flow",
+        ),
+    )
+
+    /** The packages a name written in full, with no import, is looked for in. */
+    private val FULL_NAME = Regex(
+        """(?<![\w.])(?:dev\.mobile\.devicecore|org\.graalvm|org\.snakeyaml|okhttp3|okio|com\.fasterxml\.jackson""" +
+            """|maestro\.orchestra|maestro\.flowexecutor|maestro\.utils)(?:\.\w+)+""",
+    )
+
+    /** The libraries only one folder may use. A `typealias` would carry one of their types out under a name no rule knows. */
+    private val LIBRARY_ROOTS = listOf("$DEVICE_CORE.", "org.graalvm.", "org.snakeyaml.")
+
+    /** The folders directly under `src/main/kotlin`. The rules above read `maestro3/`, and the contract's own rule reads `contract/`. */
+    private val TOP_LEVEL_FOLDERS = setOf("contract", "maestro2", "maestro3")
+
+    /**
+     * The files and folders (a folder ends in `/`) that may catch, and what each one converts. The device adapter
+     * and the script engine are allowed as folders, because which of their files catch is theirs to decide.
+     */
     val CATCH_ALLOWED: Map<String, String> = mapOf(
         "maestro3/device-adapter/" to "an environment error becomes DeviceUnavailable",
         "maestro3/script-engine/" to "a JS error becomes ScriptFailed",
@@ -80,56 +139,118 @@ object SourceRules {
     private const val EXPR_WHY = "an Expr is read only by the evaluator"
     private const val LOADER_EXPR_WHY = "the loader may construct an Expr and never read one"
     private const val PROPERTIES_WHY = "system properties are the caller's to pass in"
+    private const val SLEEP_WHY = "a wait suspends and never blocks a thread"
+    private const val OWN_NAME_WHY = "System and Thread are used by their own names, so the banned calls can be seen"
+    private const val ALIAS_WHY = "a device-core, Graal or YAML type keeps its own name, so the rules can see it"
 
-    /** Read in code, with comments and the text of strings taken out. */
+    /** Read in code, with comments and the text of strings taken out. A call and a reference (`System::getenv`) both count. */
     private val BANNED_CALLS = listOf(
-        Finding(Regex("""\bSystem\s*\.\s*getenv\b"""), "System.getenv", "the process environment is the caller's to pass in"),
-        Finding(Regex("""\bSystem\s*\.\s*getProperty\b"""), "System.getProperty", PROPERTIES_WHY),
-        Finding(Regex("""\bSystem\s*\.\s*getProperties\b"""), "System.getProperties", PROPERTIES_WHY),
+        Finding(Regex("""(?<![\w.])System\s*(?:\.|::)\s*getenv\b"""), "System.getenv", "the process environment is the caller's to pass in"),
+        Finding(Regex("""(?<![\w.])System\s*(?:\.|::)\s*getProperty\b"""), "System.getProperty", PROPERTIES_WHY),
+        Finding(Regex("""(?<![\w.])System\s*(?:\.|::)\s*getProperties\b"""), "System.getProperties", PROPERTIES_WHY),
         Finding(Regex("""\brunBlocking\b"""), "runBlocking", "only an entry point may block a thread"),
-        Finding(Regex("""\bThread\s*\.\s*sleep\b"""), "Thread.sleep", "a wait suspends and never blocks a thread"),
+        Finding(Regex("""(?<![\w.])Thread\s*(?:\.|::)\s*sleep\b"""), "Thread.sleep", SLEEP_WHY),
+        Finding(Regex("""\bTimeUnit\s*\.\s*\w+\s*(?:\.|::)\s*sleep\b"""), "TimeUnit sleep", SLEEP_WHY),
+        // Written in full only to import it, and an import can rename it or bring in one of its functions.
+        Finding(Regex("""\bjava\.lang\.System\b"""), "java.lang.System", OWN_NAME_WHY),
+        Finding(Regex("""\bjava\.lang\.Thread\b"""), "java.lang.Thread", OWN_NAME_WHY),
     )
 
     /** Read with strings left in: the name of the system property that holds the working directory. */
     private val WORKING_DIRECTORY =
         Finding(Regex(""""user\.dir""""), "\"user.dir\"", "the working directory is not the workspace")
 
-    /** `java.nio.file.Path`, the type, is not here: naming a path is not touching a file. Group 1 is what gets reported. */
+    /**
+     * `java.nio.file.Path`, the type, is not here: naming a path is not touching a file. What a `Path` can do
+     * with no import is here: become a `File`, a URI or a real path, and hand over its filesystem. Group 1 is
+     * what gets reported.
+     */
     private val FILE_ACCESS = listOf(
-        Regex("""\b(java\.io\.(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter))\b"""),
-        Regex("""\b(java\.nio\.file\.(?:Files|Paths|FileSystems))\b"""),
-        Regex("""\b(java\.io\.\*|java\.nio\.file\.\*)"""),
+        Regex("""\b(java\.io\.(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile))\b"""),
+        Regex("""\b(java\.nio\.file\.(?:Files|Paths|FileSystems|FileSystem))\b"""),
+        Regex("""\b(java\.nio\.channels\.(?:FileChannel|AsynchronousFileChannel))\b"""),
+        Regex("""\b(java\.io\.\*|java\.nio\.file\.\*|java\.nio\.channels\.\*|java\.nio\.file\.spi\.[\w.*]+)"""),
         Regex("""\b(kotlin\.io\.path\.[\w.*]+)"""),
         Regex("""\b(Path\.of)\s*\("""),
-        // toAbsolutePath reads the working directory.
-        Regex("""\.\s*(toFile|toAbsolutePath|readText|writeText|readBytes|writeBytes)\s*\("""),
+        // toAbsolutePath reads the working directory. A call, a property and a reference (`Path::toFile`) all count.
+        Regex("""(?:\.|::)\s*(toFile|toAbsolutePath|toRealPath|toUri|openStream|fileSystem|getFileSystem|writeText|writeBytes)\b"""),
+        Regex("""::\s*(readText|readBytes)\b"""),
     )
 
-    private val CATCHES = listOf(Regex("""\b(catch)\s*\("""), Regex("""\b(runCatching)\b"""))
+    /**
+     * The standard library's `readText` and `readBytes` take nothing, or a charset. A function of ours with one
+     * of those names and two arguments or more is not one of them.
+     */
+    private val FILE_READ = Regex("""\.\s*(readText|readBytes)\s*\(""")
+    private const val FILE_READ_ARGUMENTS = 1
+
+    private val CATCHES = listOf(Regex("""\b(catch)\s*[({]"""), Regex("""\b(runCatching)\b"""))
 
     private val IMPORT = Regex("""import\s+([^\s;]+).*""")
     private val PACKAGE = Regex("""package\s+([^\s;]+).*""")
-    private val IMPORT_IN_CODE = Regex("""\bimport\s+[\w.*]+""")
+    private val IMPORT_ALIAS = Regex("""import\s+([^\s;]+)\s+as\s+(\w+).*""")
+    private val IMPORT_IN_CODE = Regex("""\bimport\s+([\w.*]+)(?:\s+as\s+(\w+))?""")
+    private val HEADER_IN_CODE = Regex("""\b(?:import|package)\s+[\w.*]+""")
+    private val TYPEALIAS = Regex("""\btypealias\s+(\w+)[^=\n]*=([^\n]*)""")
+    private val NAME = Regex("""[A-Za-z_][\w.]*""")
+    private val GUARD = Regex("""\sif\b""")
+    private val TYPE_CHECK = Regex("""\bis\s+([A-Za-z_][\w.]*)""")
+    private val CONSTRUCTOR_MODIFIERS =
+        Regex("""(?:\s*(?:@[\w.]+|private|internal|protected|public|constructor)\b)*\s*""")
     private val WHEN = Regex("""\bwhen\b""")
     private val BRANCH_END = Regex("""[\n;}]""")
     private val BRANCH_NAME = Regex("""(?:!?is\s+)?([A-Za-z_][\w.]*)(?:<.*>)?""")
     private val DECLARATION = Regex("""\b(?:class|object|interface)\s+([A-Za-z_]\w*)""")
     private val SUPERTYPE_NAME = Regex("""[\w.]+""")
     private val EXPR_CASE = Regex("""\b(Literal|Script|TextTemplate)\b""")
-    private val EXPR_FIELD = Regex("""\s*\??\.\s*(?:value|source|parts)\b""")
+    private val EXPR_FIELD = Regex("""(?:\.|::)\s*(value|source|parts)\b""")
     private val TYPE_TEST_BEFORE = Regex("""\bis\s+$""")
     private val EVALUATOR_FILES =
         setOf("maestro3/commands/Expr.kt", "maestro3/commands/Evaluate.kt", "maestro3/commands/Describe.kt")
 
-    /** The imports a file's folder does not allow, as `<path> imports <name>`. */
+    /**
+     * The names a file's folder does not allow, as `<path> imports <name>` for an import and
+     * `<path> names <name> on line <n>` for a name written in full in the code. A name that one of the narrower
+     * rules refuses has the reason after it.
+     */
     fun importViolations(file: SourceFile): List<String> {
         if (!file.path.startsWith(MAESTRO3_FOLDER)) return emptyList()
-        val allowed = MAESTRO3_FOLDERS[file.path.removePrefix(MAESTRO3_FOLDER).substringBefore('/', missingDelimiterValue = "")]
+        val folder = MAESTRO3_FOLDERS[file.path.removePrefix(MAESTRO3_FOLDER).substringBefore('/', missingDelimiterValue = "")]
             ?: return listOf("${file.path} is in a folder that has no import rule")
+        val allowed = folder + FILE_ADMITS[file.path].orEmpty()
+        val refusals = REFUSALS.filter { it.files.matches(file.path) }
 
-        val refused = importsOf(file.text).filterNot { import -> allowed.any { admits(it, import) } }
-        return refused.map { "${file.path} imports $it" }
+        val used = importsOf(file.text).map { it to "${file.path} imports $it" } + namesInFull(file)
+        return used.mapNotNull { (name, line) ->
+            val refusal = refusals.firstOrNull { it.refuses(name) }
+            if (refusal != null) "$line (${refusal.why})" else line.takeUnless { allowed.any { admits(it, name) } }
+        }
     }
+
+    /**
+     * Each `typealias` under `maestro3/` whose right side names a device-core, Graal or YAML type. The alias
+     * would be importable where the type is not. In a file that imports every name of such a package, no
+     * `typealias` can be checked, so each one is refused.
+     */
+    fun aliasedLibraryTypes(file: SourceFile): List<String> {
+        if (!file.path.startsWith(MAESTRO3_FOLDER)) return emptyList()
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+        val imports = importsOf(file.text).filter { import -> LIBRARY_ROOTS.any { import.startsWith(it) } }
+        val renamed = aliasesOf(file.text).filterKeys { it in imports }.values
+        val importedNames = imports.map { it.substringAfterLast('.') } + renamed
+
+        return TYPEALIAS.findAll(code)
+            .filter { alias ->
+                "*" in importedNames || NAME.findAll(alias.groupValues[2]).map { it.value }.any { name ->
+                    name.substringBefore('.') in importedNames || LIBRARY_ROOTS.any { name.startsWith(it) }
+                }
+            }
+            .map { line(file, "typealias ${it.groupValues[1]}", code, it.range.first, ALIAS_WHY) }
+            .toList()
+    }
+
+    /** The folders and files directly under `src/main/kotlin` that are not the contract or one of the two executors. */
+    fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.filterNot { it in TOP_LEVEL_FOLDERS }
 
     /** The calls no file under `maestro3/` may make, as `<path>: <what> on line <n> (<why it is banned>)`. */
     fun bannedCalls(file: SourceFile): List<String> {
@@ -145,20 +266,29 @@ object SourceRules {
     /** The ways a file reaches the filesystem without being one of [FILE_ACCESS_ALLOWED]. */
     fun rawFileAccess(file: SourceFile): List<String> {
         if (!file.path.startsWith(MAESTRO3_FOLDER) || file.path in FILE_ACCESS_ALLOWED) return emptyList()
-        return firstGroups(file, FILE_ACCESS, FILES_WHY)
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+        val reads = FILE_READ.findAll(code).filter { argumentsAt(code, it.range.last) <= FILE_READ_ARGUMENTS }
+        val hits = firstGroups(code, FILE_ACCESS) + reads.mapNotNull { it.groups[1] }
+
+        return hits.sortedBy { it.range.first }.map { line(file, it.value, code, it.range.first, FILES_WHY) }
     }
 
-    /** Each `catch` and `runCatching` in a file that [CATCH_ALLOWED] does not name. A `try` with only a `finally` is fine. */
+    /**
+     * Each `catch` and `runCatching` in a file that [CATCH_ALLOWED] does not name, the `catch { }` of a coroutines
+     * flow included. A `try` with only a `finally` is fine.
+     */
     fun catchOutsideAllowedFiles(file: SourceFile): List<String> {
         val allowed = CATCH_ALLOWED.keys.any { if (it.endsWith("/")) file.path.startsWith(it) else file.path == it }
         if (!file.path.startsWith(MAESTRO3_FOLDER) || allowed) return emptyList()
-        return firstGroups(file, CATCHES, CATCH_WHY)
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+        return firstGroups(code, CATCHES).map { line(file, it.value, code, it.range.first, CATCH_WHY) }
     }
 
     /**
      * Each `when` that has an `else` branch beside a branch naming a member of a sealed family: `is X ->`,
-     * `X ->`, `is A, is B ->` or a qualified `is Outer.X ->`. A `when` inside another is read on its own, and a
-     * `when` with no subject is not read, because its branches are conditions.
+     * `X ->`, `is A, is B ->`, a qualified `is Outer.X ->`, or any of these with a guard (`is X if ready ->`).
+     * In a `when` with no subject, a branch names a member when its condition checks for one (`x is X ->`).
+     * A `when` inside another is read on its own.
      *
      * A name is a member only when the file's imports or its own package lead to the family's package, so a
      * class of the same name from somewhere else is not taken for one.
@@ -180,8 +310,12 @@ object SourceRules {
     }
 
     /**
-     * Each place outside the evaluator's three files that names a case of `Expr`. The loader may call a case's
-     * constructor and do nothing else with it. Every other folder may not name one at all.
+     * Each place outside the evaluator's three files that names a case of `Expr`. Every folder but the loader
+     * may not name one at all.
+     *
+     * The loader may import a case under its own name and call its constructor, and nothing else. A value built
+     * that way has an inferred type, which this rule cannot follow, so the loader may also not read a property
+     * called `value`, `source` or `parts` of anything.
      */
     fun exprReadOutsideEvaluator(file: SourceFile): List<String> {
         if (!file.path.startsWith(MAESTRO3_FOLDER) || file.path in EVALUATOR_FILES) return emptyList()
@@ -190,18 +324,34 @@ object SourceRules {
             return EXPR_CASE.findAll(code).map { line(file, it.value, code, it.range.first, EXPR_WHY) }.toList()
         }
 
-        val imports = IMPORT_IN_CODE.findAll(code).map { it.range }.toList()
-        return EXPR_CASE.findAll(code)
-            .filterNot { name -> imports.any { name.range.first in it } || isConstructionOnly(code, name.range) }
-            .map { line(file, it.value, code, it.range.first, LOADER_EXPR_WHY) }
-            .toList()
+        val imports = IMPORT_IN_CODE.findAll(code).toList()
+        val renamed = imports
+            .filter { it.groupValues[2].isNotEmpty() && EXPR_CASE.matches(it.groupValues[1].substringAfterLast('.')) }
+            .map { it.range.first to "${it.groupValues[1].substringAfterLast('.')} as ${it.groupValues[2]}" }
+        val named = EXPR_CASE.findAll(code)
+            .filterNot { name -> imports.any { name.range.first in it.range } || isConstruction(code, name.range) }
+            .map { it.range.first to it.value }
+        val read = EXPR_FIELD.findAll(code).map { it.range.first to ".${it.groupValues[1]}" }
+
+        val hits = (renamed + named + read).sortedBy { it.first }
+        return hits.map { (offset, what) -> line(file, what, code, offset, LOADER_EXPR_WHY) }
     }
 
     /**
-     * The names a file declares as a direct subtype of one of [parents], each with the file's package. The
-     * tests build the families for [elseOverSealedFamily] with this.
+     * The names [files] declare as a subtype of one of [parents], each with its file's package. A member
+     * declared through an interface that is itself a member is found too. The tests build the families for
+     * [elseOverSealedFamily] with this.
      */
-    fun sealedFamilyMembers(file: SourceFile, parents: Set<String>): Map<String, String> {
+    fun sealedFamilyMembers(files: List<SourceFile>, parents: Set<String>): Map<String, String> {
+        var found = emptyMap<String, String>()
+        do {
+            val before = found.size
+            found = files.fold(found) { all, file -> all + directMembers(file, parents + all.keys) }
+        } while (found.size > before)
+        return found
+    }
+
+    private fun directMembers(file: SourceFile, parents: Set<String>): Map<String, String> {
         val code = SourceText.withoutCommentsAndStrings(file.text)
         val ownPackage = packageOf(file)
 
@@ -210,35 +360,69 @@ object SourceRules {
             .associate { it.groupValues[1] to ownPackage }
     }
 
-    /** Not built yet: the members across several files, found one file at a time. */
-    fun sealedFamilyMembers(files: List<SourceFile>, parents: Set<String>): Map<String, String> =
-        files.fold(emptyMap()) { found, file -> found + sealedFamilyMembers(file, parents) }
-
-    /** Not built yet. */
-    fun aliasedLibraryTypes(file: SourceFile): List<String> = emptyList<String>().also { file.path }
-
-    /** Not built yet. */
-    fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.take(0)
-
-    /** The package a file at [path] has to declare: the root package plus its folders, hyphens removed. */
-    fun packageFor(path: String): String =
-        (listOf(ROOT_PACKAGE) + path.split('/').dropLast(1).map { it.replace("-", "") }).joinToString(".")
+    /**
+     * The package a file at [path] has to declare: the root package plus its folders. A component folder of
+     * `maestro3` with a hyphen in its name, which a package cannot have, drops it. No other folder does, so a
+     * folder `con-tract` is not a second way into the package `contract`.
+     */
+    fun packageFor(path: String): String {
+        val folders = path.split('/').dropLast(1)
+        val isComponent = folders.size > 1 && folders[0] == "maestro3" && folders[1] in MAESTRO3_FOLDERS
+        val names = folders.mapIndexed { index, folder -> if (index == 1 && isComponent) folder.replace("-", "") else folder }
+        return (listOf(ROOT_PACKAGE) + names).joinToString(".")
+    }
 
     private class Finding(val pattern: Regex, val what: String, val why: String)
 
-    private fun admits(entry: String, import: String): Boolean =
-        if (entry.endsWith(".")) import.startsWith(entry) else import == entry || import.startsWith("$entry.")
+    /** Names that the files matching [files] may not use, apart from those [except] admits. */
+    private class Refusal(val files: Regex, val names: List<String>, val why: String, val except: List<String> = emptyList()) {
+        fun refuses(name: String): Boolean {
+            // An import of every name in a package brings in whatever is refused from that package.
+            val everyNameIn = name.removeSuffix("*").takeIf { name.endsWith(".*") }
+            val broughtIn = names.filter { everyNameIn != null && (it.startsWith(everyNameIn) || everyNameIn.startsWith(it)) }
+            return (broughtIn.isNotEmpty() || names.any { admits(it, name) }) && except.none { admits(it, name) }
+        }
+    }
+
+    private fun admits(entry: String, name: String): Boolean = when {
+        entry.endsWith(".") -> name.startsWith(entry)
+        '*' in entry -> Regex(entry.split('*').joinToString("""\w*""") { Regex.escape(it) } + """(\..*)?""").matches(name)
+        else -> name == entry || name.startsWith("$entry.")
+    }
 
     private fun line(file: SourceFile, what: String, code: String, offset: Int, why: String): String =
-        "${file.path}: $what on line ${code.take(offset).count { it == '\n' } + 1} ($why)"
+        "${file.path}: $what on line ${lineAt(code, offset)} ($why)"
 
-    /** One line for each match of each pattern, in the order they are written, reporting the pattern's first group. */
-    private fun firstGroups(file: SourceFile, patterns: List<Regex>, why: String): List<String> {
-        val code = SourceText.withoutCommentsAndStrings(file.text)
-        return patterns.flatMap { pattern -> pattern.findAll(code).mapNotNull { it.groups[1] } }
-            .sortedBy { it.range.first }
-            .map { line(file, it.value, code, it.range.first, why) }
+    private fun lineAt(code: String, offset: Int): Int = code.take(offset).count { it == '\n' } + 1
+
+    /** The first group of each match of each pattern. */
+    private fun firstGroups(code: String, patterns: List<Regex>): List<MatchGroup> =
+        patterns.flatMap { pattern -> pattern.findAll(code).mapNotNull { it.groups[1] } }.sortedBy { it.range.first }
+
+    /** How many arguments the call whose opening bracket is at [open] has. */
+    private fun argumentsAt(code: String, open: Int): Int {
+        val arguments = SourceText.withoutNested(code.substring(open + 1, SourceText.closingOf(code, open)))
+        return if (arguments.isBlank()) 0 else arguments.count { it == ',' } + 1
     }
+
+    /**
+     * The names of the guarded packages that a file writes out in full outside its `package` and `import`
+     * lines, each with the line to report it by. A member reached through the name is part of what is found
+     * (`org.graalvm.polyglot.Context.create`).
+     */
+    private fun namesInFull(file: SourceFile): List<Pair<String, String>> {
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+        val header = HEADER_IN_CODE.findAll(code).map { it.range }.toList()
+
+        return FULL_NAME.findAll(code)
+            .filterNot { name -> header.any { name.range.first in it } }
+            .map { it.value to "${file.path} names ${it.value} on line ${lineAt(code, it.range.first)}" }
+            .toList()
+    }
+
+    /** Each import of a file that gives what it imports another name, as the imported name and the new one. */
+    private fun aliasesOf(text: String): Map<String, String> =
+        statementsOf(text).mapNotNull { IMPORT_ALIAS.matchEntire(it) }.associate { it.groupValues[1] to it.groupValues[2] }
 
     /** The names a file imports, without the `import` keyword or an alias. A line may hold several, with `;` between them. */
     private fun importsOf(text: String): List<String> =
@@ -252,18 +436,18 @@ object SourceRules {
     private fun statementsOf(text: String): List<String> =
         SourceText.withoutComments(text).lines().flatMap { it.split(';') }.map { it.trim() }
 
-    /** The text between the braces of the `when` whose keyword ends at [from], or null when it has no subject. */
+    /** The text between the braces of the `when` whose keyword ends at [from], or null when what follows is not a `when`. */
     private fun whenBody(code: String, from: Int): String? {
         val subject = SourceText.skipSpace(code, from)
-        if (code.getOrNull(subject) != '(') return null
-        val open = SourceText.skipSpace(code, SourceText.closingOf(code, subject) + 1)
+        val open = if (code.getOrNull(subject) == '(') SourceText.skipSpace(code, SourceText.closingOf(code, subject) + 1) else subject
         if (code.getOrNull(open) != '{') return null
         return code.substring(open + 1, SourceText.closingOf(code, open))
     }
 
     /**
-     * What the branches of a `when` name, `else` included. A branch that is not a plain name, such as a string or
-     * `in 1..3`, gives nothing.
+     * What the branches of a `when` name, `else` included: a branch that is a plain name once its guard is
+     * taken off, and every type a branch checks for with `is`. A branch such as a string or `in 1..3` gives
+     * nothing.
      */
     private fun branchNames(body: String): List<String> {
         val flat = SourceText.withoutNested(body)
@@ -271,7 +455,10 @@ object SourceRules {
 
         return arrows.flatMapIndexed { index, arrow ->
             val sinceLastBranch = flat.substring(if (index == 0) 0 else arrows[index - 1].last + 1, arrow.first)
-            conditionOf(sinceLastBranch).split(',').mapNotNull { BRANCH_NAME.matchEntire(it.trim())?.groupValues?.get(1) }
+            conditionOf(sinceLastBranch).split(',').flatMap { condition ->
+                val plain = BRANCH_NAME.matchEntire(condition.split(GUARD).first().trim())?.groupValues?.get(1)
+                (listOfNotNull(plain) + TYPE_CHECK.findAll(condition).map { it.groupValues[1] }).distinct()
+            }
         }
     }
 
@@ -296,7 +483,9 @@ object SourceRules {
     /** The simple names of the supertypes of the declaration whose name ends at [from]. */
     private fun supertypesAt(code: String, from: Int): List<String> {
         var at = SourceText.skipSpace(code, from)
-        if (code.getOrNull(at) == '<') at = SourceText.skipSpace(code, SourceText.closingOf(code, at) + 1)
+        if (code.getOrNull(at) == '<') at = SourceText.closingOf(code, at) + 1
+        // `private constructor`, `@JvmOverloads internal constructor`
+        at = (CONSTRUCTOR_MODIFIERS.matchAt(code, at)?.range?.last ?: (at - 1)) + 1
         if (code.getOrNull(at) == '(') at = SourceText.skipSpace(code, SourceText.closingOf(code, at) + 1)
         if (code.getOrNull(at) != ':') return emptyList()
 
@@ -307,14 +496,11 @@ object SourceRules {
             .mapNotNull { SUPERTYPE_NAME.find(it)?.value?.substringAfterLast('.') }
     }
 
-    /** Whether the name at [name] is a constructor call that is not matched on and whose result is not read. */
-    private fun isConstructionOnly(code: String, name: IntRange): Boolean {
+    /** Whether the name at [name] is a constructor call, and not a type that is matched on. */
+    private fun isConstruction(code: String, name: IntRange): Boolean {
         var open = SourceText.skipSpace(code, name.last + 1)
         if (code.getOrNull(open) == '<') open = SourceText.skipSpace(code, SourceText.closingOf(code, open) + 1)
-        if (code.getOrNull(open) != '(') return false
-
-        val after = code.substring(SourceText.closingOf(code, open) + 1)
-        return !TYPE_TEST_BEFORE.containsMatchIn(code.substring(0, name.first)) && !EXPR_FIELD.matchesAt(after, 0)
+        return code.getOrNull(open) == '(' && !TYPE_TEST_BEFORE.containsMatchIn(code.substring(0, name.first))
     }
 }
 

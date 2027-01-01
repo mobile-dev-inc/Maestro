@@ -724,7 +724,7 @@ class SourceRulesTest {
     @Test
     fun `the catch of a flow of values is refused`() {
         val file = source(
-            "maestro3/executor/FlowExecution.kt",
+            "maestro3/executor/MaestroLogListener.kt",
             """
             fun quiet(events: Flow<Event>) = events
                 .catch { log(it) }
@@ -733,8 +733,8 @@ class SourceRulesTest {
         )
 
         assertThat(SourceRules.catchOutsideAllowedFiles(file)).containsExactly(
-            "maestro3/executor/FlowExecution.kt: catch on line 2 ($CATCH_WHY)",
-            "maestro3/executor/FlowExecution.kt: catch on line 3 ($CATCH_WHY)",
+            "maestro3/executor/MaestroLogListener.kt: catch on line 2 ($CATCH_WHY)",
+            "maestro3/executor/MaestroLogListener.kt: catch on line 3 ($CATCH_WHY)",
         )
     }
 
