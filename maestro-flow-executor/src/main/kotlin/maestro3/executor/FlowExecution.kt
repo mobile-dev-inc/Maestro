@@ -159,12 +159,13 @@ internal class FlowExecution(
     }
 
     /**
-     * The flow, loaded and executed through [ports], and what failed in it.
+     * The flow, loaded and executed through [ports], and what failed in it. Loading reads files and checks
+     * scripts, so it is made where a thread may block, and a cancel interrupts it.
      *
      * @param job the job of the execution, if it has one: the caller has cancelled when it is cancelled.
      */
     private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =
-        when (val loaded = Loader(ports.scripts).load(flowFile)) {
+        when (val loaded = runInterruptible(Dispatchers.IO) { Loader(ports.scripts).load(flowFile) }) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)
             is LoadResult.Invalid -> Failures(

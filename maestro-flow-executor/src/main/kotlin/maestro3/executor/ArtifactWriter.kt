@@ -1,5 +1,8 @@
 package maestro.flowexecutor.maestro3.executor
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.ArtifactWrite
 import maestro.utils.artifacts.ArtifactCollector
@@ -44,20 +47,27 @@ internal class ArtifactWriter(
     }
 
     /**
-     * Nothing can suspend between the file being listed and its bytes being there, so a cancel cannot leave a
-     * file that is listed and was never announced: the announcement is sent whole once it has started.
+     * The file is listed and its bytes are written where a thread may block, and not on the caller's dispatcher.
+     *
+     * A cancel neither stops a write nor comes between its parts: once the file is listed, its bytes are written
+     * and it is announced, whoever cancelled meanwhile. So a cancel cannot leave a file that is listed and was
+     * never announced, or one that was announced and is not listed. Coming back from the other dispatcher is
+     * where a cancel would otherwise be seen, so the write and the announcement are in one block no cancel ends.
      */
-    override suspend fun write(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String, bytes: ByteArray): ArtifactWrite {
-        val file = try {
-            allocate(stepId, kind, format, name)
-        } catch (refused: InvalidArtifactPathException) {
-            return ArtifactWrite.NameRejected(refused.message.orEmpty())
+    override suspend fun write(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String, bytes: ByteArray): ArtifactWrite =
+        withContext(NonCancellable) {
+            val relativePath = try {
+                withContext(Dispatchers.IO) {
+                    val file = allocate(stepId, kind, format, name)
+                    Files.write(file.toPath(), bytes)
+                    root.relativize(file.toPath()).joinToString("/")
+                }
+            } catch (refused: InvalidArtifactPathException) {
+                return@withContext ArtifactWrite.NameRejected(refused.message.orEmpty())
+            }
+            announce(stepId, kind, relativePath)
+            ArtifactWrite.Written(relativePath)
         }
-        Files.write(file.toPath(), bytes)
-        val relativePath = root.relativize(file.toPath()).joinToString("/")
-        announce(stepId, kind, relativePath)
-        return ArtifactWrite.Written(relativePath)
-    }
 
     /**
      * Does what was registered, in the order it was registered, then writes the manifest. Once that is done,
@@ -72,11 +82,16 @@ internal class ArtifactWriter(
     /**
      * Writes the manifest with what was collected and does nothing that was registered to go before it. It is
      * the last resort for when [finish] threw or was cut off, and [finish] is not called after it.
+     *
+     * It is written where a thread may block, and a cancel does not stop it: the manifest is written after a
+     * cancel too.
      */
-    fun writeManifestOnly(): ArtifactManifest {
-        val manifest = collector.manifest()
-        ArtifactManifestWriter.write(outputDir, manifest)
-        return manifest
+    suspend fun writeManifestOnly(): ArtifactManifest = withContext(NonCancellable) {
+        withContext(Dispatchers.IO) {
+            val manifest = collector.manifest()
+            ArtifactManifestWriter.write(outputDir, manifest)
+            manifest
+        }
     }
 
     /**
