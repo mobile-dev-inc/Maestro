@@ -779,6 +779,24 @@ class LoadTest {
         assertThat(problem.line).isEqualTo(3)
     }
 
+    /** A loop over nothing has no step in it, so nothing in it could end it or see a cancel. */
+    @Test
+    fun `repeat and retry with an empty list of commands do not load`() {
+        val commands = listOf(
+            "repeat" to "- repeat: {times: 2, commands: []}",
+            "retry" to "- retry: {maxRetries: 1, commands: []}",
+        )
+
+        commands.forEach { (name, command) ->
+            val problem = theOnly(load("appId: com.example\n---\n$command"))
+
+            assertSays(problem.message, name)
+            assertSays(problem.message, "commands")
+            assertSays(problem.message, "at least one command")
+            assertThat(problem.line).isEqualTo(3)
+        }
+    }
+
     @Test
     fun `runFlow with neither a file nor commands is rejected`() {
         val flow = """
