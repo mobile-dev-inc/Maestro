@@ -894,23 +894,32 @@ class ListenersTest {
         assertThat(log.filter { it.contains("hunter2") }).isEmpty()
     }
 
-    /** The log is the last file written, so it can name every file but itself. */
+    /**
+     * The log is the last file written, so it can name every file but itself. A file the executor names has its
+     * path on the line. One a command names has its kind and its step and no path: the name is a value the flow
+     * evaluated.
+     */
     @Test
     fun `the Maestro log has a line for each file written before it`() {
         val flow = """
             appId: com.example
             ---
-            - takeScreenshot: home
+            - takeScreenshot: ${'$'}{NAME}
+            - tapOn: A
         """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
 
-        val execution = execute(flow)
-        val log = maestroLogOf(flow)
+        val log = maestroLogOf(flow, device, env = mapOf("NAME" to "home-hunter2"))
 
-        val written = execution.events.filterIsInstance<ArtifactWritten>()
-            .filter { it.kind != ArtifactKind.MAESTRO_LOG }
-            .map { it.relativePath }
-        assertThat(written).hasSize(1)
-        assertThat(log.filter { it.contains(written.single()) }).hasSize(1)
+        val wrote = log.filter { it.contains("wrote", ignoreCase = true) }
+        assertThat(wrote).hasSize(3)
+        assertThat(wrote[0]).contains(ArtifactKind.TAKE_SCREENSHOT.name)
+        assertThat(wrote[0]).ignoringCase().contains("step 0")
+        assertThat(wrote.filter { it.contains("screenshots/step-001.png") }).hasSize(1)
+        assertThat(wrote.filter { it.contains("screen-hierarchy/step-001.json") }).hasSize(1)
+        assertThat(log.filter { it.contains("hunter2") }).isEmpty()
     }
 
     @Test
