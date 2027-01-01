@@ -57,7 +57,7 @@ import kotlin.reflect.full.primaryConstructor
  *   `runFlow.when.true`.
  * - a map of `Expr`s, such as `env`, is the key with one entry under it: `runFlow.env`.
  *
- * The name of a key is the one its declaration gives for that property (`KeySpec.field`).
+ * The name of a key is the one its declaration gives for that property (`Key.field`).
  *
  * Each check is made on the command's own example, with that one place changed:
  *
@@ -123,6 +123,38 @@ class GeneratedCommandChecksTest {
 
             assertWithMessage(flow).that(problems).hasSize(1)
             assertThat(problems.single()).contains("colour")
+        }
+    }
+
+    /**
+     * A key a command declares and never reads would be refused as one the command does not have. The value
+     * written is not one every key takes, so other diagnostics are expected and are not looked at.
+     */
+    @TestFactory
+    fun `every command reads every key it declares`(): List<DynamicTest> = commandClasses.keys.map { command ->
+        dynamicTest("$command reads every key it declares") {
+            val spec = specOf(command)
+            val nested = spec.keys.flatMap { key ->
+                val inside = key.inside?.keys.orEmpty()
+                val deeper = inside.flatMap { under ->
+                    val deepest = under.inside?.keys.orEmpty()
+                    deepest.map { mapOf(key.name to mapOf(under.name to mapOf(it.name to "1"))) }
+                }
+                inside.map { mapOf(key.name to mapOf(written(it.name) to "1")) } + deeper
+            }
+            val written = spec.keys.map { mapOf(it.name to "1") } + nested
+
+            assertThat(spec.keys).isNotEmpty()
+            written.forEach { keys ->
+                val flow = flowOf(spec) {
+                    it.clear()
+                    it.putAll(keys)
+                }
+
+                val unread = load(flow, filesNamedIn(spec)).map { it.message }.filter { " has no `" in it }
+
+                assertWithMessage(flow).that(unread).isEmpty()
+            }
         }
     }
 
@@ -198,7 +230,7 @@ class GeneratedCommandChecksTest {
      * @property entries whether the key holds a map whose values are the scripts, as `env` does.
      * @property inSelector whether the key is one of those that say which element.
      */
-    private class Place(val path: List<String>, val key: KeySpec, val entries: Boolean, val inSelector: Boolean = false) {
+    private class Place(val path: List<String>, val key: Key, val entries: Boolean, val inSelector: Boolean = false) {
         val name: String = (path + key.name).joinToString(".")
     }
 
@@ -243,24 +275,27 @@ class GeneratedCommandChecksTest {
     private fun noSpecFor(command: String) = "there is no CommandSpec for `$command`, so no key of it can be checked"
 
     /** Every place [type], or what it holds, has an `Expr`. Every command has at least `optional`. */
-    private fun placesOf(spec: CommandSpec, type: KClass<*>, path: List<String> = emptyList()): List<Place> =
+    private fun placesOf(keys: KeySet, type: KClass<*>, path: List<String> = emptyList()): List<Place> =
         type.primaryConstructor?.parameters.orEmpty().flatMap { property ->
             val field = property.name.orEmpty()
             val holder = property.type.classifier as? KClass<*>
             when {
-                holder == Expr::class -> listOf(Place(path, keyFor(spec, field), entries = false, inSelector = type == ElementSelector::class))
-                holder == Map::class -> listOf(Place(path, keyFor(spec, field), entries = true))
-                holder == Condition::class -> placesOf(spec, holder, path + keyFor(spec, field).name)
-                holder == Element::class && type == Condition::class -> placesOf(spec, holder, path + field)
-                holder == ElementOrPoint::class -> leaves(holder).flatMap { placesOf(spec, it, path) }
-                holder != null && holder in HOLDERS -> placesOf(spec, holder, path)
+                holder == Expr::class -> listOf(Place(path, keyFor(keys, field), entries = false, inSelector = type == ElementSelector::class))
+                holder == Map::class -> listOf(Place(path, keyFor(keys, field), entries = true))
+                holder == Condition::class || holder == Element::class && type == Condition::class -> {
+                    val key = keyFor(keys, field)
+                    placesOf(key.inside ?: throw AssertionError("`${key.name}` has to declare the keys written under it"), holder, path + key.name)
+                }
+                holder == ElementOrPoint::class -> leaves(holder).flatMap { placesOf(keys, it, path) }
+                holder != null && holder in HOLDERS -> placesOf(keys, holder, path)
                 else -> emptyList()
             }
         }
 
-    private fun keyFor(spec: CommandSpec, field: String): KeySpec =
-        spec.keys.singleOrNull { it.field == field }
-            ?: throw AssertionError("`${spec.name}` has to declare one key for its property `$field`, and declares ${spec.keys.count { it.field == field }}")
+    /** The one key among [keys] that fills the property [field]. */
+    private fun keyFor(keys: KeySet, field: String): Key =
+        keys.keys.singleOrNull { it.field.name == field }
+            ?: throw AssertionError("one key has to be declared for the property `$field`, and ${keys.keys.count { it.field.name == field }} are")
 
     private fun specOf(command: String): CommandSpec =
         CommandSpecs.all.singleOrNull { it.name == command } ?: fail("there is no CommandSpec for `$command`")
@@ -297,7 +332,7 @@ class GeneratedCommandChecksTest {
         when (place.path.size) {
             0 -> {
                 val excluded = spec.keys.filter { other ->
-                    if (key.type === PointType) ofAnElement(other) else ofAnElement(key) && other.type === PointType
+                    if (key.type === PointType) ofAnElement(spec, other) else ofAnElement(spec, key) && other.type === PointType
                 }
                 excluded.forEach { keys.remove(it.name) }
                 remove(keys, key.name)
@@ -324,7 +359,7 @@ class GeneratedCommandChecksTest {
     /** The key as the YAML writer has to be given it, so that `true` is written bare and not as the text. */
     private fun written(name: String): Any = if (name == "true") true else name
 
-    private fun ofAnElement(key: KeySpec): Boolean = key.owner == KeyOwner.Selector || key.owner == KeyOwner.Element
+    private fun ofAnElement(spec: CommandSpec, key: Key): Boolean = spec.elementKeys != null && key.name in ELEMENT_KEYS
 
     /** A script that gives text the type takes. A key with no type holds text, as the values of `env` are. */
     private fun fitting(type: ValueType<*>?): String = when (type) {

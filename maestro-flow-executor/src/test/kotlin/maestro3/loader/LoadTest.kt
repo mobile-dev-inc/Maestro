@@ -26,8 +26,8 @@ import maestro.flowexecutor.maestro3.commands.TextTemplate
 import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
 import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.fail
 import java.nio.file.Files
 import java.time.Duration
@@ -1404,7 +1404,8 @@ class LoadTest {
 
     @Test
     fun `a selector key that is not built, or is removed, says so beside a point too`() {
-        val beside = mapOf("below: Header" to "not built yet", "index: 1" to "not built yet", "checked: true" to "removed")
+        val beside =
+            mapOf("below: Header" to "not built yet", "index: 1" to "not built yet", "checked: true" to "removed")
 
         beside.forEach { (key, says) ->
             val problems = load("appId: com.example\n---\n- tapOn: {point: [\"50%\", \"50%\"], $key}")

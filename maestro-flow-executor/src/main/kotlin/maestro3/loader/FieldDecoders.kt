@@ -1,7 +1,6 @@
 package maestro.flowexecutor.maestro3.loader
 
 import maestro.flowexecutor.contract.FailureCodes
-import maestro.flowexecutor.maestro3.commands.BoolType
 import maestro.flowexecutor.maestro3.commands.CommonKeys
 import maestro.flowexecutor.maestro3.commands.Condition
 import maestro.flowexecutor.maestro3.commands.Defaults
@@ -14,8 +13,6 @@ import maestro.flowexecutor.maestro3.commands.FlowToRun
 import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
-import maestro.flowexecutor.maestro3.commands.MillisType
-import maestro.flowexecutor.maestro3.commands.NonBlankTextType
 import maestro.flowexecutor.maestro3.commands.Parsed
 import maestro.flowexecutor.maestro3.commands.Point
 import maestro.flowexecutor.maestro3.commands.PointType
@@ -33,98 +30,102 @@ import maestro.flowexecutor.maestro3.commands.valueInvalidMessage
 /**
  * The shared field decoders, over the keys written at one place in a flow: under a command, in the header,
  * under a condition, or under an element of a condition. They are the only way a key is read. A decoder claims
- * the keys it reads, and [reportUnclaimed] makes a problem of every key nothing claimed.
+ * the key it reads, and [reportUnclaimed] makes a diagnostic of every key written that nothing claimed.
  *
- * A decoder can only read a key the place declares, so the declarations are the one list of a command's keys.
+ * A decoder is handed the declared key, which carries its name and its type, so it cannot read a key the place
+ * does not declare.
  *
  * @param owner what the keys are written under, as a message names it.
- * @param declared every key that can be written under the command, at this place or deeper.
+ * @param keys the keys that can be written at this place.
  * @param entries the keys as written.
  * @param at the whole of what the keys are written under.
- * @param removedKeys each key that was taken here in 2.x and is no more, with what the problem says of it.
- * @param laterKeys the keys of 3.0 that are not built yet here.
+ * @param withoutElement what to say of the owner when a key of an element is written here and the place takes
+ * none, or null to say only that it has no such key.
  */
 @Suppress("TooManyFunctions") // One function per shared field decoder.
 internal class FieldDecoders(
     private val decoding: Decoding,
     private val owner: String,
-    private val declared: List<KeySpec>,
+    private val keys: KeySet,
     private val entries: List<Pair<PositionedValue, Positioned>>,
     private val at: Positioned,
-    removedKeys: Map<String, String> = emptyMap(),
-    laterKeys: Set<String> = emptySet(),
+    private val withoutElement: String? = null,
 ) {
     private val claimed = LinkedHashSet<String>()
-    private val removedKeys = removedKeys.toMutableMap()
-    private val laterKeys = laterKeys.toMutableSet()
 
     /** The lines the keys' owner takes up. */
     val range: SourceRange get() = SourceRange(at.at.file, at.at.line, at.endLine)
 
-    /** Records a problem with these keys, at [where]. */
-    fun problem(message: String, where: Positioned = at, code: String = FailureCodes.FLOW_INVALID) =
-        decoding.problem(message, where.at, code)
+    /** Records a diagnostic about these keys, at [where]. */
+    fun diagnostic(message: String, where: Positioned = at, code: String = FailureCodes.FLOW_INVALID) =
+        decoding.diagnostic(message, where.at, code)
 
-    /** A problem for every key written here that no decoder claimed. */
+    /** A diagnostic for every key written here that no decoder claimed. */
     fun reportUnclaimed() {
         entries.filterNot { (key, _) -> key.written in claimed }.forEach { (key, _) ->
             val name = key.written
-            val removed = removedKeys[name]
+            val removed = keys.removed[name]
             when {
-                removed != null -> problem("`$name` $removed", key)
-                name in laterKeys -> problem("`$name` is not built yet", key, Maestro3DiagnosticCodes.KEY_NOT_BUILT)
-                else -> problem("$owner has no `$name`. It takes: ${claimed.joinToString(", ")}", key)
+                removed != null -> diagnostic("`$name` $removed", key)
+                name in keys.notBuilt -> diagnostic("`$name` is not built yet", key, Maestro3DiagnosticCodes.KEY_NOT_BUILT)
+                withoutElement != null && keys.elementKeys == null && name in OF_AN_ELEMENT ->
+                    diagnostic("$owner $withoutElement, so it has no `$name`", key)
+                else -> diagnostic("$owner has no `$name`. It takes: ${keys.keys.joinToString(", ") { it.name }}", key)
             }
         }
     }
 
-    /**
-     * The value of the key [name], which takes text: a literal, one script, or text with scripts inside it.
-     *
-     * @param type which text the key takes: any, or text that must not be blank.
-     */
-    fun text(name: String, type: ValueType<String> = TextType): Expr<String>? {
-        val node = take(name, type) ?: return null
-        return expr(node, name, type) { TextTemplate(it, node.at) }
+    /** Whether [key] is written here. */
+    fun wrote(key: Key): Boolean = entries.any { (written, _) -> written.written == key.name }
+
+    /** The value of [key]: a literal, one script, or text with scripts inside it. */
+    fun text(key: TextKey): Expr<String>? {
+        val node = take(key) ?: return null
+        return expr(node, key.name, key.type, textAsWritten(node)) { TextTemplate(it, node.at) }
     }
 
-    /** The value of the key [name]: a literal that fits [type], or one script. */
-    fun <T> typed(name: String, type: ValueType<T>): Expr<T>? {
-        val node = take(name, type) ?: return null
-        return expr(node, name, type, template = null)
+    /** The value of [key]: a literal that fits its type, or one script. */
+    fun <T> typed(key: ValueKey<T>): Expr<T>? {
+        val node = take(key) ?: return null
+        return expr(node, key.name, key.type, scriptValue(node), template = null)
     }
 
     /** [text], for a key the command cannot do without. */
-    fun requiredText(name: String): Expr<String>? = text(needed(name))
+    fun requiredText(key: TextKey): Expr<String>? = text(needed(key))
 
     /** [typed], for a key the command cannot do without. */
-    fun <T> required(name: String, type: ValueType<T>): Expr<T>? = typed(needed(name), type)
+    fun <T> required(key: ValueKey<T>): Expr<T>? = typed(needed(key))
 
-    /** A problem when neither the key [one] nor the key [other] is written. */
-    fun needsOneOf(one: String, other: String) {
-        if (!wrote(one) && !wrote(other)) problem("$owner needs `$one` or `$other`")
+    /** A diagnostic when neither [one] nor [other] is written. */
+    fun needsOneOf(one: Key, other: Key) {
+        if (!wrote(one) && !wrote(other)) diagnostic("$owner needs `${one.name}` or `${other.name}`")
     }
 
     /** `optional` and `description`, which every command takes. */
-    fun common(): CommonKeys = CommonKeys(typed("optional", BoolType) ?: Literal(false), text("description"))
+    fun common(keys: EveryCommandKeys): CommonKeys = CommonKeys(typed(keys.optional) ?: Literal(false), text(keys.description))
 
-    /** What a command acts on: an element, by the keys of one, or a point. */
-    fun elementOrPoint(): ElementOrPoint? {
-        val pointKey = declared.single { it.type === PointType }.name
-        if (!wrote(pointKey)) {
-            claimed += pointKey
+    /**
+     * What a command acts on: an element, by the keys of one, or a point.
+     *
+     * @param asPoint makes the point of what is written for [point].
+     */
+    fun <P> elementOrPoint(element: ElementKeys, point: ValueKey<P>, asPoint: (Expr<P>) -> Point): ElementOrPoint? {
+        if (!wrote(point)) {
+            claimed += point.name
             val missing = "$owner needs an element or a point"
-            return element(Defaults.ELEMENT_TIMEOUT_MS, Defaults.ELEMENT_STABLE, missing)?.let { ElementOrPoint.OnElement(it) }
-        }
-        declared.filter { it.owner == KeyOwner.Selector || it.owner == KeyOwner.Element }.forEach { key ->
-            val why = if (key.owner == KeyOwner.Selector) {
-                "`${key.name}` says which element, and cannot be combined with `$pointKey`: $owner takes an element or a point"
-            } else {
-                "a point has no `${key.name}`"
+            return element(element, Defaults.ELEMENT_TIMEOUT_MS, Defaults.ELEMENT_STABLE, missing)?.let {
+                ElementOrPoint.OnElement(it)
             }
-            take(key.name)?.let { problem(why, it) }
         }
-        return typed(pointKey, PointType)?.let { ElementOrPoint.AtPoint(Point(it)) }
+        element.selector.all.forEach { key ->
+            val why = "`${key.name}` says which element, and cannot be combined with `${point.name}`: $owner takes an element or a point"
+            take(key)?.let { diagnostic(why, it) }
+        }
+        listOf(element.timeout, element.stable).forEach { key ->
+            val given = take(key)
+            if (given != null) diagnostic("a point has no `${key.name}`", given)
+        }
+        return typed(point)?.let { ElementOrPoint.AtPoint(asPoint(it)) }
     }
 
     /**
@@ -132,221 +133,228 @@ internal class FieldDecoders(
      *
      * @param timeoutMs how long it is waited for when the flow does not say.
      * @param stable whether it has to stop moving when the flow does not say.
-     * @param missing the problem when none of the keys that say which element is written.
+     * @param missing the diagnostic when none of the keys that say which element is written.
      */
-    fun element(timeoutMs: Long, stable: Boolean, missing: String? = null): Element? {
-        val selector = selector(missing)
-        val timeout = typed("timeout", MillisType) ?: Literal(timeoutMs)
-        val isStable = typed("stable", BoolType) ?: Literal(stable)
+    fun element(keys: ElementKeys, timeoutMs: Long, stable: Boolean, missing: String? = null): Element? {
+        val selector = selector(keys.selector, missing)
+        val timeout = typed(keys.timeout) ?: Literal(timeoutMs)
+        val isStable = typed(keys.stable) ?: Literal(stable)
         return selector?.let { Element(it, timeout, isStable) }
     }
 
-    private fun selector(missing: String?): ElementSelector? {
-        laterKeys += CommandSpecs.notBuiltKeys[CommandSpecs.EVERY_SELECTOR].orEmpty()
-        CommandSpecs.removedSelectorKeys.forEach { (key, says) -> removedKeys.putIfAbsent(key, says) }
+    private fun selector(keys: SelectorKeys, missing: String?): ElementSelector? {
         val selector = ElementSelector(
-            text = text("text"),
-            visibleText = text("visibleText"),
-            accessibilityLabel = text("accessibilityLabel"),
-            placeholder = text("placeholder"),
-            id = text("id"),
+            text = text(keys.text),
+            visibleText = text(keys.visibleText),
+            accessibilityLabel = text(keys.accessibilityLabel),
+            placeholder = text(keys.placeholder),
+            id = text(keys.id),
         )
-        val whichOne = declared.filter { it.owner == KeyOwner.Selector }.map { it.name }
-        if (whichOne.none(::wrote)) {
-            problem(missing ?: "$owner needs one of ${whichOne.joinToString(", ") { "`$it`" }}")
+        if (keys.all.none(::wrote)) {
+            diagnostic(missing ?: "$owner needs one of ${keys.all.joinToString(", ") { "`${it.name}`" }}")
             return null
         }
         return selector
     }
 
     /**
-     * What has to hold, under the key [name], or null when the key is not written. An element in a condition is
-     * looked for once unless the flow says how long to wait.
+     * What has to hold, under [key], or null when the key is not written. An element in a condition is looked
+     * for once unless the flow says how long to wait.
      */
-    fun condition(name: String): Condition? {
-        val node = take(name) ?: return null
-        val parts = declared.filter { it.owner == KeyOwner.Condition }.joinToString(", ") { "`${it.name}`" }
+    fun condition(key: ConditionKey): Condition? {
+        val node = take(key) ?: return null
+        val parts = key.inside
         if (node !is PositionedMap || node.entries.isEmpty()) {
-            problem("`$name` needs one of $parts", node)
+            diagnostic("`${key.name}` needs one of ${parts.keys.joinToString(", ") { "`${it.name}`" }}", node)
             return null
         }
-        val inside = under(name, node.entries, node, CommandSpecs.notBuiltKeys[CommandSpecs.EVERY_CONDITION].orEmpty())
+        val inside = FieldDecoders(decoding, "`${key.name}`", parts, node.entries, node)
         val condition = Condition(
-            visible = inside.conditionElement("visible"),
-            notVisible = inside.conditionElement("notVisible"),
-            isTrue = inside.typed("true", BoolType),
+            visible = inside.conditionElement(parts.visible),
+            notVisible = inside.conditionElement(parts.notVisible),
+            isTrue = inside.typed(parts.isTrue),
         )
         inside.reportUnclaimed()
         return condition
     }
 
-    private fun conditionElement(name: String): Element? {
-        val node = take(name) ?: return null
-        val entries = longForm(node, main = "text", point = null)
+    private fun conditionElement(key: ElementKey): Element? {
+        val node = take(key) ?: return null
+        val alone = key.inside
+        val entries = keysWritten(node, alone)
         if (entries == null) {
-            problem("`$name` takes an element", node)
+            diagnostic(notItsKeys("`${key.name}`", node, alone), node)
             return null
         }
-        val inside = under(name, entries, node, laterKeys = emptySet())
-        val element = inside.element(Defaults.CONDITION_TIMEOUT_MS, Defaults.CONDITION_STABLE)
+        val inside = FieldDecoders(decoding, "`${key.name}`", alone, entries, node)
+        val element = inside.element(alone.element, Defaults.CONDITION_TIMEOUT_MS, Defaults.CONDITION_STABLE)
         inside.reportUnclaimed()
         return element
     }
 
     /**
-     * What a `runFlow` executes: the flow file under the key [file], or the commands under the key [commands].
-     * The file's path is kept as written. Nothing here resolves it, checks it or reads it: until the loader
-     * links the flow, the reference's path is the file it is written in.
+     * What a `runFlow` executes: the flow file under [file], or the commands under [commands]. The file's path
+     * is kept as written. Nothing here resolves it, checks it or reads it: until the loader links the flow, the
+     * reference's path is the file it is written in.
      */
-    fun flowToRun(file: String, commands: String): FlowToRun? {
+    fun flowToRun(file: PathKey, commands: CommandsKey): FlowToRun? {
         val inFile = path(file)
         val inline = commands(commands)
         return when {
             wrote(file) && wrote(commands) -> {
-                problem("$owner takes a file or `$commands`, not both")
+                diagnostic("$owner takes a file or `${commands.name}`, not both")
                 null
             }
             wrote(file) -> inFile?.let { FlowToRun.InFile(SubflowRef(decoding.file, it)) }
             wrote(commands) -> inline?.let { FlowToRun.Inline(it) }
             else -> {
-                problem("$owner needs a file or `$commands`")
+                diagnostic("$owner needs a file or `${commands.name}`")
                 null
             }
         }
     }
 
     /**
-     * The script file under the key [name]. Its path is kept as written. Nothing here resolves it, checks it
-     * or reads it: until the loader links the flow, the script is the file it is written in, with no text.
+     * The script file under [key]. Its path is kept as written. Nothing here resolves it, checks it or reads
+     * it: until the loader links the flow, the script is the file it is written in, with no text.
      */
-    fun scriptFile(name: String): ScriptFile? =
-        path(needed(name))?.let { ScriptFile(decoding.file, it, source = "", mentioningFile = decoding.mentioningFile) }
+    fun scriptFile(key: PathKey): ScriptFile? =
+        path(needed(key))?.let { ScriptFile(decoding.file, it, source = "", mentioningFile = decoding.mentioningFile) }
 
-    /** The path under the key [name], as written. A path is never a script. */
-    private fun path(name: String): String? {
-        val node = take(name) ?: return null
-        val written = plain(node, name, TextType) ?: return null
+    /** The path under [key], as written. A path is never a script. */
+    private fun path(key: PathKey): String? {
+        val node = take(key) ?: return null
+        val written = literal(node, key.name, TextType, textAsWritten(node)) ?: return null
         if (partsOf(written).any { it is Part.Code }) {
-            problem("a file path is read when the flow loads, so `$name` cannot be a script", node)
+            diagnostic("a file path is read when the flow loads, so `${key.name}` cannot be a script", node)
             return null
         }
         return written
     }
 
-    /** The variables under the key [name], each a name and text. */
-    fun variables(name: String): Map<String, Expr<String>> {
-        val node = take(name) ?: return emptyMap()
+    /** The variables under [key], each a name and text. */
+    fun variables(key: VariablesKey): Map<String, Expr<String>> {
+        val node = take(key) ?: return emptyMap()
         if (node !is PositionedMap) {
-            problem("`$name` takes a map of names to values", node)
+            diagnostic("`${key.name}` takes a map of names to values", node)
             return emptyMap()
         }
-        return node.entries.mapNotNull { (key, entry) ->
-            expr(entry, key.written, TextType) { TextTemplate(it, entry.at) }?.let { key.written to it }
+        return node.entries.mapNotNull { (name, entry) ->
+            expr(entry, name.written, TextType, textAsWritten(entry)) { TextTemplate(it, entry.at) }?.let { name.written to it }
         }.toMap()
     }
 
-    /** The commands under the key [name], or null when the key is not written. */
-    fun commands(name: String): List<FlowCommand>? {
-        val node = take(name) ?: return null
+    /** The commands under [key], or null when the key is not written. */
+    fun commands(key: CommandsKey): List<FlowCommand>? {
+        val node = take(key) ?: return null
         if (node !is PositionedList) {
-            problem("`$name` takes a list of commands", node)
+            diagnostic("`${key.name}` takes a list of commands", node)
             return null
         }
         return decoding.commands(node)
     }
 
     /** [commands], for a key the command cannot do without. */
-    fun requiredCommands(name: String): List<FlowCommand>? = commands(needed(name))
+    fun requiredCommands(key: CommandsKey): List<FlowCommand>? = commands(needed(key))
 
-    /** The text of the key [name], kept as written: a script in it is not a script. */
-    fun plainText(name: String): String? = take(name)?.let { plain(it, name, TextType) }
+    /** The text under [key], kept as written: a script in it is not a script. */
+    fun written(key: WrittenKey): String? = take(key)?.let { literal(it, key.name, TextType, textAsWritten(it)) }
 
-    /** The texts in the list under the key [name], each kept as written. */
-    fun plainTexts(name: String): List<String> {
-        val node = take(name) ?: return emptyList()
+    /** The texts in the list under [key], each kept as written. */
+    fun writtenList(key: WrittenListKey): List<String> {
+        val node = take(key) ?: return emptyList()
         if (node !is PositionedList) {
-            problem("`$name` takes a list", node)
+            diagnostic("`${key.name}` takes a list", node)
             return emptyList()
         }
-        return node.items.mapNotNull { plain(it, name, TextType) }
+        return node.items.mapNotNull { literal(it, key.name, TextType, textAsWritten(it)) }
     }
 
-    private fun wrote(name: String): Boolean = entries.any { (key, _) -> key.written == name }
-
-    /** The decoders for the keys written under the key [name] of these. */
-    private fun under(name: String, entries: List<Pair<PositionedValue, Positioned>>, at: Positioned, laterKeys: Set<String>) =
-        FieldDecoders(decoding, "`$name`", declared, entries, at, laterKeys = laterKeys)
-
-    /** [name], with a problem when the key is not written. */
-    private fun needed(name: String): String {
-        if (!wrote(name)) problem("$owner needs `$name`")
-        return name
+    /** [key], with a diagnostic when it is not written. */
+    private fun <K : Key> needed(key: K): K {
+        if (!wrote(key)) diagnostic("$owner needs `${key.name}`")
+        return key
     }
 
-    /** What is written for the key [name], which this claims. A decoder may only ask for a key that is declared. */
-    private fun take(name: String, type: ValueType<*>? = null): Positioned? {
-        val key = declared.firstOrNull { it.name == name } ?: error("$owner does not declare the key `$name`")
-        check(type == null || key.type === type) {
-            "$owner declares `$name` as ${key.type?.takes}, and it is read as ${type?.takes}"
-        }
-        claimed += name
-        return entries.firstOrNull { (written, _) -> written.written == name }?.second
+    /** What is written for [key], which this claims. */
+    private fun take(key: Key): Positioned? {
+        claimed += key.name
+        return entries.firstOrNull { (written, _) -> written.written == key.name }?.second
     }
 
-    private fun <T> expr(node: Positioned, name: String, type: ValueType<T>, template: ((List<Part>) -> Expr<T>)?): Expr<T>? {
+    /**
+     * The value at [node]: a literal, one script, or, where [template] is given, text with scripts inside it.
+     *
+     * @param given what is written at [node], for when nothing in it is a script.
+     */
+    private fun <T> expr(node: Positioned, name: String, type: ValueType<T>, given: ScriptValue, template: ((List<Part>) -> Expr<T>)?): Expr<T>? {
         val written = (node as? PositionedValue)?.scalar as? ScriptValue.Text
         val parts = written?.let { (text) -> partsOf(text) }.orEmpty()
         val scripts = parts.filterIsInstance<Part.Code>()
         scripts.forEach { (script) ->
             decoding.scriptSyntax.syntaxError(script)?.let {
-                problem("`\${$script}` is not JavaScript that can be read: $it", node)
+                diagnostic("`\${$script}` is not JavaScript that can be read: $it", node)
             }
         }
         return when {
-            scripts.isEmpty() -> plain(node, name, type)?.let { Literal(it) }
+            scripts.isEmpty() -> literal(node, name, type, given)?.let { Literal(it) }
             parts.size == 1 -> scripts.single().let { (script) -> Script(script, type, node.at) }
             template != null -> template(parts)
             else -> {
                 val write = multiplied(parts)?.let { ": write `$it`" }.orEmpty()
-                problem("`$name` takes ${type.takes}, so a script has to be the whole value$write", node)
+                diagnostic("`$name` takes ${type.takes}, so a script has to be the whole value$write", node)
                 null
             }
         }
     }
 
-    /** What is written at [node], as a [type], with nothing in it read as a script. */
-    private fun <T> plain(node: Positioned, name: String, type: ValueType<T>): T? {
-        val given = if (type === TextType || type === NonBlankTextType) textAsWritten(node) else scriptValue(node)
-        return when (val parsed = type.from(given)) {
+    /** [given], which is what is written at [node], as a [type], with nothing in it read as a script. */
+    private fun <T> literal(node: Positioned, name: String, type: ValueType<T>, given: ScriptValue): T? =
+        when (val parsed = type.from(given)) {
             is Parsed.Ok -> parsed.let { (fits) -> fits }
             is Parsed.Bad -> {
-                val why = if (type === PointType && node is PositionedValue) POINT_AS_TEXT else parsed.message
-                problem("${valueInvalidMessage(name, type, null, given)}: $why", node, Maestro3FailureCodes.VALUE_INVALID)
+                val why = if (type === PointType && node is PositionedValue) Parsed.Bad(POINT_AS_TEXT) else parsed
+                diagnostic(valueInvalidMessage(name, type, null, given, why), node, Maestro3FailureCodes.VALUE_INVALID)
                 null
             }
         }
-    }
 
     private companion object {
         const val POINT_AS_TEXT = "write a list of two percentages, [\"50%\", \"50%\"]"
+
+        /** Every key that is only ever a key of an element, built or not. */
+        val OF_AN_ELEMENT: Set<String> = ElementAlone.keys.map {
+            it.name
+        }.toSet() + ElementAlone.notBuilt + ElementAlone.removed.keys
     }
 }
 
 /**
- * The keys [node] stands for, with its shorthand written out: a map is its own keys, a bare value is the key
- * [main], and a bare list is the key [point]. Null when [node] is a shorthand its owner does not have.
+ * The keys [node] stands for at a place that takes [keys], with the shorthand written out: a map is its own
+ * keys, a bare value is the main argument, and a bare list is the place's list argument. Null when the place
+ * has no such shorthand.
  */
-internal fun longForm(node: Positioned, main: String?, point: String?): List<Pair<PositionedValue, Positioned>>? {
+internal fun keysWritten(node: Positioned, keys: KeySet): List<Pair<PositionedValue, Positioned>>? {
     val standsFor = when (node) {
         is PositionedMap -> return node.entries
-        is PositionedValue -> main
-        is PositionedList -> point
+        is PositionedValue -> keys.mainArgument
+        is PositionedList -> keys.listArgument
     }
-    return standsFor?.let { listOf(PositionedValue(ScriptValue.Text(it), it, node.at, node.at.line) to node) }
+    return standsFor?.let { listOf(PositionedValue(ScriptValue.Text(it.name), it.name, node.at, node.at.line) to node) }
+}
+
+/** What to say of [owner] when [node] is a shorthand the place does not have. */
+internal fun notItsKeys(owner: String, node: Positioned, keys: KeySet): String {
+    val main = keys.mainArgument
+    return if (node is PositionedList && main != null) {
+        "$owner takes its `${main.name}` or its keys, not a list"
+    } else {
+        "$owner has no shorthand: write its keys"
+    }
 }
 
 /**
- * What is written at [node], for a field that takes text. A number or a boolean is the text the flow writes, so
+ * What is written at [node], for a key that takes text. A number or a boolean is the text the flow writes, so
  * `007` stays `007` and `1.50` stays `1.50`. Only what a script gives goes through the conversion table.
  */
 private fun textAsWritten(node: Positioned): ScriptValue =

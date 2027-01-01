@@ -1,8 +1,8 @@
 package maestro.flowexecutor.maestro3.commands
 
 import com.google.common.truth.Truth.assertThat
-import maestro.flowexecutor.maestro3.loader.CommandSpec
 import maestro.flowexecutor.maestro3.loader.CommandSpecs
+import maestro.flowexecutor.maestro3.loader.KeySet
 import org.junit.jupiter.api.Test
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -43,16 +43,18 @@ class CommandFieldsTest {
         val mapsOfExprs = commandClasses.flatMap { type -> mapFieldsOf(type).map { "${commandName(type)}.$it" } }
 
         val declared = CommandSpecs.all.associate { spec -> spec.name to typedFieldsOf(spec) }
-        val everyDeclared = CommandSpecs.all.flatMap { spec -> spec.keys.map { "${spec.name}.${it.field}" } }
+        val everyDeclared = CommandSpecs.all.flatMap { spec -> spec.keys.map { "${spec.name}.${it.field.name}" } }
 
         assertThat(declared).isEqualTo(exprFields)
         assertThat(mapsOfExprs).containsAtLeast("runFlow.env", "runScript.env")
         assertThat(everyDeclared).containsAtLeastElementsIn(mapsOfExprs)
     }
 
-    /** The property each key with a value type fills. */
-    private fun typedFieldsOf(spec: CommandSpec): Set<String> =
-        spec.keys.filter { it.type != null }.map { it.field }.toSortedSet()
+    /** The property each key with a value type fills, among [keys] and the keys written under them. */
+    private fun typedFieldsOf(keys: KeySet): Set<String> =
+        keys.keys.flatMap { key ->
+            listOfNotNull(key.field.name.takeIf { key.type != null }) + key.inside?.let(::typedFieldsOf).orEmpty()
+        }.toSortedSet()
 
     /** The name of every `Expr` property of [type], and of what it holds, down to the classes that hold no other. */
     private fun exprFieldsOf(type: KClass<*>): Set<String> =
