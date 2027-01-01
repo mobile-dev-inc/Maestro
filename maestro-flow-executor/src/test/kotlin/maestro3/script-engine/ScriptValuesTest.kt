@@ -1,6 +1,7 @@
 package maestro.flowexecutor.maestro3.scriptengine
 
 import com.google.common.truth.Truth.assertThat
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_API_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
@@ -57,6 +58,28 @@ class ScriptValuesTest {
         val expected = listOf("object", "function", "object", "object", "object", "object").map { ScriptValue.Text(it) }
         assertThat(withEnv).isEqualTo(returned(ScriptValue.ListOf(expected)))
         assertThat(after).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
+    /** Sloppy JavaScript ignores a write to a frozen object and gives the text. Strict JavaScript throws. */
+    @Test
+    fun `a write that only strict mode refuses fails the script`() = inAnEngine { scripts ->
+        val outcome = scripts.evaluate("""var frozen = Object.freeze({}); frozen.added = 1; "not refused"""", scope())
+
+        assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertThat((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
+    }
+
+    /**
+     * Strict mode alone would fail this script. It does not fail, here or in 2.x, because an undeclared name
+     * reads as `undefined`: every name looks declared, so the assignment has something to write to.
+     */
+    @Test
+    fun `an assignment to an undeclared name does not fail the script`() = inAnEngine { scripts ->
+        val assigned = scripts.evaluate("count = 1; count + 1", scope())
+        val next = scripts.evaluate("count", scope())
+
+        assertThat(assigned).isEqualTo(returned(ScriptValue.Number(2.0)))
+        assertThat(next).isEqualTo(returned(ScriptValue.Undefined))
     }
 
     @Test
