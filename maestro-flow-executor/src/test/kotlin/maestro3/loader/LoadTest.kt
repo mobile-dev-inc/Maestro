@@ -1188,6 +1188,35 @@ class LoadTest {
     }
 
     @Test
+    fun `a command that does not decode inside a repeat, a retry or an inline runFlow does not hide the files beside it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 1
+                commands:
+                  - tapOn: {}
+                  - runFlow: gone-repeat.yaml
+            - retry:
+                maxRetries: 1
+                commands:
+                  - explode
+                  - runScript: gone-retry.js
+            - runFlow:
+                commands:
+                  - tapOn: {}
+                  - runFlow: gone-inline.yaml
+        """
+
+        val problems = load(flow)
+
+        assertThat(problems.map { it.line }).containsExactly(6, 7, 11, 12, 15, 16)
+        listOf("gone-repeat.yaml", "gone-retry.js", "gone-inline.yaml").forEach { name ->
+            assertWithMessage(name).that(problems.count { name in it.message }).isEqualTo(1)
+        }
+    }
+
+    @Test
     fun `a file whose anchors expand past the limit is one problem, and not a hang`() {
         // Each level is a list of the level before it, twice over: 25 lines that stand for 2^25 values.
         val levels = (1..24).joinToString("\n") { "  A$it: &a$it [*a${it - 1}, *a${it - 1}]" }
