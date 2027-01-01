@@ -631,8 +631,8 @@ class ListenersTest {
         assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
         val announced = execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath }
         assertThat(announced).containsExactly("screenshots/step-000-before.png", "logs/maestro.log")
-        assertThat(execution.manifest).isNotNull()
-        assertThat(execution.manifest?.entries?.filter { it.kind == ArtifactKind.SCREENSHOT }?.sumOf { it.count ?: 1 }).isEqualTo(1)
+        val listed = execution.manifest?.entries?.filter { it.kind == ArtifactKind.SCREENSHOT }
+        assertThat(listed?.sumOf { it.count ?: 1 }).isEqualTo(1)
     }
 
     /**
