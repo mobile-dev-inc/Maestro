@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds.FlowList
@@ -41,10 +42,10 @@ import maestro.utils.artifacts.ArtifactKind
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `runFlow`, `repeat`, `retry` and `runScript` each fail as "not built", and the hooks are not
- * read.
+ * Not built yet: `runFlow`, `repeat`, `retry` and `runScript` each fail as "not built".
  *
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
+ * @param caps how long `onFlowComplete` may take.
  */
 internal class StepExecutor(
     private val device: StepDevice,
@@ -52,16 +53,46 @@ internal class StepExecutor(
     private val artifacts: ArtifactSink,
     private val events: Events,
     private val executionJob: Job,
+    private val caps: Caps,
 ) {
     private var nextStepId = 0
 
+    /** Whether the caller has cancelled the execution. */
+    private val cancelled: Boolean get() = executionJob.isCancelled
+
     /**
-     * The commands of a flow file.
+     * A flow file, the top-level one and every one a `runFlow` names: its `onFlowStart`, its commands, which are
+     * skipped when `onFlowStart` failed, and then its `onFlowComplete`, whatever came before.
+     *
+     * `onFlowComplete` is capped: a hook that is still going at its cap is cut off, and the flow fails as an
+     * `InternalError`. It does not execute at all once the caller has cancelled, since no step starts after a
+     * cancel.
+     *
+     * A hook gets no step of its own: its commands are steps beside the flow's commands, under [parentStepId].
      *
      * @param idOf the id of the command at a position in one of [flow]'s lists.
+     * @return the first `Failed` of the three lists, in that order, and else `Passed`.
      */
-    suspend fun executeFlowBody(flow: Flow, idOf: (FlowList, Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome =
-        executeList(flow.commands, { index -> idOf(FlowList.Commands, index) }, scope, parentStepId)
+    suspend fun executeFlowBody(flow: Flow, idOf: (FlowList, Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome {
+        val list: suspend (List<FlowCommand>, FlowList) -> StepOutcome = { commands, which ->
+            executeList(commands, { index -> idOf(which, index) }, scope, parentStepId)
+        }
+        val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart)) {
+            is StepOutcome.Failed -> started
+            is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> list(flow.commands, FlowList.Commands)
+        }
+        val completed = when {
+            cancelled -> StepOutcome.Passed
+            else -> withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete) }
+                ?: StepOutcome.Failed(
+                    InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "`onFlowComplete` was cut off at its cap of ${caps.onFlowCompleteMs} ms"),
+                )
+        }
+        return when (beforeComplete) {
+            is StepOutcome.Failed -> beforeComplete
+            is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> completed
+        }
+    }
 
     /** A list of commands, in order. It is `Failed` at its first `Failed` step and stops there, and else `Passed`. */
     suspend fun executeList(commands: List<FlowCommand>, idOf: (Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome {
@@ -162,7 +193,7 @@ internal class StepExecutor(
         try {
             work()
         } catch (thrown: Exception) {
-            if (thrown is CancellationException && executionJob.isCancelled) throw thrown
+            if (thrown is CancellationException && cancelled) throw thrown
             failed(unexpected(command, thrown))
         }
 

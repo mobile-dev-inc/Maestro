@@ -27,9 +27,15 @@ import maestro.flowexecutor.maestro3.commands.flowName
  * Executes a loaded flow from its first event to its last: the starting scope, `FlowStarted`, the commands,
  * the manifest and `FlowFinished`.
  *
- * Not built yet: the hooks, what is stopped and checked after the commands, and a cancel.
+ * Not built yet: what is stopped and checked after the commands, and a cancel.
  */
-internal class Interpreter(private val device: StepDevice, scripts: Scripts, private val artifacts: ArtifactSink, private val events: Events) {
+internal class Interpreter(
+    private val device: StepDevice,
+    scripts: Scripts,
+    private val artifacts: ArtifactSink,
+    private val events: Events,
+    private val caps: Caps,
+) {
     private val evaluator = Evaluator(scripts)
 
     /**
@@ -42,7 +48,7 @@ internal class Interpreter(private val device: StepDevice, scripts: Scripts, pri
             is Evaluated.Bad -> scope.failure
             is Evaluated.Ok -> {
                 events.flowStarted(flowName(flow.header), flow.header.tags, scope.value.appId.value)
-                val steps = StepExecutor(device, evaluator, artifacts, events, currentCoroutineContext().job)
+                val steps = StepExecutor(device, evaluator, artifacts, events, currentCoroutineContext().job, caps)
                 when (val outcome = steps.executeFlowBody(flow, CommandIds::inFlow, scope.value, parentStepId = null)) {
                     is StepOutcome.Failed -> outcome.failure
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null

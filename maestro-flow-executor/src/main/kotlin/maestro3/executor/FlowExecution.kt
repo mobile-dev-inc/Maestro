@@ -85,12 +85,11 @@ internal class FlowExecution(
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
      */
-    @Suppress("UnusedParameter") // Not built yet: nothing is capped until teardown is built.
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
         return when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
-                Interpreter(ports.device, ports.scripts, ports.artifacts, events).execute(loaded.flow, options, baseEnv())
+                Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv())
             is LoadResult.Invalid -> {
                 val failure = FlowInvalid(
                     code = FailureCodes.FLOW_INVALID,
