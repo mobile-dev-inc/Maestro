@@ -157,7 +157,8 @@ internal class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of
  * @param script the text between the braces, or null for a literal.
  * @param gave what was given.
  */
-internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue): String {
+@Suppress("UnusedParameter") // Not built yet: the reason is not in the message.
+internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue, refused: Parsed.Bad? = null): String {
     val takes = "`$key` takes ${type.takes}"
     return if (script == null) takes else "$takes, and \${$script} gave ${kind(gave)}"
 }

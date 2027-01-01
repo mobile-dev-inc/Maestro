@@ -258,6 +258,40 @@ class ConversionTableTest {
         }
     }
 
+    @Test
+    fun `the message for a refused script result carries the reason the value type gave`() {
+        val reasons = listOf(
+            Triple(MillisType, Number(-1.0), "less than 0"),
+            Triple(MillisType, Number(2.5), "not a whole number"),
+            Triple(MillisType, Text("abc"), "not a number"),
+            Triple(WholeNumberType, Number(2147483648.0), "more than 2147483647"),
+            Triple(NonBlankTextType, Text(" "), "blank"),
+            Triple(PercentType, Text("150%"), "not from 0% to 100%"),
+        )
+
+        reasons.forEach { (type, value, reason) ->
+            val refused = type.from(value)
+            assertWithMessage("$value for ${type.takes}").that(refused).isInstanceOf(Parsed.Bad::class.java)
+
+            val message = valueInvalidMessage("timeout", type, "T", value, refused as Parsed.Bad)
+
+            assertSays(message, "timeout takes ${type.takes}")
+            assertSays(message, "\${T} gave")
+            assertSays(message, reason)
+        }
+    }
+
+    @Test
+    fun `the message for a refused literal carries the reason too`() {
+        val refused = MillisType.from(Number(-1.0)) as Parsed.Bad
+
+        val message = valueInvalidMessage("timeout", MillisType, null, Number(-1.0), refused)
+
+        assertSays(message, "timeout takes a number")
+        assertSays(message, "less than 0")
+        assertThat(message).doesNotContain("gave")
+    }
+
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
         assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
