@@ -37,6 +37,7 @@ import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.behavior.PNG_1X1
 import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.DevicePlatform
 import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
@@ -67,6 +68,13 @@ class DeviceCoreAdapterTest {
 
     /** How long each crash made by [crashOf] was asked to wait for its report, in the order asked. */
     private val reportWaitsMs = mutableListOf<Long>()
+
+    /** A device-core device does not say which platform it is. */
+    @Test
+    fun `the platform is the one whoever connected the device gave`() {
+        assertThat(DeviceCoreAdapter(device, platform = DevicePlatform.Ios).platform).isEqualTo(DevicePlatform.Ios)
+        assertThat(adapter.platform).isNull()
+    }
 
     @Test
     fun `a tap on an element`() {
@@ -148,8 +156,10 @@ class DeviceCoreAdapterTest {
     }
 
     /**
-     * A button inside a panel. An element is written with the four names a selector can find it by, null where
-     * it has none, its bounds, and the places in the list of the elements it is inside. Its flags are not written.
+     * A button inside a panel, and a title device-core cannot say the containers of. An element is written with
+     * the four names a selector can find it by, null where it has none, its bounds, and the places in the list of
+     * the elements it is inside: an empty list for none, and null where device-core cannot say. Its flags are not
+     * written.
      */
     @Test
     fun `the hierarchy is the elements in the order read, each with its names, its bounds and what it is inside`() {
@@ -171,7 +181,8 @@ class DeviceCoreAdapterTest {
             insideOf = listOf(0),
             actionability = FLAGS,
         )
-        device.elementsAnswers = { ScreenRead.Elements(listOf(panel, button)) }
+        val title = button.copy(text = "Your order", bounds = Rect(x = 20, y = 40, width = 200, height = 30), insideOf = null)
+        device.elementsAnswers = { ScreenRead.Elements(listOf(panel, button, title)) }
 
         val hierarchy = runBlocking { adapter.captureScreen() }.hierarchyJson
 
@@ -180,7 +191,9 @@ class DeviceCoreAdapterTest {
               {"text": null, "label": "Checkout", "placeholder": null, "id": "panel",
                "bounds": {"x": 0, "y": 100, "width": 400, "height": 300}, "insideOf": []},
               {"text": "Pay", "label": null, "placeholder": null, "id": null,
-               "bounds": {"x": 20, "y": 120, "width": 80, "height": 40}, "insideOf": [0]}
+               "bounds": {"x": 20, "y": 120, "width": 80, "height": 40}, "insideOf": [0]},
+              {"text": "Your order", "label": null, "placeholder": null, "id": null,
+               "bounds": {"x": 20, "y": 40, "width": 200, "height": 30}, "insideOf": null}
             ]}
         """
         assertThat(JSON.readTree(hierarchy)).isEqualTo(JSON.readTree(expected))
@@ -234,8 +247,26 @@ class DeviceCoreAdapterTest {
         assertThat(device.calls).containsExactly("crashOrNull(com.example)")
         assertThat(crash).isInstanceOf(AppCrashed::class.java)
         assertThat(crash?.code).isEqualTo(APP_CRASHED)
+        assertThat(crash?.message).contains("com.example")
         assertThat(crash?.detail).isEqualTo(REPORT)
         assertThat(reportWaitsMs).containsExactly(10_000L)
+    }
+
+    /** On a host that executes the same app all day the platform often saves no report, and that says nothing of the crash. */
+    @Test
+    fun `a crash the platform wrote no report for is an AppCrashed with no detail`() {
+        device.crashAnswers = { app ->
+            object : Crash {
+                override val appId = app
+
+                override suspend fun report(timeoutMs: Long): String? = null
+            }
+        }
+
+        val crash = runBlocking { adapter.crash(AppId("com.example")) }
+
+        assertThat(crash?.code).isEqualTo(APP_CRASHED)
+        assertThat(crash?.detail).isNull()
     }
 
     /** The app crashed whether or not the platform's report can be read, so the crash is reported without it. */

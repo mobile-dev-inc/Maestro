@@ -202,9 +202,40 @@ class OutcomeMappingTest {
         }
         assertFailure(TAP, ExpectationFailed::class, SCREEN_UNREADABLE)
         assertFailure(SEE, ExpectationFailed::class, SCREEN_UNREADABLE)
+        assertFailure(GONE, ExpectationFailed::class, SCREEN_UNREADABLE)
 
         device.tapAnswers = { throw InjectionUnavailable("the app was not prepared for a tap") }
         assertFailure(TAP, ExpectationFailed::class, SCREEN_UNREADABLE)
+    }
+
+    /** device-core says why in words a person can act on, the same words for a tap and for a wait. */
+    @Test
+    fun `a screen that could not be read says what device-core says stopped the read`() {
+        val reason = "a web page on the screen could not be read"
+        device.tapAnswers = { RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Unavailable(reason)) }
+        device.waitAnswers = { RecordingDevice.reached(it.toString()).copy(outcome = StateOutcome.Unavailable(reason)) }
+
+        listOf(TAP, SEE, GONE).forEach { step -> assertWithMessage("the message of $step").that(failureOf(step).message).contains(reason) }
+    }
+
+    @Test
+    fun `an element that was not found says how long it was looked for`() {
+        device.tapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Absent(AbsentVia.CAP_WHILE_QUIET, capMs = it.withinMs))
+        }
+
+        val failure = failureOf(TAP)
+
+        assertThat(failure.message.lowercase()).contains("not found")
+        assertThat(failure.message).contains("5000 ms")
+    }
+
+    /** The message is what was thrown says of itself. Where it says nothing, the failure still has to say something. */
+    @Test
+    fun `a failure device-core threw with no message is named for what was thrown`() {
+        device.tapAnswers = { throw IOException() }
+
+        assertThat(failureOf(TAP).message).isEqualTo("IOException")
     }
 
     @Test
