@@ -237,6 +237,7 @@ behaviour cases and are not listed.
 | A listener that throws does not change the verdict, and the listeners after it still get the event | Contract, Events and listeners | ListenersTest | `a listener that throws does not change the verdict and later listeners still get the event` |
 | Each listener call is awaited before the executor moves on | Contract, Events and listeners | ListenersTest | `each listener call is awaited before the executor moves on` |
 | The caller's listeners are called in the order given | Design, Listeners | ListenersTest | `the caller's listeners are called in the order given` |
+| The executor builds one list: the shipped listeners the options choose, then the caller's. So a shipped listener has handled an event before any of the caller's sees it | Design, Listeners | ListenersTest | `the shipped listeners are called before the caller's` |
 | Structured evidence says which element was chosen, as plain data; a flag that could not be measured is null | Design, Evidence | ListenersTest | `step evidence reaches a listener that asks for it` |
 | The validation harness's step trace is built from events: one JSON line per step, with the chosen element | Design, The spike | ListenersTest | `the step trace has one line per step, with the chosen element` |
 | The spike ships no flow recording. Asking for one is the caller's mistake: an `InternalError` before the first step, with a manifest and `FlowFinished` | Design, The spike | OptionsTest | `recordScreen is not built and ends the execution before the first step` |
