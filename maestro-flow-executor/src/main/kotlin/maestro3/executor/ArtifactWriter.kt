@@ -71,7 +71,7 @@ internal class ArtifactWriter(
 
     /**
      * Writes the manifest with what was collected and does nothing that was registered to go before it. It is
-     * the last resort for when [finish] threw.
+     * the last resort for when [finish] threw or was cut off, and [finish] is not called after it.
      */
     fun writeManifestOnly(): ArtifactManifest {
         val manifest = collector.manifest()

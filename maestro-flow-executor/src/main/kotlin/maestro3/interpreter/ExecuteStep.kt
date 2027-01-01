@@ -375,7 +375,8 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                val ended = unlessItThrows("`${command.name}`", { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
+                val ended =
+                    unlessItThrows("`${command.name}`", { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
                 val outcome = if (cancelled) StepOutcome.Failed(cancelledByCaller()) else applyOptional(ended.outcome, optional(evaluated.value))
                 Ended(outcome, ended.evidence, ended.console)
             }

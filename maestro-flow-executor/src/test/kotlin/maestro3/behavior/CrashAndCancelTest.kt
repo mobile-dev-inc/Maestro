@@ -949,7 +949,8 @@ class CrashAndCancelTest {
         """
         lateinit var scripts: CountingScripts
 
-        val execution = execute(flow, ports = { it.copy(scripts = CountingScripts(it.scripts).also { counting -> scripts = counting }) })
+        val execution =
+            execute(flow, ports = { it.copy(scripts = CountingScripts(it.scripts).also { counting -> scripts = counting }) })
 
         assertThat(execution.failure).isInstanceOf(FlowInvalid::class.java)
         assertThat(scripts.closes).isAtLeast(1)
@@ -982,7 +983,8 @@ class CrashAndCancelTest {
             - tapOn: A
         """
 
-        val execution = execute(flow, ports = { it.also { built -> (built.artifacts as ArtifactWriter).beforeManifest { error("boom") } } })
+        val execution =
+            execute(flow, ports = { it.also { built -> (built.artifacts as ArtifactWriter).beforeManifest { error("boom") } } })
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(execution.verdict).isEqualTo(Verdict.Errored)
@@ -1021,7 +1023,8 @@ class CrashAndCancelTest {
     /** The caller's mistake, and no step is open where it is found: device-core refuses a blank app id by throwing. */
     @Test
     fun `a blank app id in the options is an InternalError, and execute does not throw`() {
-        val execution = execute("- tapOn: A", flowFile = { it.copy(text = "- tapOn: A") }, options = { it.copy(appId = " ") })
+        val execution =
+            execute("- tapOn: A", flowFile = { it.copy(text = "- tapOn: A") }, options = { it.copy(appId = " ") })
 
         assertThat(execution.returned).isNotNull()
         assertThat(execution.steps).isEmpty()

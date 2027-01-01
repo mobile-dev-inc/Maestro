@@ -75,7 +75,8 @@ internal class Interpreter(
                 }
             }
         }
-        val stopCutOff = cutOffUnless(capped(caps.stopOpenMs) { device.stopOpen() }, "Stopping what the flow left open", caps.stopOpenMs)
+        val stopCutOff =
+            cutOffUnless(capped(caps.stopOpenMs) { device.stopOpen() }, "Stopping what the flow left open", caps.stopOpenMs)
         val check = when (scope) {
             is Evaluated.Bad -> CrashCheck(found = null)
             is Evaluated.Ok -> capped(caps.crashCheckMs) { CrashCheck(device.crash(scope.value.appId)) }
