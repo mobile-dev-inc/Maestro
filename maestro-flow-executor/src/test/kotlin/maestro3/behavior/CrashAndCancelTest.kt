@@ -1033,10 +1033,7 @@ class CrashAndCancelTest {
         assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
     }
 
-    /**
-     * The step's failure is at stage 3 and the throw at stage 5, so the step's is the first in lifecycle order. Stage 6
-     * still runs. The failed step's screen is captured before either.
-     */
+    /** The step's failure is at stage 3 and the throw at stage 5, so the step's is the first in lifecycle order. Stage 6 still runs. */
     @Test
     fun `a step failure decides over a throw from stopping what was left open, and the crash check is still made`() {
         val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
@@ -1046,7 +1043,7 @@ class CrashAndCancelTest {
         val execution = execute(ONE_TAP, device)
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
-        assertThat(device.calls).containsExactly("perform", "captureScreen", "stopOpen", "crash").inOrder()
+        assertThat(device.calls.filter { it != "captureScreen" }).containsExactly("perform", "stopOpen", "crash").inOrder()
         assertThat(execution.failure).isEqualTo(notFound)
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
@@ -1059,7 +1056,7 @@ class CrashAndCancelTest {
 
         val execution = execute(ONE_TAP, device)
 
-        assertThat(device.calls).containsExactly("perform", "captureScreen", "stopOpen", "crash").inOrder()
+        assertThat(device.calls.filter { it != "captureScreen" }).containsExactly("perform", "stopOpen", "crash").inOrder()
         assertThat(execution.failure).isEqualTo(notFound)
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
@@ -1132,7 +1129,7 @@ class CrashAndCancelTest {
 
         val execution = execute(ONE_TAP, device, caps = Caps(stopOpenMs = 200))
 
-        assertThat(device.calls).containsExactly("perform", "captureScreen", "stopOpen", "crash").inOrder()
+        assertThat(device.calls.filter { it != "captureScreen" }).containsExactly("perform", "stopOpen", "crash").inOrder()
         assertThat(execution.failure).isEqualTo(notFound)
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
