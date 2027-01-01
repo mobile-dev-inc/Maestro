@@ -83,6 +83,7 @@ class ListenersTest {
             .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
     }
 
+    /** One of each kind of step that can be around another: a `repeat`, a `retry` and a `runFlow`. */
     @Test
     fun `the steps around a failed step get their own`() {
         val flow = """
@@ -91,9 +92,12 @@ class ListenersTest {
             - repeat:
                 times: 1
                 commands:
-                  - runFlow:
+                  - retry:
+                      maxRetries: 0
                       commands:
-                        - tapOn: A
+                        - runFlow:
+                            commands:
+                              - tapOn: A
         """
         val device = FakeDevice(
             TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
@@ -102,14 +106,19 @@ class ListenersTest {
         val execution = execute(flow, device)
 
         assertThat(execution.events.filterIsInstance<StepStarted>().map { it.stepId to it.name })
-            .containsExactly(0 to "repeat", 1 to "runFlow", 2 to "tapOn").inOrder()
+            .containsExactly(0 to "repeat", 1 to "retry", 2 to "runFlow", 3 to "tapOn").inOrder()
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
             ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
             ArtifactWritten("flow.yaml", 1, ArtifactKind.SCREENSHOT, "screenshots/step-001.png"),
             ArtifactWritten("flow.yaml", 2, ArtifactKind.SCREENSHOT, "screenshots/step-002.png"),
+            ArtifactWritten("flow.yaml", 3, ArtifactKind.SCREENSHOT, "screenshots/step-003.png"),
         )
-        assertThat(execution.outputFiles)
-            .containsAtLeast("screenshots/step-000.png", "screenshots/step-001.png", "screenshots/step-002.png")
+        assertThat(execution.outputFiles).containsAtLeast(
+            "screenshots/step-000.png",
+            "screenshots/step-001.png",
+            "screenshots/step-002.png",
+            "screenshots/step-003.png",
+        )
     }
 
     @Test
@@ -230,6 +239,10 @@ class ListenersTest {
         assertThat(deviceOfRunFlow.captures).isEqualTo(1)
     }
 
+    /**
+     * "Before" is held by the order the device was asked in, not by the file's name. What is captured before a
+     * step is a screenshot and no hierarchy, though the device gives both.
+     */
     @Test
     fun `screenshotEveryStep captures before every step and at the end`() {
         val flow = """
@@ -238,10 +251,13 @@ class ListenersTest {
             - tapOn: A
             - tapOn: B
         """
+        val device = FakeDevice()
 
-        val execution = execute(flow, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
+            .containsExactly("captureScreen", "perform", "captureScreen", "perform", "captureScreen").inOrder()
         assertThat(execution.outputFiles)
             .containsAtLeast("screenshots/step-000-before.png", "screenshots/step-001-before.png", "screenshots/final.png")
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
@@ -249,6 +265,33 @@ class ListenersTest {
             ArtifactWritten("flow.yaml", 1, ArtifactKind.SCREENSHOT, "screenshots/step-001-before.png"),
             ArtifactWritten("flow.yaml", null, ArtifactKind.SCREENSHOT, "screenshots/final.png"),
         ).inOrder()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREEN_HIERARCHY }).isEmpty()
+    }
+
+    /** The option adds to what a failed step gets and takes nothing away: the step has both screenshots. */
+    @Test
+    fun `with screenshotEveryStep a failed step has its screenshot from before and the one of its failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
+            .containsExactly("captureScreen", "perform", "captureScreen", "captureScreen").inOrder()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000-before.png"),
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
+            ArtifactWritten("flow.yaml", null, ArtifactKind.SCREENSHOT, "screenshots/final.png"),
+        ).inOrder()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREEN_HIERARCHY })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"))
     }
 
     @Test
@@ -346,6 +389,12 @@ class ListenersTest {
         assertThat(calls).containsExactlyElementsIn(firstThenSecond).inOrder()
     }
 
+    /**
+     * What is held is the order of the listeners for one event: when the caller's listener is given the failed
+     * step's `StepFinished`, evidence capture has had it already, and has asked the device for the screen. When
+     * the `ArtifactWritten` for that screenshot reaches the caller, before or after this `StepFinished`, is not
+     * said by either document, and is not held.
+     */
     @Test
     fun `the shipped listeners are called before the caller's`() {
         val flow = """
@@ -356,16 +405,16 @@ class ListenersTest {
         val device = FakeDevice(
             TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
         )
-        val callers = RecordingFlowListener()
+        val capturesWhenTheCallerHeard = CopyOnWriteArrayList<Int>()
+        val callers = object : FlowListener {
+            override suspend fun onStepFinished(event: StepFinished) {
+                capturesWhenTheCallerHeard += device.captures
+            }
+        }
 
         execute(flow, device, listeners = listOf(callers))
 
-        val screenshot = callers.events.indexOf(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
-        val stepFinished = callers.events.indexOfFirst { it is StepFinished && it.stepId == 0 }
-        assertThat(screenshot).isAtLeast(0)
-        assertThat(stepFinished).isAtLeast(0)
-        // Evidence capture had the StepFinished, and wrote its file, before the caller's listener was given it.
-        assertThat(screenshot).isLessThan(stepFinished)
+        assertThat(capturesWhenTheCallerHeard).containsExactly(1)
     }
 
     @Test
@@ -401,6 +450,10 @@ class ListenersTest {
         assertThat(execution.evidence[0]?.element?.enabled).isNull()
     }
 
+    /**
+     * The tap landed at (20, 30), which is not the middle of the bounds, (16, 22): `centerX` and `centerY` are
+     * where the tap went.
+     */
     @Test
     fun `the step trace has one line per step, with the chosen element`() {
         val flow = """
@@ -414,7 +467,7 @@ class ListenersTest {
         )
         device.evidence = { step ->
             if (step == TapOnStep(element(text = "A"))) {
-                StepEvidence(ElementEvidence(Bounds(1, 2, 30, 40), Point(16, 22), true, true, null, true, true), 120, null)
+                StepEvidence(ElementEvidence(Bounds(1, 2, 30, 40), Point(20, 30), true, true, null, true, true), 120, null)
             } else {
                 StepEvidence(null, 5000, "no element matched")
             }
@@ -429,7 +482,7 @@ class ListenersTest {
         assertThat(json.readTree(lines[0])).isEqualTo(
             json.readTree(
                 """{"stepIndex":0,"backendId":"maestro3","command":{"type":"tapOn"},"verdict":"PASS",""" +
-                    """"chosenElement":{"x":1,"y":2,"width":30,"height":40,"centerX":16,"centerY":22}}""",
+                    """"chosenElement":{"x":1,"y":2,"width":30,"height":40,"centerX":20,"centerY":30}}""",
             ),
         )
         assertThat(json.readTree(lines[1])).isEqualTo(
