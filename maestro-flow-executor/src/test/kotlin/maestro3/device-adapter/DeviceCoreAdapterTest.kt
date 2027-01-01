@@ -7,10 +7,19 @@ import dev.mobile.devicecore.prototype.api.Actionability
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.Crash
 import dev.mobile.devicecore.prototype.api.EvidenceSource
+import dev.mobile.devicecore.prototype.api.FoundVia
 import dev.mobile.devicecore.prototype.api.Outcome
 import dev.mobile.devicecore.prototype.api.Rect
+import dev.mobile.devicecore.prototype.api.Resolution
+import dev.mobile.devicecore.prototype.api.ResolvedChannel
+import dev.mobile.devicecore.prototype.api.SearchedSurface
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
+import dev.mobile.devicecore.prototype.api.SelectorWithState
 import dev.mobile.devicecore.prototype.api.Signal
+import dev.mobile.devicecore.prototype.api.Sourced
+import dev.mobile.devicecore.prototype.api.State
+import dev.mobile.devicecore.prototype.api.StateEvidence
+import dev.mobile.devicecore.prototype.api.StateOutcome
 import dev.mobile.devicecore.prototype.api.absent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -230,6 +239,91 @@ class DeviceCoreAdapterTest {
         assertThat(reasons[0]).isNotEqualTo(reasons[1])
     }
 
+    @Test
+    fun `a failed assertion's evidence names the selector that nothing matched`() {
+        val element = element(id = "save", timeoutMs = 9000)
+        device.waitAnswers = { asked ->
+            val nothingMatched = Resolution.Absent(SearchedSurface.WHOLE_SCREEN, SelectorEvidence(asked.selector, matched = 0))
+            lastLook(asked, timedOut(asked), nothingMatched, waitedMs = 9000)
+        }
+
+        val performed = perform(AssertVisibleStep(element))
+
+        assertThat(performed.outcome).isInstanceOf(StepOutcome.Failed::class.java)
+        assertThat(performed.evidence?.element).isNull()
+        assertThat(performed.evidence?.waitedMs).isEqualTo(9000)
+        assertThat(performed.evidence?.notFoundReason).contains(element.selector.toString())
+    }
+
+    @Test
+    fun `a failed absence check's evidence carries the element that was still there`() {
+        device.waitAnswers = { asked ->
+            lastLook(asked, timedOut(asked), Resolution.Resolved(ResolvedChannel.TEXT), box = BOX, waitedMs = 3000)
+        }
+
+        val performed = perform(AssertNotVisibleStep(selector(text = "A").absent(3000)))
+
+        assertThat(performed.outcome).isInstanceOf(StepOutcome.Failed::class.java)
+        assertThat(performed.evidence).isEqualTo(StepEvidence(SEEN, waitedMs = 3000, notFoundReason = null))
+    }
+
+    @Test
+    fun `a passed assertion's evidence carries what device-core measured`() {
+        device.waitAnswers = { asked ->
+            lastLook(asked, REACHED, Resolution.Resolved(ResolvedChannel.TEXT), box = BOX, waitedMs = 120)
+        }
+
+        val performed = perform(AssertVisibleStep(element(text = "A")))
+
+        assertThat(performed.outcome).isEqualTo(StepOutcome.Passed)
+        assertThat(performed.evidence).isEqualTo(StepEvidence(SEEN, waitedMs = 120, notFoundReason = null))
+    }
+
+    @Test
+    fun `a passed absence check's evidence says that nothing matched`() {
+        val gone = selector(id = "spinner").absent(2000)
+        device.waitAnswers = { asked ->
+            val nothingMatched = Resolution.Absent(SearchedSurface.WHOLE_SCREEN, SelectorEvidence(asked.selector, matched = 0))
+            lastLook(asked, REACHED, nothingMatched, waitedMs = 40)
+        }
+
+        val performed = perform(AssertNotVisibleStep(gone))
+
+        assertThat(performed.outcome).isEqualTo(StepOutcome.Passed)
+        assertThat(performed.evidence?.element).isNull()
+        assertThat(performed.evidence?.waitedMs).isEqualTo(40)
+        assertThat(performed.evidence?.notFoundReason).contains(gone.selector.toString())
+    }
+
+    @Test
+    fun `a failed assertion that matched several elements says how many`() {
+        device.waitAnswers = { asked -> lastLook(asked, timedOut(asked), Resolution.Ambiguous(count = 3), waitedMs = 5000) }
+
+        val performed = perform(AssertVisibleStep(element(text = "A")))
+
+        assertThat(performed.evidence?.element).isNull()
+        assertThat(performed.evidence?.notFoundReason).contains("3")
+    }
+
+    /**
+     * Two looks device-core reports no place for: a screen it could not read, and an element it found and gave
+     * no bounds for. The evidence's element has to have bounds, so neither has one.
+     */
+    @Test
+    fun `a wait that gives no bounds carries how long it waited and no element`() {
+        device.waitAnswers = { asked ->
+            val unread = "the screen could not be read"
+            lastLook(asked, StateOutcome.Unavailable(unread), Resolution.Unavailable(unread), waitedMs = 5000)
+        }
+        val unreadable = perform(AssertVisibleStep(element(text = "A")))
+
+        device.waitAnswers = { asked -> lastLook(asked, REACHED, Resolution.Resolved(ResolvedChannel.TEXT), waitedMs = 7) }
+        val noBounds = perform(AssertVisibleStep(element(text = "A")))
+
+        assertThat(unreadable.evidence).isEqualTo(StepEvidence(element = null, waitedMs = 5000, notFoundReason = null))
+        assertThat(noBounds.evidence).isEqualTo(StepEvidence(element = null, waitedMs = 7, notFoundReason = null))
+    }
+
     /** An adapter that gave no evidence at all would pass this, so a tap on an element is first seen to give some. */
     @Test
     fun `a step with no element gives no evidence`() {
@@ -256,6 +350,26 @@ class DeviceCoreAdapterTest {
 
     private fun perform(step: DeviceStep): Performed = runBlocking { adapter.perform(step) }
 
+    /**
+     * What a wait answers when it ended as [outcome] and its last look saw [saw]. With a [box], the element is
+     * there and its flags are [FLAGS]; with none, device-core measured nothing of it.
+     */
+    private fun lastLook(
+        asked: SelectorWithState<State>,
+        outcome: StateOutcome,
+        saw: Resolution,
+        box: Rect? = null,
+        waitedMs: Long,
+    ): StateEvidence {
+        val nothingMeasured = RecordingDevice.reached(asked.toString())
+        val seen = nothingMeasured.seen.copy(resolution = saw)
+        val measured = seen.copy(actionability = FLAGS, bounds = Sourced(box, EvidenceSource.MEASURED))
+        return StateEvidence(outcome, if (box == null) seen else measured, waitedMs)
+    }
+
+    private fun timedOut(asked: SelectorWithState<State>): StateOutcome =
+        StateOutcome.TimedOut(AbsentVia.CAP_WHILE_QUIET, capMs = asked.withinMs)
+
     private fun crashOf(app: AppId): Crash = object : Crash {
         override val appId = app
 
@@ -264,5 +378,28 @@ class DeviceCoreAdapterTest {
 
     private companion object {
         const val REPORT = "the platform's report of the crash"
+
+        val REACHED = StateOutcome.Reached(FoundVia.IMMEDIATE)
+        val BOX = Rect(x = 10, y = 20, width = 100, height = 40)
+
+        /** What device-core read of an element: one flag it could not measure, one it inferred, one that is false. */
+        val FLAGS = Actionability(
+            attached = Signal(true, EvidenceSource.MEASURED),
+            visible = Signal(true, EvidenceSource.MEASURED),
+            enabled = Signal(false, EvidenceSource.UNAVAILABLE),
+            hittable = Signal(true, EvidenceSource.INFERRED),
+            stable = Signal(false, EvidenceSource.MEASURED),
+        )
+
+        /** [BOX] and [FLAGS] as a wait's evidence gives them. A wait taps nothing, so there is no tap point. */
+        val SEEN = ElementEvidence(
+            bounds = Bounds(x = 10, y = 20, width = 100, height = 40),
+            tapPoint = null,
+            attached = true,
+            visible = true,
+            enabled = null,
+            hittable = true,
+            stable = false,
+        )
     }
 }

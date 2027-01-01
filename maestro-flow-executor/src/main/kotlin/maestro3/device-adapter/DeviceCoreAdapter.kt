@@ -92,7 +92,7 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
 
     /** Waits in device-core for [element] to be in its state. There is no waiting here. */
     private suspend fun waited(element: SelectorWithState<State>): Performed =
-        Performed(outcomeOf(device.screen.waitFor(element), waitedFor = element.state))
+        device.screen.waitFor(element).let { Performed(outcomeOf(it, waitedFor = element.state), stepEvidence(it)) }
 
     private companion object {
         /** How long the crash check waits for the platform to write its report. */

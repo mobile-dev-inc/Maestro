@@ -1,10 +1,14 @@
 package maestro.flowexecutor.maestro3.deviceadapter
 
 import dev.mobile.devicecore.prototype.api.ActionEvidence
+import dev.mobile.devicecore.prototype.api.Actionability
 import dev.mobile.devicecore.prototype.api.EvidenceSource
 import dev.mobile.devicecore.prototype.api.Outcome
+import dev.mobile.devicecore.prototype.api.Rect
+import dev.mobile.devicecore.prototype.api.Resolution
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
 import dev.mobile.devicecore.prototype.api.Signal
+import dev.mobile.devicecore.prototype.api.StateEvidence
 import maestro.flowexecutor.maestro3.interpreter.Bounds
 import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
 import maestro.flowexecutor.maestro3.interpreter.Point
@@ -14,21 +18,39 @@ import maestro.flowexecutor.maestro3.interpreter.StepEvidence
 internal fun stepEvidence(action: ActionEvidence): StepEvidence =
     StepEvidence(
         element = action.actedOn?.let { box ->
-            ElementEvidence(
-                bounds = Bounds(x = box.x, y = box.y, width = box.width, height = box.height),
-                tapPoint = action.injectPoint?.let { Point(x = it.x, y = it.y) },
-                attached = action.actionability.attached.measured(),
-                visible = action.actionability.visible.measured(),
-                enabled = action.actionability.enabled.measured(),
-                hittable = action.actionability.hittable.measured(),
-                stable = action.actionability.stable.measured(),
-            )
+            elementEvidence(box, tapPoint = action.injectPoint?.let { Point(x = it.x, y = it.y) }, action.actionability)
         },
         waitedMs = action.waitedMs,
         notFoundReason = when (val outcome = action.outcome) {
             is Outcome.Absent -> notFoundReason(outcome.selector)
             is Outcome.Acted, is Outcome.Blocked, is Outcome.Unavailable -> null
         },
+    )
+
+/**
+ * What a wait's last look saw, from what device-core reports of the wait. The element is there when device-core
+ * gives its bounds, whether the wait was for it to be there or to be gone. A wait taps nothing.
+ */
+internal fun stepEvidence(state: StateEvidence): StepEvidence =
+    StepEvidence(
+        element = state.seen.bounds.value?.let { box -> elementEvidence(box, tapPoint = null, state.seen.actionability) },
+        waitedMs = state.waitedMs,
+        notFoundReason = when (val lastLook = state.seen.resolution) {
+            is Resolution.Absent -> notFoundReason(lastLook.selector)
+            is Resolution.Ambiguous -> "${lastLook.count} elements matched, and the selector has to name one"
+            is Resolution.Resolved, is Resolution.Unavailable -> null
+        },
+    )
+
+private fun elementEvidence(box: Rect, tapPoint: Point?, flags: Actionability): ElementEvidence =
+    ElementEvidence(
+        bounds = Bounds(x = box.x, y = box.y, width = box.width, height = box.height),
+        tapPoint = tapPoint,
+        attached = flags.attached.measured(),
+        visible = flags.visible.measured(),
+        enabled = flags.enabled.measured(),
+        hittable = flags.hittable.measured(),
+        stable = flags.stable.measured(),
     )
 
 /** The flag's value, or null when device-core could not measure it. */
