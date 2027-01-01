@@ -2,9 +2,9 @@ package maestro.flowexecutor.maestro3.deviceadapter
 
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.Device
+import dev.mobile.devicecore.prototype.api.SelectorWithState
+import dev.mobile.devicecore.prototype.api.State
 import maestro.flowexecutor.contract.AppCrashed
-import maestro.flowexecutor.contract.FailureCodes
-import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
@@ -23,7 +23,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * The device port over a device-core device. It is the only code that calls device-core: it maps each step onto
  * device-core and what device-core answers onto a step outcome.
  *
- * Not built yet: a wait fails as "not built", nothing is captured and no crash is reported.
+ * Not built yet: what device-core throws is not made a failure, nothing is captured and no crash is reported.
  *
  * @param device the connected device.
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
@@ -40,7 +40,8 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
                 Performed(StepOutcome.Passed)
             }
             is TakeScreenshotStep -> Performed(StepOutcome.Passed, screenshot = device.screen.screenshot().bytes)
-            is AssertVisibleStep, is AssertNotVisibleStep -> NOT_BUILT
+            is AssertVisibleStep -> waited(step.element)
+            is AssertNotVisibleStep -> waited(step.element)
         }
 
     override suspend fun captureScreen(): ScreenCapture = ScreenCapture(screenshotPng = null, hierarchyJson = null)
@@ -50,7 +51,7 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
 
     override suspend fun stopOpen() = Unit
 
-    private companion object {
-        val NOT_BUILT = Performed(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "not built")))
-    }
+    /** Waits in device-core for [element] to be in its state. There is no waiting here. */
+    private suspend fun waited(element: SelectorWithState<State>): Performed =
+        Performed(outcomeOf(device.screen.waitFor(element), waitedFor = element.state))
 }
