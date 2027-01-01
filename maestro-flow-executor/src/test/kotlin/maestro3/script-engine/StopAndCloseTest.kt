@@ -103,6 +103,35 @@ class StopAndCloseTest {
         }
     }
 
+    /**
+     * The script is inside the read function, which ignores an interrupt until the case lets it go: nothing the
+     * engine can do ends it. The stop gives up after its limit, and the evaluation ends as stopped once the read
+     * function returns.
+     */
+    @Test
+    fun `a stop does not wait without limit for a script it cannot end`() {
+        val letGo = CountDownLatch(1)
+        val scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
+            started.countDown()
+            while (runCatching { letGo.await() }.isFailure) Unit
+            null
+        }
+        try {
+            val outcome = onAnotherThread { scripts.evaluate(UPLOAD, scope()) }
+            awaitStarted()
+
+            val stop = onAnotherThread { scripts.stop() }
+
+            assertWithMessage("stop returned").that(ends(stop)).isTrue()
+            assertThat(outcome.isDone).isFalse()
+            letGo.countDown()
+            assertStopped(outcome)
+        } finally {
+            letGo.countDown()
+            onAnotherThread { scripts.close() }
+        }
+    }
+
     /** The evaluation ended, as a script that failed and gave no value. */
     private fun assertStopped(outcome: CompletableFuture<ScriptOutcome>) {
         assertWithMessage("the evaluation ended").that(ends(outcome)).isTrue()
