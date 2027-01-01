@@ -75,8 +75,6 @@ internal class FlowExecution(
      * The ports of this execution: the device, the script engine, reading a script's uploads through the
      * workspace's files, the clock, and the artifact writer over the output directory.
      *
-     * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
-     * listed and announced whenever there is a manifest, also for a flow that does not load.
      */
     val ports: ExecutionPorts by lazy {
         val workspaceFiles = WorkspaceFiles(flowFile.workspaceRoot)
@@ -95,13 +93,7 @@ internal class FlowExecution(
      * finishing the artifacts did not get that far, whatever the ports it is handed have over the writer.
      */
     private val writer: ArtifactWriter by lazy {
-        ArtifactWriter(options.outputDir) { stepId, kind, relativePath ->
-            events.artifactWritten(stepId, kind, relativePath)
-        }.also { writer ->
-            writer.beforeManifest {
-                writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
-            }
-        }
+        ArtifactWriter(options.outputDir) { stepId, kind, relativePath -> events.artifactWritten(stepId, kind, relativePath) }
     }
 
     /**
@@ -123,13 +115,26 @@ internal class FlowExecution(
      * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
      * Called where there is no job, the execution is one nobody can cancel.
      *
+     * The executor's own listener hears every event before any listener of the caller's does: evidence capture,
+     * which asks the device of [ports] and writes to their artifact sink.
+     *
+     * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
+     * listed and announced whenever there is a manifest, also for a flow that does not load. The screenshot of
+     * the screen as the flow left it comes just before it.
+     *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
      * and it is cut off at its cap.
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         log = ExecutionLog(ports.clock)
-        events = Events(flowFile.id, shippedListeners(ports, caps) + listeners, ports.clock, log::line)
+        val evidence =
+            EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs)
+        events = Events(flowFile.id, listOf(evidence) + listeners, ports.clock, log::line)
+        writer.beforeManifest { evidence.captureAtTheEnd() }
+        writer.beforeManifest {
+            writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
+        }
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
@@ -142,16 +147,6 @@ internal class FlowExecution(
         if (cancelled) job?.ensureActive()
         return result
     }
-
-    /**
-     * The listeners the executor ships, which hear every event before any listener of the caller's does.
-     *
-     * @param ports the ports the execution goes through: evidence capture asks their device and writes to their
-     * artifact sink.
-     * @param caps how long one capture of the screen may take.
-     */
-    private fun shippedListeners(ports: ExecutionPorts, caps: Caps): List<FlowListener> =
-        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs))
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
     private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =

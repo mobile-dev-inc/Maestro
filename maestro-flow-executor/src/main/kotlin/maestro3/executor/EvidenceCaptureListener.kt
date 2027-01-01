@@ -62,6 +62,15 @@ internal class EvidenceCaptureListener(
         if (wentWrong) captured()?.let { keep(it, event.stepId, stepName(event.stepId)) }
     }
 
+    /**
+     * Keeps a screenshot of the screen as the flow left it, when the caller asked for one of every step. Whoever
+     * ends the execution calls it, once, before the manifest is written: no event comes between the last step
+     * and `FlowFinished`, which is too late for a file.
+     */
+    suspend fun captureAtTheEnd() {
+        if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
+    }
+
     /** What is on screen now, or null when the device was still being asked at the cap. */
     private suspend fun captured(): ScreenCapture? = withTimeoutOrNull(capMs) { capture() }
 
@@ -79,7 +88,8 @@ internal class EvidenceCaptureListener(
         artifacts.write(stepId, ArtifactKind.SCREEN_HIERARCHY, ArtifactFormat.JSON, name, hierarchy.toByteArray())
     }
 
-    private suspend fun keepScreenshot(png: ByteArray, stepId: Int, name: String) {
+    /** @param stepId the step the screenshot belongs to, or null when it is the one at the end of the flow. */
+    private suspend fun keepScreenshot(png: ByteArray, stepId: Int?, name: String) {
         artifacts.write(stepId, ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, name, png)
     }
 
@@ -88,6 +98,9 @@ internal class EvidenceCaptureListener(
 
     private companion object {
         const val STEP_DIGITS = 3
+
+        /** The name of the screenshot of the screen as the flow left it. */
+        const val AT_THE_END = "final"
 
         /** The one command that never touches the device, so the screen says nothing about how it ended. */
         const val RUN_SCRIPT = "runScript"
