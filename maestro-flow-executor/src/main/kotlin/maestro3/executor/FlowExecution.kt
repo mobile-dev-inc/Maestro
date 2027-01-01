@@ -143,6 +143,7 @@ internal class FlowExecution(
      */
     private fun refusedOption(): InternalError? = when {
         options.recordScreen -> optionNotBuilt("recordScreen")
+        options.captureDeviceLogs -> optionNotBuilt("captureDeviceLogs")
         else -> null
     }
 
