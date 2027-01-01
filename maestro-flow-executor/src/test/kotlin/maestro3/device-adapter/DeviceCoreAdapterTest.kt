@@ -20,6 +20,7 @@ import dev.mobile.devicecore.prototype.api.ScreenElement
 import dev.mobile.devicecore.prototype.api.ScreenRead
 import dev.mobile.devicecore.prototype.api.Screenshot
 import dev.mobile.devicecore.prototype.api.SearchedSurface
+import dev.mobile.devicecore.prototype.api.Selector
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
 import dev.mobile.devicecore.prototype.api.SelectorWithState
 import dev.mobile.devicecore.prototype.api.Signal
@@ -551,6 +552,30 @@ class DeviceCoreAdapterTest {
         assertThat(reasons[0]).isNotEqualTo(reasons[2])
     }
 
+    /**
+     * A selector of two keys, of which two elements show the text and none has the id. device-core reports the
+     * selector as a tree and says which part ran out: the deepest one that matched nothing. The reason names
+     * that part and not the whole selector, so it says which key to look at.
+     */
+    @Test
+    fun `the reason names the deepest part of the selector that matched nothing`() {
+        device.tapAnswers = { element ->
+            val keys = (element.selector as Selector.All).parts
+            val searched = SelectorEvidence(
+                element.selector,
+                matched = 0,
+                parts = listOf(SelectorEvidence(keys[0], matched = 2), SelectorEvidence(keys[1], matched = 0)),
+            )
+            val absent = Outcome.Absent(AbsentVia.CAP_WHILE_QUIET, capMs = element.withinMs, selector = searched)
+            RecordingDevice.acted(element.toString()).copy(outcome = absent)
+        }
+
+        val reason = perform(TapOnStep(element(text = "Cancel", id = "save"))).evidence?.notFoundReason
+
+        assertThat(reason).contains("save")
+        assertThat(reason).doesNotContain("Cancel")
+    }
+
     @Test
     fun `a failed assertion's evidence names the selector that nothing matched`() {
         val element = element(id = "save", timeoutMs = 9000)
@@ -564,7 +589,7 @@ class DeviceCoreAdapterTest {
         assertThat(performed.outcome).isInstanceOf(StepOutcome.Failed::class.java)
         assertThat(performed.evidence?.element).isNull()
         assertThat(performed.evidence?.waitedMs).isEqualTo(9000)
-        assertThat(performed.evidence?.notFoundReason).contains(element.selector.toString())
+        assertThat(performed.evidence?.notFoundReason).contains("save")
     }
 
     @Test
@@ -604,7 +629,7 @@ class DeviceCoreAdapterTest {
         assertThat(performed.outcome).isEqualTo(StepOutcome.Passed)
         assertThat(performed.evidence?.element).isNull()
         assertThat(performed.evidence?.waitedMs).isEqualTo(40)
-        assertThat(performed.evidence?.notFoundReason).contains(gone.selector.toString())
+        assertThat(performed.evidence?.notFoundReason).contains("spinner")
     }
 
     @Test
