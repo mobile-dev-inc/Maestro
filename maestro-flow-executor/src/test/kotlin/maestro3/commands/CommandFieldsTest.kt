@@ -50,6 +50,19 @@ class CommandFieldsTest {
         assertThat(everyDeclared).containsAtLeastElementsIn(mapsOfExprs)
     }
 
+    /**
+     * Evidence capture keeps no screen for a step of a command that never touches the device. A command that is
+     * added is in neither list until someone says which it is, and this case fails until then.
+     */
+    @Test
+    fun `every command is said to touch the device or never to`() {
+        val onTheDevice = setOf("tapOn", "assertVisible", "inputText", "launchApp", "takeScreenshot", "runFlow", "repeat", "retry")
+
+        assertThat(COMMANDS_OFF_THE_DEVICE).containsExactly("runScript")
+        assertThat(onTheDevice.intersect(COMMANDS_OFF_THE_DEVICE)).isEmpty()
+        assertThat(onTheDevice + COMMANDS_OFF_THE_DEVICE).containsExactlyElementsIn(CommandSpecs.all.map { it.name })
+    }
+
     /** The property each key with a value type fills, among [keys] and the keys written under them. */
     private fun typedFieldsOf(keys: KeySet): Set<String> =
         keys.keys.flatMap { key ->
