@@ -153,7 +153,7 @@ The second is a spike call that follows what 2.x's code does.
 | A flow whose steps all pass is `Passed`, with no failure | Design, Failures | StepsAndVerdictTest | `a flow of passing steps passes` |
 | A failed step fails the flow, and the commands after it do not execute | Design, Interpreter | StepsAndVerdictTest | `a failed step fails the flow and stops the commands after it` |
 | `FlowStarted` is the first event of a flow that loads, and `FlowFinished` is the last | Contract, Events and listeners | StepsAndVerdictTest | `FlowStarted is the first event and FlowFinished the last` |
-| `FlowStarted` carries the flow's tags | Contract, Events and listeners | StepsAndVerdictTest | `FlowStarted carries the flow's tags` |
+| `FlowStarted` carries the name the flow's header gives, and the flow's tags | Contract, Events and listeners | StepsAndVerdictTest | `FlowStarted carries the flow's name and tags` |
 | Every event carries the flow id | Contract, Events and listeners | StepsAndVerdictTest | `every event carries the flow id` |
 | `StepStarted` carries the command's id, name, file and line, so a listener does not need `readFlow` | Contract, Events and listeners | StepsAndVerdictTest | `a step carries its command's id, file and line` |
 | An element a command acts on waits up to 5000 ms, and for the element to be stable, unless the flow says otherwise | Syntax doc, Elements and points | StepsAndVerdictTest | `an element waits up to 5000 ms and for stability by default` |
@@ -190,6 +190,7 @@ The second is a spike call that follows what 2.x's code does.
 | A `launchApp` that names no app launches the flow's app | Design, Evaluator | LaunchAppTest | `launchApp with no app launches the flow's app` |
 | `launchApp` can name another app | Syntax doc, launchApp, clearState, clearKeychain, setPermissions | LaunchAppTest | `launchApp can name another app` |
 | Unsaved text that names no app takes it from the execution's options. The text is a bare list of commands, with no header and no `---` line | Design, Header and env | LaunchAppTest | `a flow that names no app takes it from the options` |
+| The app in the options is for a flow that names none: a flow's own `appId` wins over it | Contract, execute | LaunchAppTest | `the flow's own app wins over the one in the options` |
 | A flow with no app in the text or the options is `FlowInvalid`, before any step. `FlowStarted` does not fire, as for a flow that does not load; `FlowFinished` does | Design, Header and env | LaunchAppTest | `a flow with no app anywhere fails before the first step` |
 | An `appId` that evaluates to blank is `FlowInvalid`: a result, a manifest and `FlowFinished`, not a throw. `FlowStarted` does not fire, as for a flow that does not load | Spike call: a blank app id is `FlowInvalid`, and an app id that cannot be evaluated is treated like a flow that does not load | LaunchAppTest | `a blank app id is the flow's mistake, not a crash of the executor` |
 | A launch that fails is an `ExpectationFailed`, which `optional` absorbs | 2.x, decided on purpose: a launch that fails, such as a wrong app id, is the flow's failure and not infrastructure | LaunchAppTest | `a failed launch is an expectation failure that optional absorbs` |

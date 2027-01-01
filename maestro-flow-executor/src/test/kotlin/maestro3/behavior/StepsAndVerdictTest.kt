@@ -92,9 +92,10 @@ class StepsAndVerdictTest {
     }
 
     @Test
-    fun `FlowStarted carries the flow's tags`() {
+    fun `FlowStarted carries the flow's name and tags`() {
         val flow = """
             appId: com.example
+            name: Log in
             tags:
               - smoke
               - login
@@ -104,6 +105,7 @@ class StepsAndVerdictTest {
 
         val execution = execute(flow, FakeDevice())
 
+        assertThat(execution.events.filterIsInstance<FlowStarted>().map { it.name }).containsExactly("Log in")
         assertThat(execution.events.filterIsInstance<FlowStarted>().map { it.tags })
             .isEqualTo(listOf(listOf("smoke", "login")))
     }

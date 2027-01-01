@@ -61,6 +61,22 @@ class LaunchAppTest {
         assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.opt")))
     }
 
+    /** The option is for a flow that names no app. It does not replace the app of a flow that names one. */
+    @Test
+    fun `the flow's own app wins over the one in the options`() {
+        val flow = """
+            appId: com.example
+            ---
+            - launchApp
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, options = { it.copy(appId = "com.opt") })
+
+        assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.example")))
+        assertThat(execution.events.filterIsInstance<FlowStarted>().map { it.appId }).containsExactly("com.example")
+    }
+
     @Test
     fun `a flow with no app anywhere fails before the first step`() {
         val unsaved = """
