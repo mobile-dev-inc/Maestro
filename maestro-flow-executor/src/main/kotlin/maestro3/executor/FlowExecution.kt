@@ -32,6 +32,7 @@ import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
 import maestro.flowexecutor.maestro3.loader.WorkspaceFiles
 import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
+import maestro.flowexecutor.maestro3.scriptengine.proxyProblem
 import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
 import maestro.utils.artifacts.ArtifactManifest
@@ -102,6 +103,7 @@ internal class FlowExecution(
     /**
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
+     * An option that cannot be used ends the execution before that, with the flow not loaded.
      *
      * Nothing is thrown from here but the caller's own cancel: a throw where no step is open is the execution's
      * failure, an `InternalError`, and the rest of the ending follows it.
@@ -129,24 +131,28 @@ internal class FlowExecution(
         return result
     }
 
+    /** The failure the execution ended with, if any: an option that cannot be used, and else what the flow came to. */
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? = refusedOption() ?: loadedAndExecuted(ports, caps, job)
+
+    /**
+     * What is wrong with the options the caller gave, or null when the flow can be executed with them: an option
+     * that is not built, or a proxy for script HTTP that cannot be used. It is the caller's mistake and not the
+     * flow's, so it is asked before the flow is loaded: nothing of the flow is read, no `FlowStarted` is sent
+     * and nothing is asked of the device.
+     */
+    private fun refusedOption(): InternalError? = when {
+        options.recordScreen -> optionNotBuilt("recordScreen")
+        options.captureDeviceLogs -> optionNotBuilt("captureDeviceLogs")
+        else -> proxyProblem(options.scriptHttpProxy)?.let { problem ->
+            InternalError(Maestro3FailureCodes.SCRIPT_PROXY_UNUSABLE, "The option `scriptHttpProxy` cannot be used: $problem")
+        }
+    }
+
     /**
      * The flow, loaded and executed through [ports], and the failure it ended with, if any.
      *
      * @param job the job of the execution: the caller has cancelled when it is cancelled.
      */
-    private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job): Failure? = refusedOption() ?: loadedAndExecuted(ports, caps, job)
-
-    /**
-     * What is wrong with the options the caller gave, or null when the flow can be executed with them. It is the
-     * caller's mistake and not the flow's, so it is asked before the flow is loaded: nothing of the flow is
-     * read, no `FlowStarted` is sent and nothing is asked of the device.
-     */
-    private fun refusedOption(): InternalError? = when {
-        options.recordScreen -> optionNotBuilt("recordScreen")
-        options.captureDeviceLogs -> optionNotBuilt("captureDeviceLogs")
-        else -> null
-    }
-
     private suspend fun loadedAndExecuted(ports: ExecutionPorts, caps: Caps, job: Job): Failure? =
         when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
