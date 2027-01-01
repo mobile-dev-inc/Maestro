@@ -1529,6 +1529,21 @@ class LoadTest {
         assertThat(theOnly(load(timeout("\"}"))).code).isEqualTo(VALUE_INVALID)
     }
 
+    /**
+     * A script is read as a program, as the engine evaluates it, so a `{` that starts one opens a block and not
+     * an object. In brackets the same object is a value.
+     */
+    @Test
+    fun `an object literal written bare at the start of a script is a load diagnostic that names the script`() {
+        val timeout = { script: String -> "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${$script}'}" }
+
+        val problem = theOnly(load(timeout(" {a: 1}.a ")))
+
+        assertThat(problem.line).isEqualTo(3)
+        assertSays(problem.message, "{a: 1}.a")
+        assertThat(load(timeout(" ({a: 1}).a "))).isEmpty()
+    }
+
     @Test
     fun `a value with 50,000 scripts in it loads`() {
         val scripts = "\${A}".repeat(50_000)
