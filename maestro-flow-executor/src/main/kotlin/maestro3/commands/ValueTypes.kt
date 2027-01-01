@@ -149,18 +149,20 @@ internal class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of
 }
 
 /**
- * The message for a value that does not fit its field. For a literal: "`timeout` takes a number". For a
- * script: "`timeout` takes a number, and ${TIMEOUT} gave nothing".
+ * The message for a value that does not fit its field, for a literal and for a script's result alike. For a
+ * literal: "`timeout` takes a number: it is less than 0". For a script: "`timeout` takes a number, and
+ * ${TIMEOUT} gave nothing: it is not a number".
  *
  * @param key the key as written in the flow.
  * @param type what the key takes.
  * @param script the text between the braces, or null for a literal.
  * @param gave what was given.
+ * @param refused what [type] said of it, or null to leave the reason out.
  */
-@Suppress("UnusedParameter") // Not built yet: the reason is not in the message.
 internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue, refused: Parsed.Bad? = null): String {
     val takes = "`$key` takes ${type.takes}"
-    return if (script == null) takes else "$takes, and \${$script} gave ${kind(gave)}"
+    val given = if (script == null) takes else "$takes, and \${$script} gave ${kind(gave)}"
+    return if (refused == null) given else "$given: ${refused.message}"
 }
 
 /** The kind of [value], in words. A script that gave `undefined` or `null` gave nothing. */
