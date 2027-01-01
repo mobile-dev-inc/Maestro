@@ -164,16 +164,34 @@ private fun inside(node: Node): List<Node> = when (node) {
 private class Unreadable(val node: Node, val why: String)
 
 /**
- * The first node in [node] that a flow cannot be read from: an anchor that contains itself, a key written twice in
- * one map, or a key that is not one value.
+ * The first node in [node] that a flow cannot be read from: an anchor that contains itself, a tag that cannot be
+ * honoured, a key written twice in one map, or a key that is not one value.
  */
 private fun unreadable(node: Node): Unreadable? = when {
     node.isRecursive -> Unreadable(node, "an anchor cannot contain itself")
+    !honoured(node) -> Unreadable(node, notHonoured(node))
     node is MappingNode -> writtenTwice(node) ?: node.value.firstNotNullOfOrNull { entry ->
-        if (entry.keyNode is ScalarNode) unreadable(entry.valueNode) else Unreadable(entry.keyNode, "a key has to be one value")
+        if (entry.keyNode is ScalarNode) unreadable(entry.keyNode) ?: unreadable(entry.valueNode) else Unreadable(entry.keyNode, "a key has to be one value")
     }
     node is SequenceNode -> node.value.firstNotNullOfOrNull(::unreadable)
     else -> null
+}
+
+/** Whether [node]'s tag is one a flow is read from, and for one value, whether the value is what the tag says. */
+private fun honoured(node: Node): Boolean = when (node) {
+    is ScalarNode -> scalar(node) != null
+    is SequenceNode -> node.tag == Tag.SEQ
+    is MappingNode -> node.tag == Tag.MAP
+    else -> false
+}
+
+private fun notHonoured(node: Node): String {
+    val tag = node.tag.value.replace(YAML_TAGS, "!!")
+    return if (node is ScalarNode && node.tag in VALUE_TAGS) {
+        "`${node.value}` is not what its tag `$tag` says it is"
+    } else {
+        "a flow cannot use the tag `$tag`"
+    }
 }
 
 /** The second of two keys of [map] that are written the same, or null when every key is written once. */
@@ -199,18 +217,30 @@ private fun positioned(node: Node, file: Path): Positioned {
     }
 }
 
-private fun value(node: ScalarNode, file: Path): PositionedValue =
-    PositionedValue(scalar(node), node.value, location(node.startMark.orElse(null), file), endLine(node))
+private fun value(node: ScalarNode, file: Path): PositionedValue {
+    val scalar = scalar(node) ?: error("a YAML value whose tag cannot be honoured: ${node.tag}")
+    return PositionedValue(scalar, node.value, location(node.startMark.orElse(null), file), endLine(node))
+}
 
 /**
- * The value of [node], by the type the library gave it. With its default settings that is YAML 1.2's JSON
- * schema: `true`, `false`, `null`, an empty value and a JSON number are typed, and everything else is text.
+ * The value of [node], by its tag. With the library's default settings a value with no tag written gets one
+ * by YAML 1.2's JSON schema: `true`, `false`, `null`, an empty value and a JSON number are typed, and
+ * everything else is text. A tag the flow writes itself is honoured when the value is what the tag says.
+ *
+ * The library gives a value written `${NAME}`, with no quotes, a tag of its own. Nothing here acts on it: the
+ * value is text, and a script like any other.
+ *
+ * Null for a tag that is not one of these, and for a value that is not what its tag says, such as
+ * `!!bool yes`. The one exception is `.inf`, `-.inf` and `.nan`: the library types them as numbers with no tag
+ * written, and here they are text.
  */
-private fun scalar(node: ScalarNode): ScriptValue = when (node.tag) {
-    Tag.NULL -> ScriptValue.Null
-    Tag.BOOL -> ScriptValue.Bool(node.value.toBoolean())
-    Tag.INT, Tag.FLOAT -> node.value.toDoubleOrNull()?.let { ScriptValue.Number(it) } ?: ScriptValue.Text(node.value)
-    else -> ScriptValue.Text(node.value)
+private fun scalar(node: ScalarNode): ScriptValue? = when (node.tag) {
+    Tag.STR, Tag.ENV_TAG -> ScriptValue.Text(node.value)
+    Tag.NULL -> ScriptValue.Null.takeIf { node.value in NULLS }
+    Tag.BOOL -> BOOLEANS[node.value]?.let { ScriptValue.Bool(it) }
+    Tag.INT, Tag.FLOAT ->
+        node.value.toDoubleOrNull()?.let { ScriptValue.Number(it) } ?: ScriptValue.Text(node.value).takeIf { node.value in NOT_FINITE }
+    else -> null
 }
 
 /**
@@ -243,3 +273,14 @@ private const val MOST_VALUES = 200_000L
 private const val TOO_DEEP = "the YAML is nested too deep: a flow file goes at most $MOST_NESTING lists and maps deep"
 private const val TOO_LARGE =
     "the YAML is too large: with every alias written out it stands for more than $MOST_VALUES values"
+
+/** The tags one value can have. */
+private val VALUE_TAGS = setOf(Tag.STR, Tag.ENV_TAG, Tag.NULL, Tag.BOOL, Tag.INT, Tag.FLOAT)
+private val NULLS = setOf("", "null", "~")
+private val BOOLEANS = mapOf("true" to true, "false" to false)
+
+/** What YAML 1.2 writes for a number that is not finite. */
+private val NOT_FINITE = setOf(".inf", "-.inf", ".nan")
+
+/** What a tag written `!!name` is in full. */
+private const val YAML_TAGS = "tag:yaml.org,2002:"
