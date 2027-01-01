@@ -87,7 +87,8 @@ internal class ScriptHttp(proxy: URI?) {
             .readTimeout(TIMEOUT)
             .writeTimeout(TIMEOUT)
             .callTimeout(TIMEOUT)
-            .apply { if (proxy != null) proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host, proxy.port))) }
+            // Set in both cases: with none set, the client asks the JVM's proxy selector, which reads system properties.
+            .proxy(proxy?.let { Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(it.host, it.port)) } ?: Proxy.NO_PROXY)
             .build()
     }
 
