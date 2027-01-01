@@ -210,6 +210,44 @@ class ListenersTest {
     }
 
     @Test
+    fun `a capture with a screenshot and no hierarchy keeps the screenshot`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = { ScreenCapture(PNG_1X1, null) }
+
+        val execution = execute(flow, device)
+
+        val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
+    }
+
+    @Test
+    fun `a capture with a hierarchy and no screenshot keeps the hierarchy`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = { ScreenCapture(null, "{}") }
+
+        val execution = execute(flow, device)
+
+        val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"))
+    }
+
+    @Test
     fun `a capture that hangs is cut off`() {
         val flow = """
             appId: com.example
@@ -319,6 +357,71 @@ class ListenersTest {
         ).inOrder()
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREEN_HIERARCHY })
             .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"))
+    }
+
+    /** The cancel lands between two steps, so no step ends as cancelled: only the execution knows. */
+    @Test
+    fun `with screenshotEveryStep a cancelled flow gets no screenshot at the end`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancelAt = { it is StepFinished })
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" }).containsExactly("captureScreen", "perform").inOrder()
+        assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
+    }
+
+    @Test
+    fun `with screenshotEveryStep a flow that does not start asks nothing of the device`() {
+        val notLoading = """
+            appId: com.example
+            ---
+            - explode
+        """
+        val device = FakeDevice()
+
+        val execution = execute(notLoading, device, options = { it.copy(screenshotEveryStep = true) })
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.events.filterIsInstance<FlowStarted>()).isEmpty()
+        assertThat(device.calls).isEmpty()
+    }
+
+    /**
+     * After the step that found the device gone, the hook still executes: its step gets no screenshot from
+     * before, none for its own failure, which is not the device's, and there is none at the end.
+     */
+    @Test
+    fun `once the device is unavailable nothing more is captured`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: B
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(DeviceUnavailable(DEVICE_UNAVAILABLE, "the device is gone")),
+            TapOnStep(element(text = "B")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Failed, DEVICE_UNAVAILABLE),
+            StepSummary("""tapOn "B"""", Failed, ELEMENT_NOT_FOUND),
+        ).inOrder()
+        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
+            .containsExactly("captureScreen", "perform", "perform").inOrder()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000-before.png"))
     }
 
     @Test
