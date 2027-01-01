@@ -13,6 +13,7 @@ import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.CANCELLED
 import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FailureCodes.FLOW_INVALID
 import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowEvent
@@ -643,6 +644,72 @@ class ListenersTest {
             assertThat(either.manifest?.entries?.filter { it.kind == ArtifactKind.MAESTRO_LOG }?.map { it.relativePath })
                 .containsExactly("logs/maestro.log")
         }
+        assertThat(maestroLogOf(flow).filter { it.isNotBlank() }).isNotEmpty()
+        assertThat(maestroLogOf(notLoading).filter { it.isNotBlank() }).isNotEmpty()
+    }
+
+    /**
+     * The line has how many problems there are and where each is. What each problem says is in the result's
+     * diagnostics and not in the log: a problem's message can quote the flow, a script included.
+     */
+    @Test
+    fun `the Maestro log of a flow that does not load says so, with how many problems and where they are`() {
+        val notLoading = """
+            appId: com.example
+            ---
+            - explode
+            - tapOn: A
+            - implode
+        """
+
+        val log = maestroLogOf(notLoading)
+
+        val notLoaded = log.filter { it.contains("does not load", ignoreCase = true) }
+        assertThat(notLoaded).hasSize(1)
+        assertThat(notLoaded.single()).contains("2 problems")
+        assertThat(notLoaded.single()).contains("flow.yaml:3")
+        assertThat(notLoaded.single()).contains("flow.yaml:5")
+        assertThat(log.filter { it.contains("explode") || it.contains("implode") }).isEmpty()
+    }
+
+    /** The last line of every log, whatever came before it: a flow that passed, failed, did not load or was cancelled. */
+    @Test
+    fun `the Maestro log ends with how the execution ended, with the verdict and the failure's type and code`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val notLoading = """
+            appId: com.example
+            ---
+            - explode
+        """
+        val failing = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        val cancel = Cancel()
+        val cancelling = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val passed = maestroLogOf(flow).lastOrNull { it.isNotBlank() }.orEmpty()
+        val failed = maestroLogOf(flow, failing).lastOrNull { it.isNotBlank() }.orEmpty()
+        val notLoaded = maestroLogOf(notLoading).lastOrNull { it.isNotBlank() }.orEmpty()
+        val cancelled = maestroLogOf(flow, cancelling, cancel = cancel).lastOrNull { it.isNotBlank() }.orEmpty()
+
+        listOf(passed, failed, notLoaded, cancelled).forEach { assertThat(it).ignoringCase().contains("execution ended") }
+        assertThat(passed).contains("Passed")
+        assertThat(failed).contains("Failed")
+        assertThat(failed).contains("ExpectationFailed")
+        assertThat(failed).contains(ELEMENT_NOT_FOUND)
+        assertThat(failed).doesNotContain("no element matched")
+        assertThat(notLoaded).contains("Failed")
+        assertThat(notLoaded).contains("FlowInvalid")
+        assertThat(notLoaded).contains(FLOW_INVALID)
+        assertThat(cancelled).contains("Cancelled")
+        assertThat(cancelled).contains(CANCELLED)
     }
 
     /** "Always" is most use when the flow went wrong: the log is there after a failure and after a cancel. */
@@ -1032,10 +1099,11 @@ class ListenersTest {
         files: Map<String, String> = emptyMap(),
         env: Map<String, String> = emptyMap(),
         listeners: List<FlowListener> = emptyList(),
+        cancel: Cancel = Cancel(),
     ): List<String> {
         val reading = ReadingTheLog()
 
-        execute(flow, device, files, env, options = reading.options, listeners = listeners + reading)
+        execute(flow, device, files, env, options = reading.options, listeners = listeners + reading, cancel = cancel)
 
         return reading.lines
     }
