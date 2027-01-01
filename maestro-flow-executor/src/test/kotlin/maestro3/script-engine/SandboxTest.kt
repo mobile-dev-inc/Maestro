@@ -15,6 +15,8 @@ import org.junit.jupiter.api.Test
  * What a script cannot reach: files, Java classes, other scripts and modules, the process env and system
  * properties, and anything of a host object but the methods it is given.
  *
+ * Each case tries a way that works when the engine is not sandboxed, so it fails if the sandbox is taken away.
+ *
  * A case about something refused first shows, on the same engine, that a plain expression evaluates. An engine
  * that refused everything would otherwise pass it.
  */
@@ -36,22 +38,47 @@ class SandboxTest {
         }
     }
 
+    /**
+     * `import()` is how a script loads a module in this engine. `require` is not tried: GraalJS has no such
+     * function as the engine configures it, so a call to it would fail with no sandbox at all.
+     *
+     * An import ends after the script that asked for it has returned, so the script leaves what happened in
+     * `output` and the next script reads it. The promise that is not an import shows that such an ending is
+     * reached at all.
+     */
     @Test
-    fun `require fails`() = inAnEngineThatEvaluates { scripts ->
-        assertRefused(scripts, """require("fs")""")
+    fun `importing a module fails`() = inWorkspace(mapOf("module.mjs" to "output.loaded = true; export const name = 'a module'")) { root ->
+        inAnEngineThatEvaluates { scripts ->
+            val import = """
+                Promise.resolve().then(() => { output.promiseEnded = true })
+                import("${root.resolve("module.mjs")}").then((module) => { output.imported = module.name }, () => { output.refused = true })
+            """.trimIndent()
+
+            scripts.run(import, scope())
+
+            val left = scripts.evaluate("[output.promiseEnded, output.refused, output.imported, output.loaded]", scope())
+            val expected = listOf(ScriptValue.Bool(true), ScriptValue.Bool(true), ScriptValue.Undefined, ScriptValue.Undefined)
+            assertThat(left).isEqualTo(returned(ScriptValue.ListOf(expected)))
+        }
     }
 
+    /**
+     * The way to a file's text that is there when the engine may read files is an import of it: the file is not
+     * JavaScript, and the syntax error says what its line holds. `read` and `readbuffer` are not tried: GraalJS
+     * has no such functions as the engine configures it, so a call to either would fail with no sandbox at all.
+     */
     @Test
     fun `reading a file fails`() = inWorkspace(mapOf("secret.txt" to SECRET)) { root ->
         inAnEngineThatEvaluates { scripts ->
-            val file = root.resolve("secret.txt")
+            val import = """import("${root.resolve("secret.txt")}").then(() => { output.said = "imported" }, (error) => { output.said = String(error) })"""
 
-            val attempts = listOf("""read("$file")""", """readbuffer("$file")""").associateWith { scripts.evaluate(it, scope()) }
+            scripts.run(import, scope())
 
-            attempts.forEach { (script, outcome) ->
-                assertWithMessage(script).that(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
-                assertWithMessage(script).that(outcome.toString()).doesNotContain(SECRET)
-            }
+            val said = scripts.evaluate("output.said", scope())
+            assertThat(said).isInstanceOf(ScriptOutcome.Returned::class.java)
+            val text = (said as ScriptOutcome.Returned).value
+            assertThat(text).isInstanceOf(ScriptValue.Text::class.java)
+            assertThat((text as ScriptValue.Text).value).doesNotContain(SECRET)
         }
     }
 

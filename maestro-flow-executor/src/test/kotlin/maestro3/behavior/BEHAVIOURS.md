@@ -431,8 +431,8 @@ The second is a spike call that follows what 2.x's code does.
 | A proxy URI with an `https` scheme, a host and a port is accepted | Design, Scope and scripts | OptionsTest | `an https proxy is accepted` |
 | A script cannot look up a Java class | Design, Scope and scripts | SandboxTest | `Java type fails` |
 | A script cannot load another script | Design, Scope and scripts | SandboxTest | `load fails` |
-| A script cannot load a module | Design, Scope and scripts | SandboxTest | `require fails` |
-| A script cannot read a file. The case tries `read` and `readbuffer`, the two functions GraalJS has for it | Design, Scope and scripts | SandboxTest | `reading a file fails` |
+| A script cannot load a module: an `import()` of a file in the workspace is refused and the module is not evaluated. `import()` is the way that works when the engine may read files. `require` is not tried, because GraalJS has no such function as the engine configures it and a call to it fails with no sandbox at all | Design, Scope and scripts | SandboxTest | `importing a module fails` |
+| A script cannot read a file: an `import()` of a file that is not JavaScript does not say what the file holds. When the engine may read files, the syntax error of that import quotes the file's line. `read` and `readbuffer` are not tried, because GraalJS has no such functions as the engine configures it | Design, Scope and scripts | SandboxTest | `reading a file fails` |
 | A script cannot read the process env | Design, Scope and scripts | SandboxTest | `process env is not readable` |
 | A script cannot read a system property | Design, Scope and scripts | SandboxTest | `a system property is not readable` |
 | The engine exposes only the listed methods: a host object's class is not reachable from a script, through `http`, `maestro`, `console`, `output` or `json` | Design, Scope and scripts | SandboxTest | `a host object's class is not reachable` |
