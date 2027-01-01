@@ -40,7 +40,10 @@ internal class GraalScripts(
     private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,
 ) : Scripts {
 
-    /** What `console.log` printed during the call that is executing. */
+    /**
+     * What the script's `console` printed during the call that is executing: `console.error` and `console.warn`
+     * are written to the same place as `console.log`, in the order printed, and never to the process's stderr.
+     */
     private val printed = ByteArrayOutputStream()
     private val http = ScriptHttp(proxy)
     private val started = lazy { start() }
@@ -166,6 +169,7 @@ internal class GraalScripts(
             .option("engine.WarnInterpreterOnly", "false")
             .option("js.strict", "true")
             .out(printed)
+            .err(printed)
             .build()
         val notBuilt = ProxyExecutable { (name) ->
             val message = "`${name.asString()}` is not built yet in Maestro 3"
