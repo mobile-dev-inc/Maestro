@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_HTTP_UNREACHABLE
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
@@ -96,6 +97,33 @@ class HttpApiTest {
 
         assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
         assertThat((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_HTTP_UNREACHABLE)
+    }
+
+    /**
+     * In turn: an address that is not HTTP, twice; a `POST` with nothing to send; a form with no field; and a
+     * header that holds a line break. The script asked for each, so each is the script's failure, and nothing is
+     * sent.
+     */
+    @Test
+    fun `a request that cannot be sent fails the script as script_threw`() = withServer { server ->
+        repeat(REQUESTS) { server.enqueue(MockResponse().setResponseCode(OK)) }
+        val cannotBeSent = listOf(
+            """http.get("file:///etc/hosts")""",
+            """http.get("ftp://flows.invalid/things")""",
+            """http.post(URL)""",
+            """http.post(URL, {multipartForm: {}})""",
+            """http.get(URL, {headers: {"X-Token": "one\ntwo"}})""",
+        )
+
+        newEngine().use { scripts ->
+            cannotBeSent.forEach { script ->
+                val outcome = scripts.evaluate(script, scope(server.url(PATH).toString()))
+
+                assertWithMessage(script).that(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+                assertWithMessage(script).that((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
+                assertWithMessage(script).that(server.requestCount).isEqualTo(0)
+            }
+        }
     }
 
     /**
