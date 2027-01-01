@@ -4,7 +4,6 @@ import maestro.flowexecutor.contract.Diagnostic
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
-import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 
 /**
@@ -34,19 +33,19 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             Resolved.Outside -> null
         }
         val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
-        val decoded = text?.let { decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath)) }
-            ?: Decoded(null, listOf(problem(flowFile, notRead(found))))
-        val flow = decoded.flow ?: return LoadResult.Invalid(decoded.diagnostics)
+        val decoded = text?.let { decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath), needsAppId = flowFile.text == null) }
+            ?: Decoded(null, listOf(Diagnostic(FailureCodes.FLOW_INVALID, notRead(found), flowFile.path, 1, null)))
 
-        val linking = Linking(files) { written, file -> decode(written, file, scriptSyntax, files.mentioningFile(file)) }
-        val linked = linking.flow(flow, chain = listOf(Reached(ownPath, flowFile.path.fileName.toString())))
-        val namesNoApp = problem(flowFile, NO_APP_ID, Maestro3FailureCodes.APP_ID_MISSING)
-            .takeIf { flowFile.text == null && flow.header.appId == null }
-        val problems = listOfNotNull(namesNoApp) + linking.diagnostics
-        return if (problems.isEmpty()) {
+        val linking = Linking(files) { written, file ->
+            decode(written, file, scriptSyntax, files.mentioningFile(file), needsAppId = false)
+        }
+        val chain = listOf(Reached(ownPath, flowFile.path.fileName.toString()))
+        val linked = decoded.flow?.let { linking.flow(it, chain) }
+        val diagnostics = decoded.diagnostics + linking.diagnostics
+        return if (linked != null && diagnostics.isEmpty()) {
             LoadResult.Loaded(LoadedFlow(linked, linking.subflows, warnings = emptyList()))
         } else {
-            LoadResult.Invalid(problems)
+            LoadResult.Invalid(diagnostics)
         }
     }
 
@@ -55,13 +54,6 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
         is Resolved.Inside -> "the flow file cannot be read"
         Resolved.Missing -> "there is no flow file at this path"
         Resolved.Outside -> "the flow file is outside the workspace root"
-    }
-
-    private fun problem(flowFile: FlowFile, message: String, code: String = FailureCodes.FLOW_INVALID) =
-        Diagnostic(code, message, flowFile.path, 1, null)
-
-    private companion object {
-        const val NO_APP_ID = "a saved flow names the app it tests: write `appId` in its header"
     }
 }
 

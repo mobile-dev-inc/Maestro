@@ -6,6 +6,7 @@ import maestro.flowexecutor.maestro3.commands.Flow
 import maestro.flowexecutor.maestro3.commands.FlowCommand
 import maestro.flowexecutor.maestro3.commands.FlowHeader
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.NonBlankTextType
 import maestro.flowexecutor.maestro3.commands.PointType
@@ -17,7 +18,9 @@ import java.nio.file.Path
 /**
  * What came of decoding one flow file.
  *
- * @property flow the flow, or null when the file has a problem.
+ * @property flow the flow, with each command that has a problem left out, so that the files the others name can
+ * still be looked for. Null when the file is not a flow at all. It is a flow to execute only when
+ * [diagnostics] is empty.
  * @property diagnostics every problem found in the file.
  */
 internal class Decoded(val flow: Flow?, val diagnostics: List<Diagnostic>)
@@ -30,11 +33,18 @@ internal class Decoded(val flow: Flow?, val diagnostics: List<Diagnostic>)
  * the flow writes is kept as written: nothing here joins it to this one.
  * @param scriptSyntax checks each `${...}`.
  * @param mentioningFile the flow file, as what a path written in it is resolved from.
+ * @param needsAppId whether the flow has to name the app it tests: a saved top-level flow does.
  */
-internal fun decode(text: String, file: Path, scriptSyntax: ScriptSyntax, mentioningFile: MentioningFile): Decoded =
+internal fun decode(
+    text: String,
+    file: Path,
+    scriptSyntax: ScriptSyntax,
+    mentioningFile: MentioningFile,
+    needsAppId: Boolean,
+): Decoded =
     when (val parsed = parseYaml(text, file)) {
         is YamlParse.Problem -> Decoded(null, listOf(parsed.problem))
-        is YamlParse.Documents -> Decoding(file, scriptSyntax, mentioningFile).flow(parsed.documents)
+        is YamlParse.Documents -> Decoding(file, scriptSyntax, mentioningFile).flow(parsed.documents, needsAppId)
     }
 
 /** One decode of one file: it collects the problems as it goes. */
@@ -50,21 +60,21 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
     }
 
     /** The flow in [documents]: a header and a list of commands, or a list of commands alone. */
-    fun flow(documents: List<Positioned>): Decoded {
+    fun flow(documents: List<Positioned>, needsAppId: Boolean): Decoded {
         val first = documents.firstOrNull()
         val second = documents.getOrNull(1)
         val flow = when {
-            documents.size == 1 && first is PositionedList -> flow(header = null, commands = first)
-            documents.size == 2 && first is PositionedMap && second is PositionedList -> flow(first, second)
+            documents.size == 1 && first is PositionedList -> flow(header = null, commands = first, needsAppId)
+            documents.size == 2 && first is PositionedMap && second is PositionedList -> flow(first, second, needsAppId)
             else -> {
                 problem(FLOW_SHAPE, first?.at ?: SourceLocation(file, 1, null))
                 null
             }
         }
-        return Decoded(flow.takeIf { problems.isEmpty() }, problems.toList())
+        return Decoded(flow, problems.toList())
     }
 
-    private fun flow(header: PositionedMap?, commands: PositionedList): Flow {
+    private fun flow(header: PositionedMap?, commands: PositionedList, needsAppId: Boolean): Flow {
         val written = header?.entries.orEmpty()
         val keys = FieldDecoders(this, "the header", CommandSpecs.header, written, header ?: commands)
         val decoded = FlowHeader(
@@ -77,6 +87,9 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
             file = file,
         )
         keys.reportUnclaimed()
+        if (needsAppId && written.none { (key, _) -> key.written == "appId" }) {
+            problem(NO_APP_ID, SourceLocation(file, 1, null), Maestro3FailureCodes.APP_ID_MISSING)
+        }
         return Flow(decoded, commands(commands), files = emptyList(), mentioningFile = mentioningFile)
     }
 
@@ -130,6 +143,7 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
     }
 
     private companion object {
+        const val NO_APP_ID = "a saved flow names the app it tests: write `appId` in its header"
         const val FLOW_SHAPE = "a flow is a header, a line of `---` and a list of commands, or a list of commands alone"
     }
 }
