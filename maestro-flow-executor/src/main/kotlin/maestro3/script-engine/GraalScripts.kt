@@ -122,7 +122,8 @@ internal class GraalScripts(
     /** Puts in what a script has for one call: the scope's variables, and `http`, which reads files for that scope. */
     private fun Started.give(scope: ScriptScope) {
         val globals = context.getBindings(JS)
-        // A variable with the name of something the engine gives would take that thing away, so it is left out.
+        // A variable with the name of a global that lasts would take that global away, so it is left out. `http`
+        // is put in after the variables, so it wins over one with its name.
         scope.env.filterKeys { it !in given }.forEach { (name, value) -> globals.putMember(name, value) }
         globals.putMember("http", JsApi(http) { reference -> readFile(scope, reference) })
     }
@@ -175,7 +176,9 @@ internal class GraalScripts(
             context = context,
             evaluate = context.eval(JS, EVALUATE),
             isUndefined = context.eval(JS, "(value) => value === undefined"),
-            given = context.getBindings(JS).memberKeys.toSet(),
+            given = context.eval(JS, "Object.getOwnPropertyNames(globalThis)").let { names ->
+                List(names.arraySize.toInt()) { names.getArrayElement(it.toLong()).asString() }.toSet()
+            },
         )
     }
 
@@ -195,7 +198,8 @@ internal class GraalScripts(
      * A JavaScript engine that has started.
      *
      * @property evaluate the function that evaluates a script's text.
-     * @property given the names of the globals a script is given, which last as long as the engine.
+     * @property given the names of the globals that last as long as the engine: what a script is given, and
+     * every global JavaScript itself has, whether or not it is listed among the global object's members.
      */
     private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value, val given: Set<String>) {
 
