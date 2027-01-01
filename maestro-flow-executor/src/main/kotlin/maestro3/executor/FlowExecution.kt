@@ -286,8 +286,10 @@ private fun optionNotBuilt(option: String): InternalError =
  * The log's line for a flow that does not load: how many problems there are and where each is. What a problem
  * says is not in the log, since a message can quote the flow.
  */
-private fun notLoadedLine(diagnostics: List<Diagnostic>): String =
-    "The flow does not load: ${diagnostics.size} problems, at " + diagnostics.joinToString { "${it.file.fileName}:${it.line}" }
+private fun notLoadedLine(diagnostics: List<Diagnostic>): String {
+    val places = diagnostics.joinToString { "${it.file.fileName}:${it.line}" }
+    return "The flow does not load: ${diagnostics.size} problems, at $places"
+}
 
 /** The log's last line: the verdict [deciding] gives and, when something failed, the failure's type and code. */
 private fun endedLine(deciding: Failure?): String =

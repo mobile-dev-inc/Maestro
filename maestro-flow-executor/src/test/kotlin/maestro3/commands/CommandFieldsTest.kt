@@ -56,7 +56,8 @@ class CommandFieldsTest {
      */
     @Test
     fun `every command is said to touch the device or never to`() {
-        val onTheDevice = setOf("tapOn", "assertVisible", "inputText", "launchApp", "takeScreenshot", "runFlow", "repeat", "retry")
+        val onTheDevice =
+            setOf("tapOn", "assertVisible", "inputText", "launchApp", "takeScreenshot", "runFlow", "repeat", "retry")
 
         assertThat(COMMANDS_OFF_THE_DEVICE).containsExactly("runScript")
         assertThat(onTheDevice.intersect(COMMANDS_OFF_THE_DEVICE)).isEmpty()

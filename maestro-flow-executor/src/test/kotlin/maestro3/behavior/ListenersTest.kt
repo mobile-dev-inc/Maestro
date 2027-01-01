@@ -35,6 +35,7 @@ import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.executor.ExecutionPorts
 import maestro.flowexecutor.maestro3.executor.stepTraceListener
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.ArtifactWrite
@@ -487,7 +488,8 @@ class ListenersTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
         assertThat(execution.rethrewCancellation).isTrue()
         assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
-        assertThat(execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath }).doesNotContain("screenshots/final.png")
+        val announced = execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath }
+        assertThat(announced).doesNotContain("screenshots/final.png")
     }
 
     /**
@@ -517,7 +519,8 @@ class ListenersTest {
         val reading = ReadingTheLog()
 
         val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
-        val execution = execute(flow, device, options = reading.options, listeners = listOf(reading), caps = caps, cancel = cancel)
+        val execution =
+            execute(flow, device, options = reading.options, listeners = listOf(reading), caps = caps, cancel = cancel)
 
         assertThat(execution.steps).containsExactly(
             StepSummary("runFlow (inline)", Failed, CANCELLED),
@@ -548,7 +551,8 @@ class ListenersTest {
         }
 
         val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
-        val execution = execute(flow, device, options = everyStep, caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS), cancel = cancel)
+        val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
+        val execution = execute(flow, device, options = everyStep, caps = caps, cancel = cancel)
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
         assertThat(device.captures).isEqualTo(1)
@@ -567,7 +571,8 @@ class ListenersTest {
         """
         val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
 
-        val execution = execute(flow, options = everyStep, ports = { it.copy(artifacts = RefusingTheFinalScreenshot(it.artifacts)) })
+        val refusing = { ports: ExecutionPorts -> ports.copy(artifacts = RefusingTheFinalScreenshot(ports.artifacts)) }
+        val execution = execute(flow, options = everyStep, ports = refusing)
 
         assertThat(execution.returned).isNotNull()
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
