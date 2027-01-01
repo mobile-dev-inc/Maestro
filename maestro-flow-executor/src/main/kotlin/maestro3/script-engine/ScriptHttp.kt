@@ -15,12 +15,21 @@ import java.time.Duration
 
 /**
  * What is wrong with [proxy] as the proxy for a script's HTTP requests, or null when it can be used or there is
- * none.
+ * none. A proxy that can be used has the scheme `http` or `https`, a host and a port, and nothing else.
  *
- * Not built yet: every proxy is accepted.
+ * The message does not repeat the address, which may hold a password.
  */
-@Suppress("UnusedParameter", "FunctionOnlyReturningConstant") // Not built yet. The signature is the final one.
-internal fun proxyProblem(proxy: URI?): String? = null
+internal fun proxyProblem(proxy: URI?): String? = when {
+    proxy == null -> null
+    proxy.scheme?.lowercase() !in PROXY_SCHEMES -> "the proxy for script HTTP has to be an http or https address"
+    proxy.host.isNullOrEmpty() -> "the proxy for script HTTP has no host"
+    proxy.port == -1 -> "the proxy for script HTTP has no port"
+    proxy.userInfo != null -> "the proxy for script HTTP may not hold a user name or a password"
+    !proxy.path.isNullOrEmpty() -> "the proxy for script HTTP may not have a path"
+    else -> null
+}
+
+private val PROXY_SCHEMES = setOf("http", "https")
 
 /**
  * One HTTP request of a script.
