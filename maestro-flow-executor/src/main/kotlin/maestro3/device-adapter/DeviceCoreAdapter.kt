@@ -24,7 +24,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * The device port over a device-core device. It is the only code that calls device-core: it maps each step onto
  * device-core and what device-core answers onto a step outcome.
  *
- * Not built yet: nothing is captured and no crash is reported.
+ * Not built yet: no crash is reported.
  *
  * @param device the connected device.
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
@@ -42,7 +42,11 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
             Performed(StepOutcome.Failed(failureOf(thrown, step) ?: throw thrown))
         }
 
-    override suspend fun captureScreen(): ScreenCapture = ScreenCapture(screenshotPng = null, hierarchyJson = null)
+    override suspend fun captureScreen(): ScreenCapture =
+        ScreenCapture(
+            screenshotPng = orNull { device.screen.screenshot().bytes },
+            hierarchyJson = orNull { hierarchyJson(device.screen.elements()) },
+        )
 
     @Suppress("UnusedParameter") // Not built yet.
     override suspend fun crash(appId: AppId): AppCrashed? = null
@@ -61,6 +65,20 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
             is TakeScreenshotStep -> Performed(StepOutcome.Passed, screenshot = device.screen.screenshot().bytes)
             is AssertVisibleStep -> waited(step.element)
             is AssertNotVisibleStep -> waited(step.element)
+        }
+
+    /**
+     * What [ask] gives, or null when device-core threw. A cancel is not that: it goes on to whoever cancelled.
+     */
+    private inline fun <T> orNull(ask: () -> T?): T? =
+        try {
+            ask()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (notBuilt: NotImplementedError) {
+            null
+        } catch (thrown: Exception) {
+            null
         }
 
     /** Waits in device-core for [element] to be in its state. There is no waiting here. */
