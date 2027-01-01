@@ -13,6 +13,8 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.Engine
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
@@ -134,6 +136,32 @@ class StopAndCloseTest {
         val thrown = assertThrows<IllegalStateException> { scripts.evaluate("1 + 1", scope()) }
 
         assertThat(thrown).hasMessageThat().contains("closed")
+    }
+
+    /**
+     * A syntax check has a JavaScript world on the engine for as long as it parses, and GraalJS refuses to close
+     * an engine a world of which is in use. The text is long, so the check is still parsing when the close
+     * returns; it parses, so a check the close had cut off would come back as a syntax error.
+     */
+    @Test
+    fun `a close while a syntax check is parsing does not throw, and the engine is closed once the check ends`() {
+        val scripts = GraalScripts(proxy = null, platform = null) { _, _ -> null }
+        val check = CompletableFuture<Result<String?>>()
+        val checking = thread(isDaemon = true) { check.complete(runCatching { scripts.syntaxError(LONG_TO_PARSE) }) }
+        while (checking.isAlive && checking.stackTrace.none { it.className == Context::class.java.name && it.methodName == "parse" }) {
+            Thread.onSpinWait()
+        }
+
+        val close = runCatching { scripts.close() }
+        val parsingWhenClosed = !check.isDone
+
+        assertWithMessage("what the close threw").that(close.exceptionOrNull()).isNull()
+        assertWithMessage("the check was still parsing when the close returned").that(parsingWhenClosed).isTrue()
+        assertWithMessage("the check ended").that(ends(check)).isTrue()
+        assertWithMessage("what the check threw").that(check.get().exceptionOrNull()).isNull()
+        assertWithMessage("the syntax error of text that parses").that(check.get().getOrNull()).isNull()
+        assertWithMessage("the GraalJS engine is closed").that(graalEngineIsClosed(scripts)).isTrue()
+        assertThrows<IllegalStateException> { scripts.syntaxError("1 + 1") }
     }
 
     /**
@@ -278,6 +306,19 @@ class StopAndCloseTest {
         assertThat((outcome.get() as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
     }
 
+    /**
+     * Whether the GraalJS engine [scripts] started is closed, or null when it started none. Nothing the port
+     * gives tells a closed GraalJS engine from one that was left open, which nobody would notice until a worker
+     * had leaked enough of them, so this reads the engine out of its private field.
+     */
+    private fun graalEngineIsClosed(scripts: GraalScripts): Boolean? {
+        val field = GraalScripts::class.java.getDeclaredField("engine").apply { isAccessible = true }
+        val engine = field.get(scripts) as Lazy<*>
+        if (!engine.isInitialized()) return null
+        // A closed engine refuses to be asked anything.
+        return runCatching { (engine.value as Engine).languages }.exceptionOrNull() is IllegalStateException
+    }
+
     private fun awaitStarted() = assertWithMessage("the script started").that(started.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue()
 
     /** Whether [work] ends in the time a case waits. One that ended by throwing has ended. */
@@ -334,6 +375,9 @@ class StopAndCloseTest {
         const val LONGEST_RACE_WAIT_NANOS = 300_000L
 
         val TWO = ScriptOutcome.Returned(ScriptValue.Number(2.0), console = emptyList())
+
+        /** Text that parses and takes the engine long enough to parse that a close comes while it does. */
+        val LONG_TO_PARSE = "var a = [1, 2, 3].map((n) => n * 2);\n".repeat(400_000)
 
         /** Script text that says the script has started. The upload is refused, which the script ignores. */
         const val SAY_STARTED = """try { http.post("http://flows.invalid", {multipartForm: {f: {filePath: "started"}}}) } catch (refused) {}"""
