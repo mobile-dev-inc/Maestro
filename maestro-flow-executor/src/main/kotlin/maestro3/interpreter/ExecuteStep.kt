@@ -317,10 +317,7 @@ internal class StepExecutor(
         while (true) {
             val attempt = executeList(command.commands, { CommandIds.subcommand(commandId, it) }, scope, stepId)
             val again = when (attempt) {
-                is StepOutcome.Failed -> when (attempt.failure) {
-                    is ExpectationFailed -> retries < maxRetries
-                    is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError -> false
-                }
+                is StepOutcome.Failed -> absorbed(attempt.failure) && retries < maxRetries
                 is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> false
             }
             if (!again) return attempt
@@ -340,11 +337,8 @@ internal class StepExecutor(
         if (!condition.isTrue) return Asked.DoesNotHold
         condition.looks.forEach { look ->
             when (val outcome = device.perform(look).outcome) {
-                is StepOutcome.Failed -> when (val failure = outcome.failure) {
-                    is ExpectationFailed -> return Asked.DoesNotHold
-                    is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError ->
-                        return Asked.CouldNotTell(failure)
-                }
+                is StepOutcome.Failed ->
+                    return if (absorbed(outcome.failure)) Asked.DoesNotHold else Asked.CouldNotTell(outcome.failure)
                 is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> Unit
             }
         }
@@ -412,15 +406,21 @@ internal class StepExecutor(
     }
 
     /**
-     * The one absorb rule of `optional`: a failed expectation of a step that is [optional] is a warning, which
-     * keeps the failure. No other failure is absorbed, and no other outcome changes.
+     * `optional`: a failure of a step that is [optional] is a warning, which keeps the failure, when it is one
+     * the absorb rule takes. No other failure is absorbed, and no other outcome changes.
      */
     private fun applyOptional(outcome: StepOutcome, optional: Boolean): StepOutcome = when (outcome) {
-        is StepOutcome.Failed -> when (val failure = outcome.failure) {
-            is ExpectationFailed -> if (optional) StepOutcome.Warned(failure) else outcome
-            is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError -> outcome
-        }
+        is StepOutcome.Failed -> if (optional && absorbed(outcome.failure)) StepOutcome.Warned(outcome.failure) else outcome
         is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> outcome
+    }
+
+    /**
+     * The one absorb rule: whether [failure] is an expectation that was not met, which `optional` makes a
+     * warning, a `retry` tries again after, and a condition's look takes as the answer no. No other failure is.
+     */
+    private fun absorbed(failure: Failure): Boolean = when (failure) {
+        is ExpectationFailed -> true
+        is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError -> false
     }
 
     /**
