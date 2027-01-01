@@ -157,12 +157,19 @@ internal class Evaluator(private val scripts: Scripts) {
     /**
      * The values of an `env` map, evaluated in the order written. Each value reads the variables of [scope] and
      * the values written before it, which win there over a variable of the same name in [scope].
+     *
+     * @param onTop variables that win over both where a value reads them, as what the caller passed in wins
+     * over the `env` of a flow file's header. They are not among the values given back.
      */
-    fun variables(written: Map<String, Expr<String>>, scope: ScriptScope): Evaluated<Map<String, String>> {
+    fun variables(
+        written: Map<String, Expr<String>>,
+        scope: ScriptScope,
+        onTop: Map<String, String> = emptyMap(),
+    ): Evaluated<Map<String, String>> {
         val values = LinkedHashMap<String, String>()
         val printed = mutableListOf<String>()
         written.forEach { (name, expr) ->
-            val value = headerValue(expr, name, scope.copy(env = scope.env + values))
+            val value = headerValue(expr, name, scope.copy(env = scope.env + values + onTop))
             printed += value.console
             when (value) {
                 is Evaluated.Ok -> values[name] = value.value

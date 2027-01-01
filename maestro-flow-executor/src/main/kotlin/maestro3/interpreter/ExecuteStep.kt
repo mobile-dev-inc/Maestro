@@ -62,6 +62,7 @@ private val EVERY_COMMAND: (FlowCommand) -> Boolean = { true }
  * @param executionJob the job of the execution, or null when it has none, and then nobody can cancel it. A
  * cancellation is the caller's only when this job is cancelled.
  * @param caps how long `onFlowComplete` may take.
+ * @param externalEnv the variables the caller passed in, which win over the `env` of any flow file's header.
  */
 internal class StepExecutor(
     private val device: StepDevice,
@@ -72,6 +73,7 @@ internal class StepExecutor(
     private val subflows: Map<Path, Flow>,
     private val executionJob: Job?,
     private val caps: Caps,
+    private val externalEnv: Map<String, String>,
 ) {
     private var nextStepId = 0
 
@@ -100,8 +102,9 @@ internal class StepExecutor(
      * @param scope what the flow's commands can read, but for its file.
      * @param headerEnvInScope whether [scope] already has the `env` of [flow]'s header, as the starting scope
      * has the top-level flow's. When it has not, as for a `runFlow` file, the header's `env` is evaluated here
-     * and wins over a variable of the same name in [scope]. A value that cannot be evaluated is the failure,
-     * and nothing of the flow executes.
+     * and wins over a variable of the same name in [scope], and what the caller passed in wins over it, as it
+     * does over the top-level flow's. A value that cannot be evaluated is the failure, and nothing of the flow
+     * executes.
      * @param onlyLines the lines of [flow]'s file to execute, or null for the whole flow. With a range, [flow]'s
      * hooks are off, and only the commands of [flow] whose first line is in it execute, each of them whole and
      * under the id it has in the whole flow. The range is the caller's, of the top-level file, so a `runFlow`
@@ -120,8 +123,8 @@ internal class StepExecutor(
         val inFlow = if (headerEnvInScope) {
             inFile
         } else {
-            when (val env = scriptCall(scripts) { evaluator.variables(flow.header.env, inFile.script) }) {
-                is Evaluated.Ok -> inFile.child(env.value)
+            when (val env = scriptCall(scripts) { evaluator.variables(flow.header.env, inFile.script, onTop = externalEnv) }) {
+                is Evaluated.Ok -> inFile.child(env.value).child(externalEnv)
                 is Evaluated.Bad -> return StepOutcome.Failed(env.failure)
             }
         }
