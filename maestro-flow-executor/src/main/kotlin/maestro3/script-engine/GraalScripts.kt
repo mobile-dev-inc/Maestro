@@ -278,8 +278,9 @@ internal class GraalScripts(
         private fun failed(message: String) = ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, message), console())
 
         private fun console(): List<String> {
-            val text = printed.toString(Charsets.UTF_8).removeSuffix("\n")
-            return if (text.isEmpty()) emptyList() else text.lines()
+            val text = printed.toString(Charsets.UTF_8)
+            // Every print ends its line, so the last line break ends a line and does not start an empty one.
+            return if (text.isEmpty()) emptyList() else text.removeSuffix("\n").lines()
         }
     }
 
