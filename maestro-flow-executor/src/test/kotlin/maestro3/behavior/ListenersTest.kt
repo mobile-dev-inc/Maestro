@@ -396,6 +396,21 @@ class ListenersTest {
             .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"))
     }
 
+    /** The log is complete when it is written, so the screenshot at the end is written, and announced, before it. */
+    @Test
+    fun `with screenshotEveryStep the screenshot at the end is announced before the Maestro log`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+
+        val execution = execute(flow, options = { it.copy(screenshotEveryStep = true) })
+
+        assertThat(execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath })
+            .containsExactly("screenshots/step-000-before.png", "screenshots/final.png", "logs/maestro.log").inOrder()
+    }
+
     /** The cancel lands between two steps, so no step ends as cancelled: only the execution knows. */
     @Test
     fun `with screenshotEveryStep a cancelled flow gets no screenshot at the end`() {
