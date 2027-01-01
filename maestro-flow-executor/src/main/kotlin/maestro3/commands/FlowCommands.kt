@@ -94,8 +94,16 @@ internal data class RunScriptCommand(
     override val common: CommonKeys,
     override val at: SourceRange,
 ) : ControlCommand {
-    override val name: String get() = "runScript"
+    override val name: String get() = RUN_SCRIPT
 }
+
+private const val RUN_SCRIPT = "runScript"
+
+/**
+ * The names of the commands whose step never touches the device, so the screen says nothing about how such a
+ * step ended. A step is told by its command's name where only its events are at hand.
+ */
+internal val COMMANDS_OFF_THE_DEVICE: Set<String> = setOf(RUN_SCRIPT)
 
 /** `tapOn`: one tap on an element or at a point. */
 internal data class TapOnCommand(

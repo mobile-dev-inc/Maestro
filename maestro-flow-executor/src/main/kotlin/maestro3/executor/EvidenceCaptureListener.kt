@@ -21,9 +21,9 @@ import maestro.utils.artifacts.ArtifactKind
  * a step that failed or ended with a warning, each a file of that step. A part the device could not give is
  * left out, and the step's outcome is what it was either way.
  *
- * Nothing is captured for a step the caller cancelled. Nothing is captured for a `runScript`, which never
- * touches the device, though a step around one that failed gets its own. And nothing is asked of a device once
- * a step has found it gone.
+ * Nothing is captured for a step the caller cancelled. Nothing is captured for a step of a command that never
+ * touches the device, such as a `runScript`, though a step around one that failed gets its own. And nothing is
+ * asked of a device once a step has found it gone.
  *
  * It is the first listener of an execution, so the device has been asked for the screen of a failed step before
  * any listener of the caller's hears that the step finished.
@@ -34,11 +34,14 @@ import maestro.utils.artifacts.ArtifactKind
  * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
  * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
  * own files and this one.
+ * @param commandsOffTheDevice the names of the commands whose step never touches the device. Which commands
+ * those are is a fact about commands, so the listener is told and keeps no command's name itself.
  */
 internal class EvidenceCaptureListener(
     private val capture: suspend () -> ScreenCapture?,
     private val artifacts: ArtifactSink,
     private val everyStep: Boolean,
+    private val commandsOffTheDevice: Set<String>,
 ) : FlowListener {
 
     /** The steps that are open and never touch the device. */
@@ -58,7 +61,7 @@ internal class EvidenceCaptureListener(
     }
 
     override suspend fun onStepStarted(event: StepStarted) {
-        if (event.name == RUN_SCRIPT) offTheDevice += event.stepId
+        if (event.name in commandsOffTheDevice) offTheDevice += event.stepId
         if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
     }
 
@@ -111,8 +114,5 @@ internal class EvidenceCaptureListener(
 
         /** The name of the screenshot of the screen as the flow left it. */
         const val AT_THE_END = "final"
-
-        /** The one command that never touches the device, so the screen says nothing about how it ended. */
-        const val RUN_SCRIPT = "runScript"
     }
 }

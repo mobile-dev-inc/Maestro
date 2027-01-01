@@ -18,6 +18,7 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.id
+import maestro.flowexecutor.maestro3.commands.COMMANDS_OFF_THE_DEVICE
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.withoutExtension
@@ -142,7 +143,7 @@ internal class FlowExecution(
         log = ExecutionLog(ports.clock)
         val job = currentCoroutineContext()[Job]
         val capture = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreen() } }
-        val evidence = EvidenceCaptureListener(capture, ports.artifacts, options.screenshotEveryStep)
+        val evidence = EvidenceCaptureListener(capture, ports.artifacts, options.screenshotEveryStep, COMMANDS_OFF_THE_DEVICE)
         events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
