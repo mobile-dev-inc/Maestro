@@ -151,7 +151,7 @@ internal class FlowExecution(
      * @param caps how long one capture of the screen may take.
      */
     private fun shippedListeners(ports: ExecutionPorts, caps: Caps): List<FlowListener> =
-        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, caps.captureMs))
+        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs))
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
     private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =

@@ -31,12 +31,16 @@ import maestro.utils.artifacts.ArtifactKind
  *
  * @param capture asks the device for what is on screen now.
  * @param artifacts where the files go.
+ * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
+ * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
+ * own files and this one.
  * @param capMs how long one capture may take, in milliseconds. One that is still going then is cut off, and
  * nothing is kept of it.
  */
 internal class EvidenceCaptureListener(
     private val capture: suspend () -> ScreenCapture,
     private val artifacts: ArtifactSink,
+    private val everyStep: Boolean,
     private val capMs: Long,
 ) : FlowListener {
 
@@ -45,6 +49,7 @@ internal class EvidenceCaptureListener(
 
     override suspend fun onStepStarted(event: StepStarted) {
         if (event.name == RUN_SCRIPT) offTheDevice += event.stepId
+        if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
     }
 
     override suspend fun onStepFinished(event: StepFinished) {
@@ -54,8 +59,11 @@ internal class EvidenceCaptureListener(
             is StepOutcome.Warned -> onScreen(outcome.failure)
             is StepOutcome.Passed, is StepOutcome.Skipped -> false
         }
-        if (wentWrong) withTimeoutOrNull(capMs) { capture() }?.let { keep(it, event.stepId, "step-${threeDigits(event.stepId)}") }
+        if (wentWrong) captured()?.let { keep(it, event.stepId, stepName(event.stepId)) }
     }
+
+    /** What is on screen now, or null when the device was still being asked at the cap. */
+    private suspend fun captured(): ScreenCapture? = withTimeoutOrNull(capMs) { capture() }
 
     /** Whether the screen says anything about [failure], and can be asked for. */
     private fun onScreen(failure: Failure): Boolean = when (failure) {
@@ -67,12 +75,16 @@ internal class EvidenceCaptureListener(
     private suspend fun keep(captured: ScreenCapture, stepId: Int, name: String) {
         val screenshot = captured.screenshotPng ?: return
         val hierarchy = captured.hierarchyJson ?: return
-        artifacts.write(stepId, ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, name, screenshot)
+        keepScreenshot(screenshot, stepId, name)
         artifacts.write(stepId, ArtifactKind.SCREEN_HIERARCHY, ArtifactFormat.JSON, name, hierarchy.toByteArray())
     }
 
-    /** [stepId] as the three digits a step's files are named with. */
-    private fun threeDigits(stepId: Int): String = stepId.toString().padStart(STEP_DIGITS, '0')
+    private suspend fun keepScreenshot(png: ByteArray, stepId: Int, name: String) {
+        artifacts.write(stepId, ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, name, png)
+    }
+
+    /** What the files of the step [stepId] are named: `step-` and the id in three digits. */
+    private fun stepName(stepId: Int): String = "step-" + stepId.toString().padStart(STEP_DIGITS, '0')
 
     private companion object {
         const val STEP_DIGITS = 3
