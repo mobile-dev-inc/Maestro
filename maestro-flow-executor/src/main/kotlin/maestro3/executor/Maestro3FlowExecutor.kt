@@ -14,6 +14,7 @@ import maestro.flowexecutor.maestro3.deviceadapter.DeviceCoreAdapter
 import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
+import maestro.flowexecutor.maestro3.loader.flowInfo
 import java.time.Instant
 
 /**
@@ -29,21 +30,14 @@ class Maestro3FlowExecutor(
     private val platformOf: (Device) -> DevicePlatform? = { null },
 ) : FlowExecutor<Device> {
 
-    /** Not built yet: a flow that loads is reported with its name and tags as written and with no commands. */
+    /**
+     * Not built yet: a command's description is its name alone, `appId` is null whatever the flow writes, and
+     * the scripts in the flow are not checked.
+     */
     override fun readFlow(flowFile: FlowFile): FlowInfo =
         when (val loaded = Loader(ScriptSyntax { null }).load(flowFile)) {
             is LoadResult.Invalid -> throw InvalidFlowException(loaded.diagnostics)
-            is LoadResult.Loaded -> FlowInfo(
-                name = loaded.flow.flow.header.name.orEmpty(),
-                tags = loaded.flow.flow.header.tags,
-                appId = null,
-                properties = emptyMap(),
-                files = emptyList(),
-                warnings = loaded.flow.warnings,
-                onFlowStart = emptyList(),
-                commands = emptyList(),
-                onFlowComplete = emptyList(),
-            )
+            is LoadResult.Loaded -> flowInfo(loaded.flow) { it.name }
         }
 
     override suspend fun execute(

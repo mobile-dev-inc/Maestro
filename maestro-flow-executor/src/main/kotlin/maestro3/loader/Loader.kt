@@ -4,7 +4,9 @@ import maestro.flowexecutor.contract.Diagnostic
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
+import java.nio.file.Path
 
 /**
  * Turns a flow file into a checked flow, or into what is wrong with it. It executes nothing and needs no
@@ -15,26 +17,50 @@ import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 internal class Loader(private val scriptSyntax: ScriptSyntax) {
 
     /**
-     * Loads [flowFile]: its text when it has one, and else the file.
+     * Loads [flowFile]: its text when it has one, and else the file, and then every file its `runFlow` and
+     * `runScript` commands name, and theirs.
      *
-     * Not built yet: the files its `runFlow` and `runScript` commands name are not read, so the flow has no
-     * subflows.
+     * The flow's own path is held to the workspace root like any other, whether or not it has text. A saved
+     * flow has to name the app it tests. Unsaved text need not, and neither does a file another flow runs.
      */
     fun load(flowFile: FlowFile): LoadResult {
         val files = WorkspaceFiles(flowFile.workspaceRoot)
-        val text = flowFile.text ?: saved(flowFile, files)
-            ?: return LoadResult.Invalid(listOf(Diagnostic(FailureCodes.FLOW_INVALID, "the flow file cannot be read", flowFile.path, 1, null)))
-        val decoded = decode(text, flowFile.path, scriptSyntax) { files.mentioningFile(it) }
+        val found = files.resolve(from = flowFile.path, reference = flowFile.path.toString())
+        val text = when (found) {
+            is Resolved.Inside -> flowFile.text ?: files.read(found)
+            Resolved.Missing -> flowFile.text
+            Resolved.Outside -> null
+        }
+        val decodeFile = { written: String, file: Path -> decode(written, file, scriptSyntax) { files.mentioningFile(it) } }
+        val decoded = text?.let { decodeFile(it, flowFile.path) } ?: Decoded(null, listOf(problem(flowFile, notRead(found))))
         val flow = decoded.flow ?: return LoadResult.Invalid(decoded.diagnostics)
-        return LoadResult.Loaded(LoadedFlow(flow, subflows = emptyMap(), warnings = emptyList()))
+
+        val linking = Linking(files, decodeFile)
+        val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
+        val linked = linking.flow(flow, chain = listOf(Reached(ownPath, flowFile.path.fileName.toString())))
+        val namesNoApp = problem(flowFile, NO_APP_ID, Maestro3FailureCodes.APP_ID_MISSING)
+            .takeIf { flowFile.text == null && flow.header.appId == null }
+        val problems = listOfNotNull(namesNoApp) + linking.diagnostics
+        return if (problems.isEmpty()) {
+            LoadResult.Loaded(LoadedFlow(linked, linking.subflows, warnings = emptyList()))
+        } else {
+            LoadResult.Invalid(problems)
+        }
     }
 
-    /** The text of the flow file on disk, or null when it is not there or cannot be read. */
-    private fun saved(flowFile: FlowFile, files: WorkspaceFiles): String? =
-        when (val found = files.resolve(from = flowFile.path, reference = flowFile.path.toString())) {
-            is Resolved.Inside -> files.read(found)
-            Resolved.Outside, Resolved.Missing -> null
-        }
+    /** Why a flow file with no text to use in its place was not read. */
+    private fun notRead(found: Resolved): String = when (found) {
+        is Resolved.Inside -> "the flow file cannot be read"
+        Resolved.Missing -> "there is no flow file at this path"
+        Resolved.Outside -> "the flow file is outside the workspace root"
+    }
+
+    private fun problem(flowFile: FlowFile, message: String, code: String = FailureCodes.FLOW_INVALID) =
+        Diagnostic(code, message, flowFile.path, 1, null)
+
+    private companion object {
+        const val NO_APP_ID = "a saved flow names the app it tests: write `appId` in its header"
+    }
 }
 
 /** What came of loading a flow. */
