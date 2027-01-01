@@ -5,14 +5,12 @@ import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
-import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
-import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
@@ -50,6 +48,12 @@ internal class EvidenceCaptureListener(
     /** Whether the flow started. One that did not left no screen to keep at the end. */
     private var flowStarted = false
 
+    /**
+     * Whether a step has found the device gone. Only hooks execute after that, on the same device, so nothing
+     * more is asked of it.
+     */
+    private var deviceGone = false
+
     override suspend fun onFlowStarted(event: FlowStarted) {
         flowStarted = true
     }
@@ -59,14 +63,18 @@ internal class EvidenceCaptureListener(
         if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
     }
 
+    /**
+     * The failure of a step that failed or ended with a warning says whether the screen is kept: not for a
+     * cancel, and not for a device that is gone, which is asked nothing more from then on.
+     */
     override suspend fun onStepFinished(event: StepFinished) {
-        if (offTheDevice.remove(event.stepId)) return
-        val wentWrong = when (val outcome = event.outcome) {
-            is StepOutcome.Failed -> onScreen(outcome.failure)
-            is StepOutcome.Warned -> onScreen(outcome.failure)
-            is StepOutcome.Passed, is StepOutcome.Skipped -> false
+        val onTheDevice = !offTheDevice.remove(event.stepId)
+        when (event.failure) {
+            null, is Cancelled -> Unit
+            is DeviceUnavailable -> deviceGone = true
+            is ExpectationFailed, is AppCrashed, is FlowInvalid, is ScriptFailed, is InternalError ->
+                if (onTheDevice) captured()?.let { keep(it, event.stepId, stepName(event.stepId)) }
         }
-        if (wentWrong) captured()?.let { keep(it, event.stepId, stepName(event.stepId)) }
     }
 
     /**
@@ -80,14 +88,8 @@ internal class EvidenceCaptureListener(
         if (everyStep && flowStarted) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
     }
 
-    /** What is on screen now, or null when the device was still being asked at the cap. */
-    private suspend fun captured(): ScreenCapture? = withTimeoutOrNull(capMs) { capture() }
-
-    /** Whether the screen says anything about [failure], and can be asked for. */
-    private fun onScreen(failure: Failure): Boolean = when (failure) {
-        is Cancelled, is DeviceUnavailable -> false
-        is ExpectationFailed, is AppCrashed, is FlowInvalid, is ScriptFailed, is InternalError -> true
-    }
+    /** What is on screen now, or null when the device is gone or was still being asked at the cap. */
+    private suspend fun captured(): ScreenCapture? = if (deviceGone) null else withTimeoutOrNull(capMs) { capture() }
 
     /** Puts what [captured] has in the bundle, as files of the step [stepId] named [name]. */
     private suspend fun keep(captured: ScreenCapture, stepId: Int, name: String) {
