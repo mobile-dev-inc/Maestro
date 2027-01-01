@@ -1,6 +1,7 @@
 package maestro.flowrunner
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -32,7 +33,6 @@ internal class FlowSuiteConfigTest {
     fun `an empty file gives the defaults`() {
         assertThat(read(file(""))).isEqualTo(FlowSuiteConfig())
         assertThat(read(file("\n"))).isEqualTo(FlowSuiteConfig())
-        assertThat(read(file("# nothing set yet\n"))).isEqualTo(FlowSuiteConfig())
     }
 
     @Test
@@ -113,41 +113,126 @@ internal class FlowSuiteConfigTest {
         assertThat(config.executionOrder).isEqualTo(ExecutionOrder(flowsOrder = emptyList(), continueOnFailure = false))
     }
 
+    /**
+     * What the reader `WorkspaceExecutionPlanner.plan` uses makes of each of these files, for the keys the
+     * runner uses. The values were taken from running that reader on these texts. It gives a list of `null`
+     * for a list with an empty item, which is written `"null"` here, and it gives `continueOnFailure` as
+     * null for a value that is empty, which the planner takes as "do not continue".
+     */
     @Test
-    fun `a file that is not valid YAML is an error that names the file`() {
-        val file = file("flows: [unclosed\n")
+    fun `a config file means here what it means to the planner's reader`() {
+        fun order(vararg flowsOrder: String, continueOnFailure: Boolean = true) =
+            FlowSuiteConfig(executionOrder = ExecutionOrder(flowsOrder.toList(), continueOnFailure))
+        val cases = mapOf(
+            "{}\n" to FlowSuiteConfig(),
+            "flows: a/*\n" to FlowSuiteConfig(flows = listOf("a/*")),
+            "flows:\n  - a\n  - '!b'\n" to FlowSuiteConfig(flows = listOf("a", "!b")),
+            "flows:\n" to FlowSuiteConfig(),
+            "flows: []\n" to FlowSuiteConfig(flows = emptyList()),
+            "flows:\n  - 1\n  - true\n  - 1.5\n" to FlowSuiteConfig(flows = listOf("1", "true", "1.5")),
+            "flows:\n  -\n" to FlowSuiteConfig(flows = listOf("null")),
+            "includeTags: smoke\n" to FlowSuiteConfig(includeTags = listOf("smoke")),
+            // One tag, which is the empty string.
+            "includeTags: ''\n" to FlowSuiteConfig(includeTags = listOf("")),
+            "includeTags:\n  - smoke\n  -\n" to FlowSuiteConfig(includeTags = listOf("smoke", "null")),
+            "excludeTags:\n  -\n" to FlowSuiteConfig(excludeTags = listOf("null")),
+            "excludeTags: ~\n" to FlowSuiteConfig(),
+            "executionOrder:\n" to FlowSuiteConfig(),
+            "executionOrder: {}\n" to order(),
+            "executionOrder:\n  flowsOrder:\n    - a\n    - b\n" to order("a", "b"),
+            "executionOrder:\n  flowsOrder: []\n" to order(),
+            "executionOrder:\n  flowsOrder:\n    - 1\n    -\n" to order("1", "null"),
+            "executionOrder:\n  continueOnFailure: true\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: false\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure:\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: null\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: 'true'\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: 'True'\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: 'TRUE'\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: True\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: 'false'\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: 'False'\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: yes\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: no\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: on\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: 1\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: 0\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: 2\n" to order(continueOnFailure = true),
+            "executionOrder:\n  continueOnFailure: ''\n" to order(continueOnFailure = false),
+            "executionOrder:\n  continueOnFailure: ' '\n" to order(continueOnFailure = false),
+            "customField: x\nplatform:\n  ios:\n    disableAnimations: true\n" to FlowSuiteConfig(),
+            // Only the first document of a file is read, and a key written twice has its last value.
+            "flows: a\n---\nflows: b\n" to FlowSuiteConfig(flows = listOf("a")),
+            "flows: a\nflows: b\n" to FlowSuiteConfig(flows = listOf("b")),
+        )
 
-        val error = assertThrows<FlowSuiteLoadException> { FlowSuiteConfig.fromFile(file) }
-
-        assertThat(error).hasMessageThat().startsWith("The config file ${file.absolutePathString()} is not valid YAML: ")
-    }
-
-    @Test
-    fun `a file that does not hold keys and values is an error that names the file`() {
-        val file = file("- flowA\n- flowB\n")
-
-        val error = assertThrows<FlowSuiteLoadException> { FlowSuiteConfig.fromFile(file) }
-
-        assertThat(error).hasMessageThat()
-            .isEqualTo("The config file ${file.absolutePathString()} cannot be used: it must hold keys and values, but holds a list")
-    }
-
-    @Test
-    fun `a value of the wrong shape for a key the runner uses is an error that names the file and the key`() {
-        fun message(text: String): String {
-            val file = file(text)
-            val error = assertThrows<FlowSuiteLoadException> { FlowSuiteConfig.fromFile(file) }
-            return checkNotNull(error.message).removePrefix("The config file ${file.absolutePathString()} cannot be used: ")
+        cases.forEach { (text, expected) ->
+            assertWithMessage("The config read from:\n$text").that(readOrError(text)).isEqualTo(expected)
         }
+    }
 
-        assertThat(message("flows:\n  nested: value\n")).isEqualTo("flows must be a list of strings, but is keys and values")
-        assertThat(message("includeTags:\n  - [a, b]\n")).isEqualTo("includeTags must be a list of strings, but is a list")
-        assertThat(message("excludeTags:\n  - a: b\n")).isEqualTo("excludeTags must be a list of strings, but is a list")
-        assertThat(message("executionOrder: flowA\n")).isEqualTo("executionOrder must hold keys and values, but is `flowA`")
-        assertThat(message("executionOrder:\n  flowsOrder:\n    a: b\n"))
-            .isEqualTo("executionOrder.flowsOrder must be a list of strings, but is keys and values")
-        assertThat(message("executionOrder:\n  continueOnFailure: 3\n"))
-            .isEqualTo("executionOrder.continueOnFailure must be true or false, but is `3`")
+    @Test
+    fun `a config file the planner's reader rejects for a key the runner uses is an error that names the file`() {
+        val rejected = listOf(
+            "# nothing set yet\n",
+            "flows: [unclosed\n",
+            "- a\n- b\n",
+            "hello\n",
+            "flows: 5\n",
+            "flows: true\n",
+            "flows:\n  a: b\n",
+            "flows:\n  - [a, b]\n",
+            "flows:\n  - a: b\n",
+            "executionOrder: flowA\n",
+            "executionOrder: ''\n",
+            "executionOrder:\n  - a\n",
+            "executionOrder:\n  flowsOrder: a\n",
+            "executionOrder:\n  flowsOrder:\n",
+            "executionOrder:\n  flowsOrder:\n    a: b\n",
+            "executionOrder:\n  unknown: 1\n",
+            "executionOrder:\n  continueOnFailure: 'yes'\n",
+            "executionOrder:\n  continueOnFailure: 1.0\n",
+            "executionOrder:\n  continueOnFailure: maybe\n",
+            "executionOrder:\n  continueOnFailure: [true]\n",
+        )
+
+        rejected.forEach { text ->
+            val file = file(text)
+            val error = runCatching { FlowSuiteConfig.fromFile(file) }.exceptionOrNull()
+            assertWithMessage("What reading this config threw:\n$text").that(error).isInstanceOf(FlowSuiteLoadException::class.java)
+            assertWithMessage("The error for:\n$text").that(error).hasMessageThat()
+                .startsWith("The config file ${file.absolutePathString()} cannot be used: ")
+        }
+    }
+
+    /** The planner's reader rejects these: for a key the runner does not read, or for a document that is null. */
+    @Test
+    fun `a file that is wrong only where the runner does not read gives what it says about selection`() {
+        val accepted = mapOf(
+            "~\n" to FlowSuiteConfig(),
+            "platform: nonsense\nflows: a\n" to FlowSuiteConfig(flows = listOf("a")),
+            "testOutputDir: [a]\n" to FlowSuiteConfig(),
+            "disableRetries: maybe\n" to FlowSuiteConfig(),
+        )
+
+        accepted.forEach { (text, expected) ->
+            assertWithMessage("The config read from:\n$text").that(readOrError(text)).isEqualTo(expected)
+        }
+    }
+
+    @Test
+    fun `withCallerTags puts the caller's tags in front of the config's and keeps everything else`() {
+        val file =
+            file("flows: a\nincludeTags: configInclude\nexcludeTags: configExclude\nexecutionOrder:\n  flowsOrder:\n    - flowA\n")
+        val config = FlowSuiteConfig.fromFile(file)
+
+        val merged = config.withCallerTags(includeTags = listOf("callerInclude"), excludeTags = listOf("callerExclude"))
+
+        assertThat(merged).isEqualTo(
+            config.copy(includeTags = listOf("callerInclude", "configInclude"), excludeTags = listOf("callerExclude", "configExclude")),
+        )
+        assertThat(merged.file).isEqualTo(file)
+        assertThat(FlowSuiteConfig().withCallerTags(listOf("a"), emptyList())).isEqualTo(FlowSuiteConfig(includeTags = listOf("a")))
     }
 
     @Test
@@ -168,6 +253,9 @@ internal class FlowSuiteConfigTest {
         assertThat(FlowSuiteConfig.fromFile(empty).file).isEqualTo(empty)
         assertThat(FlowSuiteConfig().file).isNull()
     }
+
+    /** What a file with this text says about selection, or what reading it threw. */
+    private fun readOrError(text: String): Any = runCatching { read(file(text)) }.getOrElse { it }
 
     /** What a file says about selection, without the file it was read from. */
     private fun read(file: Path): FlowSuiteConfig = FlowSuiteConfig.fromFile(file).copy(file = null)

@@ -1,9 +1,11 @@
 package maestro.flowrunner
 
+import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
+import com.fasterxml.jackson.module.kotlin.KotlinModule
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.absolutePathString
@@ -32,78 +34,99 @@ data class FlowSuiteConfig(
     val executionOrder: ExecutionOrder? = null,
     val file: Path? = null,
 ) {
+    /**
+     * This config with a caller's tags added, such as the ones given on a command line. The caller's tags go
+     * in front of the config's, which is the order the "tags did not match" error lists them in. Everything
+     * else is kept, [file] included.
+     */
+    fun withCallerTags(includeTags: List<String>, excludeTags: List<String>): FlowSuiteConfig =
+        copy(includeTags = includeTags + this.includeTags, excludeTags = excludeTags + this.excludeTags)
+
     companion object {
 
         /**
          * Reads a config from a workspace config file. It only parses: it takes `flows`, `includeTags`,
-         * `excludeTags` and `executionOrder`, and ignores every other key, which belong to whoever reads
-         * them. An empty file gives the defaults. The config remembers [path] as its [file].
+         * `excludeTags` and `executionOrder`, and ignores every other top-level key, which belong to whoever
+         * reads them. An empty file gives the defaults. A file that holds only comments is an error. The config remembers [path] as its [file].
          *
-         * A list may be written as a single value, so `flows: login.yaml` is one glob. In `executionOrder`,
-         * a missing `continueOnFailure` is true and one written with no value is false.
+         * The four keys are bound the way `WorkspaceExecutionPlanner`'s reader binds them, so a file means
+         * here what it means there:
+         *
+         * - A list may be written as one string, so `flows: login.yaml` is one glob. An empty item of a
+         *   list is read as the string `null`.
+         * - In `executionOrder`, a missing `continueOnFailure` is true. One written with no value, or with
+         *   an empty one, is false, because only a value that reads as true has ever meant "go on".
+         * - A key inside `executionOrder` other than its two is an error.
          *
          * @throws FlowSuiteLoadException when the file cannot be read, is not valid YAML, or gives one of
          * those four keys a value of the wrong shape. The message names the file.
          */
         fun fromFile(path: Path): FlowSuiteConfig {
-            val root = parse(path)
-            if (root.isMissingNode || root.isNull) return FlowSuiteConfig(file = path)
-            if (!root.isObject) throw invalid(path, "it must hold keys and values, but holds ${describe(root)}")
+            val text = read(path)
+            val inFile = (if (text.isBlank()) null else bind(path, text)) ?: return FlowSuiteConfig(file = path)
 
             val defaults = FlowSuiteConfig()
             return FlowSuiteConfig(
-                flows = strings(path, "flows", root.get("flows")) ?: defaults.flows,
-                includeTags = strings(path, "includeTags", root.get("includeTags")) ?: defaults.includeTags,
-                excludeTags = strings(path, "excludeTags", root.get("excludeTags")) ?: defaults.excludeTags,
-                executionOrder = executionOrder(path, root.get("executionOrder")),
+                flows = inFile.flows?.let(::strings) ?: defaults.flows,
+                includeTags = inFile.includeTags?.let(::strings) ?: defaults.includeTags,
+                excludeTags = inFile.excludeTags?.let(::strings) ?: defaults.excludeTags,
+                executionOrder = inFile.executionOrder?.let {
+                    ExecutionOrder(flowsOrder = strings(it.flowsOrder), continueOnFailure = it.continueOnFailure == true)
+                },
                 file = path,
             )
         }
 
-        private val YAML = ObjectMapper(YAMLFactory())
+        /** The same mapper the planner's reader binds a workspace config with: YAML, and the Kotlin module. */
+        private val YAML = ObjectMapper(YAMLFactory()).registerModule(KotlinModule.Builder().build())
 
-        private fun parse(path: Path): JsonNode = try {
-            YAML.readTree(path.readText())
-        } catch (e: JsonProcessingException) {
-            throw FlowSuiteLoadException("The config file ${path.absolutePathString()} is not valid YAML: ${e.originalMessage}", e)
+        private fun read(path: Path): String = try {
+            path.readText()
         } catch (e: IOException) {
             throw FlowSuiteLoadException("The config file ${path.absolutePathString()} could not be read: $e", e)
         }
 
-        private fun executionOrder(path: Path, node: JsonNode?): ExecutionOrder? {
-            if (node == null || node.isNull) return null
-            if (!node.isObject) throw invalid(path, "executionOrder must hold keys and values, but is ${describe(node)}")
-            return ExecutionOrder(
-                flowsOrder = strings(path, "executionOrder.flowsOrder", node.get("flowsOrder")) ?: emptyList(),
-                continueOnFailure = continueOnFailure(path, node.get("continueOnFailure")),
-            )
+        /** The first document of the file, or null when that document is written as null. */
+        private fun bind(path: Path, text: String): ConfigInFile? = try {
+            YAML.createParser(text).use { it.readValueAs(ConfigInFile::class.java) }
+        } catch (e: JsonProcessingException) {
+            throw FlowSuiteLoadException("The config file ${path.absolutePathString()} cannot be used: ${e.originalMessage}", e)
         }
 
-        /** Missing is true. Written with no value is false, because only a written `true` has ever meant "go on". */
-        private fun continueOnFailure(path: Path, node: JsonNode?): Boolean = when {
-            node == null -> true
-            node.isNull -> false
-            node.isBoolean -> node.booleanValue()
-            node.isTextual && node.textValue() in listOf("true", "false") -> node.textValue().toBoolean()
-            else -> throw invalid(path, "executionOrder.continueOnFailure must be true or false, but is ${describe(node)}")
-        }
+        /** The binding leaves a null where a list has an empty item. It is kept as the string `null`, which is how it has always printed. */
+        private fun strings(list: List<String?>): List<String> = list.map { it ?: "null" }
+    }
+}
 
-        /** A list of strings, or one value standing for a list of one. Null when the key is missing or has no value. */
-        private fun strings(path: Path, key: String, node: JsonNode?): List<String>? = when {
-            node == null || node.isNull -> null
-            node.isValueNode -> listOf(node.asText())
-            node.isArray && node.all { it.isValueNode && !it.isNull } -> node.map { it.asText() }
-            else -> throw invalid(path, "$key must be a list of strings, but is ${describe(node)}")
-        }
+/**
+ * The part of a workspace config file the runner reads. Its types are the ones `WorkspaceConfig` in
+ * `maestro-orchestra-models` gives the same four keys, so the same YAML binds the same way. Every other
+ * top-level key is taken and dropped, whatever its value.
+ */
+private data class ConfigInFile(
+    val flows: StringList? = null,
+    val includeTags: StringList? = null,
+    val excludeTags: StringList? = null,
+    val executionOrder: ExecutionOrderInFile? = null,
+) {
+    @JsonAnySetter
+    @Suppress("unused", "UnusedParameter", "EmptyFunctionBlock")
+    fun setOtherKey(key: String, value: Any?) {
+    }
+}
 
-        private fun describe(node: JsonNode): String = when {
-            node.isObject -> "keys and values"
-            node.isArray -> "a list"
-            else -> "`${node.asText()}`"
-        }
+private data class ExecutionOrderInFile(
+    val continueOnFailure: Boolean? = true,
+    val flowsOrder: List<String?> = emptyList(),
+)
 
-        private fun invalid(path: Path, problem: String) =
-            FlowSuiteLoadException("The config file ${path.absolutePathString()} cannot be used: $problem")
+/** A list of strings that may be written as one string. */
+private class StringList : ArrayList<String?>() {
+    companion object {
+        @Suppress("unused")
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun parse(string: String): StringList = StringList().apply { add(string) }
     }
 }
 

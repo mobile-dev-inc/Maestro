@@ -23,6 +23,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     // FlowSuiteConfig.fromFile reads YAML, and so does the check that tells a config file from a flow.
     implementation(libs.jackson.dataformat.yaml)
+    // fromFile binds a config file's keys with the Kotlin module, as the reader of WorkspaceConfig does.
+    implementation(libs.jackson.module.kotlin)
     implementation(libs.slf4j.api)
 
     testImplementation(libs.junit.jupiter.api)

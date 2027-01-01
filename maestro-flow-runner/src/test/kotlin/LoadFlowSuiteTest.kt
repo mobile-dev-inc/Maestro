@@ -410,10 +410,7 @@ internal class LoadFlowSuiteTest {
         val configPath = configFile?.let(::path)
             ?: paths.filter { it.isDirectory() }.firstNotNullOfOrNull { Workspace(it).configFile }
         val fromFile = configPath?.let(FlowSuiteConfig::fromFile) ?: FlowSuiteConfig()
-        val config = fromFile.copy(
-            includeTags = includeTags + fromFile.includeTags,
-            excludeTags = excludeTags + fromFile.excludeTags,
-        )
+        val config = fromFile.withCallerTags(includeTags, excludeTags)
         return Workspace(path("/workspaces")).loadFlowSuite(config, executor, within = paths)
     }
 
