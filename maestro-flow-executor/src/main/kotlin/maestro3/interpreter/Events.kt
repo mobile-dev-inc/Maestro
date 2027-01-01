@@ -19,6 +19,10 @@ import maestro.utils.artifacts.ArtifactKind
  *
  * A listener decides nothing: what one throws is written to the log and the event goes on to the next listener.
  * An event that has started to be sent reaches every listener, also when the execution is cancelled meanwhile.
+ * So a listener that never returns holds the execution, whatever cap it is inside: a call to one is never cut off.
+ *
+ * An `Error` a listener throws is not the listener's to lose: the event still reaches the listeners after it,
+ * and the first `Error` is then thrown on to whoever sent the event.
  *
  * @param flowId the id every event carries.
  * @param clock the time each event is stamped with.
@@ -82,13 +86,17 @@ internal class Events(
     }
 
     private suspend fun toEach(method: String, call: suspend (FlowListener) -> Unit) = withContext(NonCancellable) {
+        var error: Error? = null
         listeners.forEach { listener ->
             @Suppress("TooGenericExceptionCaught") // Whatever a listener throws is the listener's, and changes nothing.
             try {
                 call(listener)
             } catch (thrown: Exception) {
                 log("A listener threw from $method, which changes nothing: $thrown")
+            } catch (thrown: Error) {
+                error = error ?: thrown
             }
         }
+        error?.let { throw it }
     }
 }

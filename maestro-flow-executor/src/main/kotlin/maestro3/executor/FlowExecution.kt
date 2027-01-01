@@ -63,6 +63,9 @@ internal class FlowExecution(
 
     private val log = ExecutionLog { this.clock.now() }
 
+    /** The first `Error` anything threw, which [execute] throws on once the execution has ended. */
+    private var error: Error? = null
+
     /** The one way to the listeners, for the interpreter and for the artifact writer. */
     private val events: Events by lazy { Events(flowFile.id, listeners, { this.clock.now() }, log::line) }
 
@@ -104,8 +107,12 @@ internal class FlowExecution(
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
      * An option that cannot be used ends the execution before that, with the flow not loaded.
      *
-     * Nothing is thrown from here but the caller's own cancel: a throw where no step is open is the execution's
-     * failure, an `InternalError`, and the rest of the ending follows it.
+     * No `Exception` is thrown from here but the caller's own cancel: a throw where no step is open is the
+     * execution's failure, an `InternalError`, and the rest of the ending follows it.
+     *
+     * An `Error` is not made a failure, whoever threw it: a listener, a step, or anything else. The execution
+     * still ends as any other does: the script engine is closed, the manifest is written and `FlowFinished` is
+     * sent, with an `InternalError` for what the flow came to. The first `Error` is then thrown on.
      *
      * The caller has cancelled when the job this is called in is cancelled, and that is asked once, when the
      * script engine has been closed. The execution then ends `Cancelled` whatever else failed, which the one
@@ -128,6 +135,7 @@ internal class FlowExecution(
         }
         val cancelled = job?.isCancelled == true
         val result = ended(cancelled, executed.then(closed), ports.artifacts, caps)
+        error?.let { throw it }
         if (cancelled) job?.ensureActive()
         return result
     }
@@ -194,7 +202,7 @@ internal class FlowExecution(
     /**
      * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. No step is
      * open where this is used, so there is no step to fail: this is what keeps a throw there from coming out of
-     * [execute].
+     * [execute]. An `Error` is kept as well, for [execute] to throw on once the execution has ended.
      *
      * @param doing what [work] does, for the failure's message.
      */
@@ -203,14 +211,17 @@ internal class FlowExecution(
         try {
             work()
         } catch (thrown: Exception) {
-            failed(
-                InternalError(
-                    code = FailureCodes.INTERNAL_ERROR,
-                    message = "Maestro failed while $doing, in a way it did not expect: $thrown",
-                    detail = thrown.stackTraceToString(),
-                ),
-            )
+            failed(unexpected(doing, thrown))
+        } catch (thrown: Error) {
+            error = error ?: thrown
+            failed(unexpected(doing, thrown))
         }
+
+    private fun unexpected(doing: String, thrown: Throwable): InternalError = InternalError(
+        code = FailureCodes.INTERNAL_ERROR,
+        message = "Maestro failed while $doing, in a way it did not expect: $thrown",
+        detail = thrown.stackTraceToString(),
+    )
 
     /** The variables the executor sets: the flow file's name, without its extension. */
     private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
