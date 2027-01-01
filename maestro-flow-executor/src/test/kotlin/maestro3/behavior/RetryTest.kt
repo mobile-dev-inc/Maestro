@@ -15,6 +15,7 @@ import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.COMMAND_UNSUPPORTED
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
@@ -260,5 +261,33 @@ class RetryTest {
         assertThat(ended).containsExactly(Failed to ELEMENT_NOT_FOUND, Failed to ELEMENT_NOT_FOUND)
         assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    /** The attempts are used up first: `optional` is applied to what the `retry` ends with. */
+    @Test
+    fun `optional on retry absorbs the expectation failure it ends with`() {
+        val flow = """
+            appId: com.example
+            ---
+            - retry:
+                maxRetries: 1
+                optional: true
+                commands:
+                  - tapOn: Next
+            - tapOn: After
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "Next")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("retry up to 1 times", Warned, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "Next"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "Next"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "After"""", Passed),
+        ).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
 }

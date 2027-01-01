@@ -378,6 +378,7 @@ The second is a spike call that follows what 2.x's code does.
 | `retry` does not retry a `DeviceUnavailable` | Design, Failures | RetryTest | `retry does not retry an unavailable device` |
 | `retry` does not retry an `InternalError` | Design, Failures | RetryTest | `retry does not retry an internal error` |
 | `maxRetries: 0` executes the body once | Spike call: `maxRetries` and `times` are whole numbers, 0 or more | RetryTest | `retry zero times executes the body once` |
+| `optional` on `retry` absorbs an expectation failure the `retry` ends with, once its attempts are used up: each attempt's step stays `Failed`, the `retry` step is `Warned`, and the flow goes on | Design, Failures. Spike call: `optional` is applied to the outcome of the last attempt, so it does not cut the attempts short | RetryTest | `optional on retry absorbs the expectation failure it ends with` |
 | `onFlowStart` executes before the commands, and `onFlowComplete` after them | Design, Interpreter | HooksTest | `onFlowStart executes before the commands and onFlowComplete after` |
 | When `onFlowStart` fails the commands are skipped, `onFlowComplete` still executes, and the flow's failure is the hook's | Design, Interpreter | HooksTest | `a failed onFlowStart skips the commands and onFlowComplete still executes` |
 | `onFlowComplete` executes after a command failed | Design, Interpreter | HooksTest | `onFlowComplete executes after a failed command` |
