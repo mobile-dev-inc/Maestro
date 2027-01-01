@@ -42,7 +42,8 @@ class Maestro3SingleFlowTest {
         platform: String? = "android",
         udid: String? = null,
         env: Map<String, String> = emptyMap(),
-    ): Maestro3Plan = planMaestro3(Maestro3Request(flow, platform, udid, env, outputRoot))
+        home: Path = dir.resolve("no-such-home"),
+    ): Maestro3Plan = planMaestro3(Maestro3Request(flow, platform, udid, env, outputRoot, home))
 
     private fun run(plan: Maestro3Plan): Maestro3Plan.Run {
         assertThat((plan as? Maestro3Plan.Refuse)?.message).isNull()
@@ -103,6 +104,56 @@ class Maestro3SingleFlowTest {
     @Test fun `the workspace root is the flow's own folder when no parent folder holds config yaml`() {
         val flow = flow("workspace/login/flow.yaml")
         assertThat(run(plan(flow = flow)).flowFile.workspaceRoot).isEqualTo(dir.resolve("workspace/login"))
+    }
+
+    @Test fun `the walk for the workspace root stops at the folder that holds a git folder`() {
+        dir.resolve("config.yaml").writeText("flows:\n  - '**'\n")
+        dir.resolve("repo/.git").createDirectories()
+        val flow = flow("repo/flows/flow.yaml")
+        assertThat(run(plan(flow = flow)).flowFile.workspaceRoot).isEqualTo(dir.resolve("repo/flows"))
+    }
+
+    @Test fun `the walk for the workspace root stops at the folder that holds a git file, as a worktree has`() {
+        dir.resolve("config.yaml").writeText("flows:\n  - '**'\n")
+        dir.resolve("repo").createDirectories().resolve(".git").writeText("gitdir: elsewhere\n")
+        val flow = flow("repo/flows/flow.yaml")
+        assertThat(run(plan(flow = flow)).flowFile.workspaceRoot).isEqualTo(dir.resolve("repo/flows"))
+    }
+
+    @Test fun `the folder that holds a git folder is the workspace root when it holds config yaml`() {
+        dir.resolve("config.yaml").writeText("flows:\n  - '**'\n")
+        dir.resolve("repo/.git").createDirectories()
+        dir.resolve("repo/config.yaml").writeText("flows:\n  - '**'\n")
+        val flow = flow("repo/flows/flow.yaml")
+        assertThat(run(plan(flow = flow)).flowFile.workspaceRoot).isEqualTo(dir.resolve("repo"))
+    }
+
+    @Test fun `the home directory is not the workspace root, though it holds config yaml`() {
+        val home = dir.resolve("home").createDirectories()
+        home.resolve("config.yaml").writeText("theme: dark\n")
+        val flow = flow("home/projects/app/flow.yaml")
+        assertThat(run(plan(flow = flow, home = home)).flowFile.workspaceRoot).isEqualTo(home.resolve("projects/app"))
+    }
+
+    @Test fun `a folder above the home directory is not the workspace root, though it holds config yaml`() {
+        val home = dir.resolve("home").createDirectories()
+        dir.resolve("config.yaml").writeText("theme: dark\n")
+        val flow = flow("home/projects/app/flow.yaml")
+        assertThat(run(plan(flow = flow, home = home)).flowFile.workspaceRoot).isEqualTo(home.resolve("projects/app"))
+    }
+
+    @Test fun `a folder above the home directory is not the workspace root for a flow outside the home directory`() {
+        val home = dir.resolve("users/ada").createDirectories()
+        dir.resolve("config.yaml").writeText("theme: dark\n")
+        val flow = flow("scratch/app/flow.yaml")
+        assertThat(run(plan(flow = flow, home = home)).flowFile.workspaceRoot).isEqualTo(dir.resolve("scratch/app"))
+    }
+
+    @Test fun `a folder below the home directory that holds config yaml is the workspace root`() {
+        val home = dir.resolve("home").createDirectories()
+        home.resolve("projects/config.yaml").also { it.parent.createDirectories() }.writeText("flows:\n  - '**'\n")
+        val flow = flow("home/projects/app/flow.yaml")
+        assertThat(run(plan(flow = flow, home = home)).flowFile.workspaceRoot).isEqualTo(home.resolve("projects"))
     }
 
     @Test fun `the output directory is maestro3 and the flow's name under the output root`() {

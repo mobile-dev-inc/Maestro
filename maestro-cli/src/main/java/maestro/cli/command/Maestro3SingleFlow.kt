@@ -38,6 +38,8 @@ internal class Maestro3Request(
     val udid: String?,
     val env: Map<String, String>,
     val outputRoot: Path,
+    /** The user's home directory. The walk for the workspace root does not look at it, or at a folder above it. */
+    val home: Path = Path.of(System.getProperty("user.home")),
 )
 
 internal sealed interface Maestro3Plan {
