@@ -9,13 +9,22 @@ import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 
 /**
  * What a script cannot reach: files, Java classes, other scripts and modules, the process env and system
  * properties, and anything of a host object but the methods it is given.
  *
- * Each case tries a way that works when the engine is not sandboxed, so it fails if the sandbox is taken away.
+ * Each assertion tries a way that works when part of the sandbox is taken away, and each was seen to fail then:
+ *
+ * - with Java class lookup allowed: `Java type fails`, and the Java names among the globals not given;
+ * - with every method of a host object allowed, not only the listed ones: `a host object's class is not reachable`;
+ * - with both of those: `process env is not readable` and `a system property is not readable`. Either rule
+ *   alone keeps them closed, and a script has no other way to them;
+ * - with files readable: `importing a module fails` and `reading a file fails`;
+ * - with the engine's own globals left in: `load fails`, and the rest of the globals not given.
  *
  * A case about something refused first shows, on the same engine, that a plain expression evaluates. An engine
  * that refused everything would otherwise pass it.
@@ -83,30 +92,51 @@ class SandboxTest {
         }
     }
 
+    /**
+     * The only way to the process env from JavaScript is a Java class. `process.env` is not tried: GraalJS has no
+     * `process` as the engine configures it, so reading it fails with no sandbox at all.
+     */
     @Test
     fun `process env is not readable`() = inAnEngineThatEvaluates { scripts ->
-        assertRefused(scripts, "process.env.PATH")
         assertRefused(scripts, """java.lang.System.getenv("PATH")""")
     }
 
     @Test
     fun `a system property is not readable`() = inAnEngineThatEvaluates { scripts ->
         assertRefused(scripts, """java.lang.System.getProperty("user.home")""")
-        assertRefused(scripts, """Java.type("java.lang.System").getProperty("user.home")""")
     }
 
+    /**
+     * `http` is the one host object a script is given. Everything else it is given is a JavaScript value, which
+     * has no class to reach whatever the engine allows.
+     */
     @Test
     fun `a host object's class is not reachable`() = inAnEngineThatEvaluates { scripts ->
         // The object is there and its listed method is a function, so what is refused below is the rest of it.
         assertThat(scripts.evaluate("typeof http.get", scope())).isEqualTo(returned(ScriptValue.Text("function")))
-        assertRefused(scripts, "http.getClass().forName('java.lang.System')")
 
-        // Every other name the engine gives a script is held to the same: it is there, and it is not a way to Java.
-        listOf("http", "maestro", "console", "output", "json").forEach { given ->
-            assertWithMessage(given).that(scripts.evaluate("typeof $given !== 'undefined'", scope()))
-                .isEqualTo(returned(ScriptValue.Bool(true)))
-            assertRefused(scripts, "$given.getClass()")
-            assertRefused(scripts, "$given.hashCode()")
+        assertRefused(scripts, "http.getClass()")
+        assertRefused(scripts, "http.hashCode()")
+    }
+
+    /**
+     * In turn: what GraalJS gives a script to load and evaluate other code, to print past the console, and to
+     * ask about the engine, and then the names it gives for Java's packages and classes when class lookup is
+     * allowed. `console`, which a script is given, is the control: it is read the same way and is there.
+     */
+    @TestFactory
+    fun `the globals that reach outside the script are not given`(): List<DynamicTest> {
+        val notGiven = listOf("load", "loadWithNewGlobal", "print", "printErr", "Graal") +
+            listOf("Java", "Packages", "java", "javafx", "javax", "com", "org", "edu")
+        return notGiven.map { name ->
+            DynamicTest.dynamicTest("$name is not given to a script") {
+                inAnEngine { scripts ->
+                    val kinds = scripts.evaluate("[typeof console, typeof $name]", scope())
+
+                    val expected = listOf(ScriptValue.Text("object"), ScriptValue.Text("undefined"))
+                    assertThat(kinds).isEqualTo(returned(ScriptValue.ListOf(expected)))
+                }
+            }
         }
     }
 
