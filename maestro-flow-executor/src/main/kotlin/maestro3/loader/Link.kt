@@ -66,7 +66,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
             file = header.file,
         )
         val body = commands(flow.commands, within)
-        return Flow(linkedHeader, body, within.dependsOn.map(::WorkspaceFile), flow.mentioningFile)
+        return Flow(linkedHeader, body, within.dependsOn.toList(), flow.mentioningFile)
     }
 
     private fun commands(commands: List<FlowCommand>, within: Within): List<FlowCommand> =
@@ -95,8 +95,8 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         }
         if (path !in linked && path !in unusable) read(found, command, named, within)
         val flow = linked[path] ?: return null
-        within.dependsOn.add(path)
-        within.dependsOn.addAll(flow.files.map { it.path })
+        within.dependsOn.add(WorkspaceFile(path, files.reported(found)))
+        within.dependsOn.addAll(flow.files)
         return named.copy(path = path)
     }
 
@@ -121,7 +121,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
             diagnostic(command, "`${named.written}` cannot be read")
             return null
         }
-        within.dependsOn.add(found.realPath)
+        within.dependsOn.add(WorkspaceFile(found.realPath, files.reported(found)))
         return named.copy(path = found.realPath, source = text, mentioningFile = files.mentioningFile(found.realPath))
     }
 
@@ -147,7 +147,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
      * Where the commands being linked are.
      *
      * @property chain the flow files from the top-level flow down to the one the commands are in.
-     * @property dependsOn the real path of every file that flow has been found to depend on.
+     * @property dependsOn every file that flow has been found to depend on.
      */
-    private class Within(val chain: List<Reached>, val dependsOn: MutableSet<Path>)
+    private class Within(val chain: List<Reached>, val dependsOn: MutableSet<WorkspaceFile>)
 }

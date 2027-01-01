@@ -51,7 +51,7 @@ private class FlowInfoMapping(
             tags = header.tags,
             appId = appIdAsWritten(header),
             properties = emptyMap(),
-            files = flow.files.map { it.path },
+            files = flow.files.map { it.reported },
             warnings = warnings,
             onFlowStart = list(header.onFlowStart, FlowList.OnFlowStart),
             commands = list(flow.commands, FlowList.Commands),

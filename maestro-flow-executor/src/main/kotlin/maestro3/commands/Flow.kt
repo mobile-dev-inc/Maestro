@@ -76,8 +76,14 @@ internal data class SubflowRef(val path: Path, val written: String)
  */
 internal data class ScriptFile(val path: Path, val written: String, val source: String, val mentioningFile: MentioningFile)
 
-/** A file in the workspace that a flow depends on, by its checked real path. */
-internal data class WorkspaceFile(val path: Path)
+/**
+ * A file in the workspace that a flow depends on.
+ *
+ * @property path its checked real path.
+ * @property reported the file as `readFlow` names it: its real place inside the workspace, under the workspace
+ * root as the caller gave it.
+ */
+internal data class WorkspaceFile(val path: Path, val reported: Path)
 
 /**
  * A file of the workspace, as the file that mentions a path: what the path is resolved from. Nothing here can
