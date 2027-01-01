@@ -2,6 +2,8 @@ package maestro.flowrunner
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -22,7 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 import kotlin.io.path.Path
-import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 internal class FlowSuiteRunnerTest {
@@ -238,7 +240,7 @@ internal class FlowSuiteRunnerTest {
     }
 
     @Test
-    fun `a listener that throws from an executor's event changes nothing, and the other listeners still get every event`() {
+    fun `the listeners are handed to the executor, so when one throws from an executor's event and the executor goes on, so does the run`() {
         val executor = ScriptedFlowExecutor()
         val failing = RecordingSuiteListener(failsOn = { it is FlowStarted || it is FlowFinished })
         val other = RecordingSuiteListener()
@@ -253,8 +255,9 @@ internal class FlowSuiteRunnerTest {
     }
 
     @Test
-    fun `an entry carries the flow, its name as the execution gave it, the verdict, the failure and a duration`() {
-        val executor = ScriptedFlowExecutor(mapOf("a.yaml" to Script.Ends(Verdict.Failed, FAILURE)))
+    fun `an entry carries the flow, its name as the execution gave it, the verdict, the failure and how long it took`() {
+        val executor =
+            ScriptedFlowExecutor(mapOf("a.yaml" to Script.Ends(Verdict.Failed, FAILURE, takes = 200.milliseconds)))
 
         val result = run(FlowSuite(otherFlows = flows("a", "b")), executor)
 
@@ -264,8 +267,11 @@ internal class FlowSuiteRunnerTest {
         assertThat(failed.name).isEqualTo("Flow a.yaml")
         assertThat(failed.verdict).isEqualTo(Verdict.Failed)
         assertThat(failed.failure).isEqualTo(FAILURE)
-        assertThat(failed.duration).isAtLeast(Duration.ZERO)
         val passed = result.flows[1] as FlowResult.Executed
+        // The first flow waits 200 ms and the second does not wait. The margins allow for a coarse clock.
+        assertThat(failed.duration).isAtLeast(150.milliseconds)
+        assertThat(failed.duration).isLessThan(30.seconds)
+        assertThat(passed.duration).isLessThan(failed.duration)
         assertThat(passed.verdict).isEqualTo(Verdict.Passed)
         assertThat(passed.failure).isNull()
     }
@@ -343,6 +349,135 @@ internal class FlowSuiteRunnerTest {
     }
 
     @Test
+    fun `a cancel while SuiteStarted is sent runs no flow`() {
+        val executor = ScriptedFlowExecutor()
+        val listener = ActingSuiteListener { if (it is SuiteStarted) cancelRun() }
+
+        val run = runInJob(FlowSuite(orderedFlows = flows("a"), otherFlows = flows("b", "c")), executor, listener)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(run.returned).isNull()
+        assertThat(executor.executions).isEmpty()
+        assertThat(optionsAskedFor).isEmpty()
+        assertThat(listener.events).hasSize(2)
+        assertThat(run.finished(listener)).containsExactly("a.yaml: not run", "b.yaml: not run", "c.yaml: not run").inOrder()
+    }
+
+    @Test
+    fun `a cancel while a listener gets a flow's last event runs no flow after it, though the executor never notices`() {
+        val executor = ScriptedFlowExecutor()
+        val listener = ActingSuiteListener { if (it is FlowFinished && it.flowId == "a.yaml") cancelRun() }
+
+        val run = runInJob(FlowSuite(otherFlows = flows("a", "b", "c")), executor, listener)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(run.returned).isNull()
+        assertThat(executor.executions.map { it.flowId }).containsExactly("a.yaml")
+        assertThat(optionsAskedFor).containsExactly("a.yaml")
+        assertThat(run.finished(listener)).containsExactly("a.yaml: Passed", "b.yaml: not run", "c.yaml: not run").inOrder()
+    }
+
+    @Test
+    fun `a cancel between two flows runs no flow after it`() {
+        val executor = ScriptedFlowExecutor(afterExecution = { if (it == "a.yaml") cancelRun() })
+        val listener = ActingSuiteListener()
+        val suite = FlowSuite(orderedFlows = flows("a", "b"), otherFlows = flows("c"))
+
+        val run = runInJob(suite, executor, listener)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(executor.executions.map { it.flowId }).containsExactly("a.yaml")
+        assertThat(optionsAskedFor).containsExactly("a.yaml")
+        assertThat(run.finished(listener)).containsExactly("a.yaml: Passed", "b.yaml: not run", "c.yaml: not run").inOrder()
+    }
+
+    @Test
+    fun `a cancel while a flow's options are made does not execute that flow`() {
+        val executor = ScriptedFlowExecutor()
+        val listener = ActingSuiteListener()
+        val optionsFor = { flowFile: FlowFile ->
+            if (flowFile.id == "b.yaml") cancelRun()
+            optionsFor(flowFile)
+        }
+
+        val run = runInJob(FlowSuite(otherFlows = flows("a", "b", "c")), executor, listener, optionsFor = optionsFor)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(executor.executions.map { it.flowId }).containsExactly("a.yaml")
+        assertThat(optionsAskedFor).containsExactly("a.yaml", "b.yaml").inOrder()
+        assertThat(run.finished(listener)).containsExactly("a.yaml: Passed", "b.yaml: not run", "c.yaml: not run").inOrder()
+    }
+
+    @Test
+    fun `a cancel while the last flow's last event is sent is rethrown, and the flow keeps its verdict`() {
+        val executor = ScriptedFlowExecutor()
+        val listener = ActingSuiteListener { if (it is FlowFinished && it.flowId == "b.yaml") cancelRun() }
+
+        val run = runInJob(FlowSuite(otherFlows = flows("a", "b")), executor, listener)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(run.returned).isNull()
+        assertThat(run.finished(listener)).containsExactly("a.yaml: Passed", "b.yaml: Passed").inOrder()
+    }
+
+    @Test
+    fun `a cancel while SuiteFinished is sent is rethrown, and the other listeners still get the event`() {
+        val executor = ScriptedFlowExecutor()
+        val cancelling = ActingSuiteListener { if (it is SuiteFinished) cancelRun() }
+        val suspending = RecordingSuiteListener()
+        val other = ActingSuiteListener()
+
+        val run = runInJob(FlowSuite(otherFlows = flows("a", "b")), executor, cancelling, suspending, other)
+
+        assertThat(run.thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(run.returned).isNull()
+        assertThat(executor.executions).hasSize(2)
+        assertThat(suspending.events.last()).isInstanceOf(SuiteFinished::class.java)
+        assertThat(run.finished(other)).containsExactly("a.yaml: Passed", "b.yaml: Passed").inOrder()
+    }
+
+    @Test
+    fun `a listener that throws an error from SuiteStarted changes nothing, and the other listeners still get the event`() {
+        val failing = ActingSuiteListener { if (it is SuiteStarted) TODO("This listener is not written yet") }
+        val other = ActingSuiteListener()
+        val executor = ScriptedFlowExecutor()
+
+        val result = run(FlowSuite(otherFlows = flows("a", "b")), executor, failing, other)
+
+        assertThat(result.flows.map { it.summary() }).containsExactly("a.yaml: Passed", "b.yaml: Passed").inOrder()
+        assertThat(other.events).containsExactlyElementsIn(
+            listOf(SuiteStarted(flows("a", "b"))) + executor.sent + listOf(SuiteFinished(result)),
+        ).inOrder()
+    }
+
+    @Test
+    fun `a listener that throws an error from SuiteFinished changes nothing, and the other listeners still get the event`() {
+        val failing =
+            ActingSuiteListener { if (it is SuiteFinished) throw AssertionError("The listener's own check failed") }
+        val other = ActingSuiteListener()
+
+        val result = run(FlowSuite(otherFlows = flows("a")), ScriptedFlowExecutor(), failing, other)
+
+        assertThat(result.allPassed).isTrue()
+        assertThat(other.events.last()).isEqualTo(SuiteFinished(result))
+    }
+
+    @Test
+    fun `a listener that throws from SuiteFinished does not hide the exception the run ended with`() {
+        val failing =
+            ActingSuiteListener { if (it is SuiteFinished) throw AssertionError("The listener's own check failed") }
+        val optionsFor = { _: FlowFile -> error("No output folder") }
+
+        val error = assertThrows<IllegalStateException> {
+            runBlocking {
+                runner.run(FlowSuite(otherFlows = flows("a")), ScriptedFlowExecutor(), DEVICE, optionsFor, listOf(failing))
+            }
+        }
+
+        assertThat(error).hasMessageThat().isEqualTo("No output folder")
+    }
+
+    @Test
     fun `an executor that throws gives an errored entry with an internal error, and the run goes on`() {
         val executor =
             ScriptedFlowExecutor(mapOf("a.yaml" to Script.Throws(IllegalArgumentException("The executor broke"))))
@@ -359,16 +494,28 @@ internal class FlowSuiteRunnerTest {
         assertThat(errored.name).isEqualTo("a")
         assertThat(result.flows[1].summary()).isEqualTo("b.yaml: Passed")
         assertThat(result.allPassed).isFalse()
-        assertThat(listener.events.last()).isEqualTo(SuiteFinished(result))
+        // The runner sends no event in the executor's place: nothing arrives for the flow whose execution threw,
+        // and SuiteFinished is where a listener finds its entry.
+        assertThat(executor.sent.map { it.flowId }.distinct()).containsExactly("b.yaml")
+        assertThat(listener.events).containsExactlyElementsIn(
+            listOf(SuiteStarted(flows("a", "b"))) + executor.sent + listOf(SuiteFinished(result)),
+        ).inOrder()
     }
 
     @Test
     fun `an executor that throws in an ordered flow stops the rest of the ordered flows like any failure`() {
         val executor =
             ScriptedFlowExecutor(mapOf("first.yaml" to Script.Throws(IllegalArgumentException("The executor broke"))))
+        val listener = RecordingSuiteListener()
 
-        val result =
-            run(FlowSuite(orderedFlows = flows("first", "second"), orderedFlowsContinueOnFailure = false, otherFlows = flows("a")), executor)
+        val result = run(
+            FlowSuite(orderedFlows = flows("first", "second"), orderedFlowsContinueOnFailure = false, otherFlows = flows("a")),
+            executor,
+            listener,
+        )
+
+        assertThat(listener.events.filterIsInstance<FlowFinished>().map { it.flowId }).containsExactly("a.yaml")
+        assertThat(listener.events.last()).isEqualTo(SuiteFinished(result))
 
         assertThat(result.flows.map { it.summary() })
             .containsExactly("first.yaml: Errored", "second.yaml: not run", "a.yaml: Passed").inOrder()
@@ -402,6 +549,45 @@ internal class FlowSuiteRunnerTest {
         val finished = listener.events.last() as SuiteFinished
         assertThat(finished.result.flows.map { it.summary() })
             .containsExactly("a.yaml: Passed", "b.yaml: not run", "c.yaml: not run").inOrder()
+    }
+
+    /** What a run in a job of its own ended with: the cancellation it threw, or the result it returned. */
+    private inner class EndedRun(val thrown: Throwable?, val returned: FlowSuiteResult?) {
+
+        /** The entries of the result a listener got with SuiteFinished, which is the last event it got. */
+        fun finished(listener: ActingSuiteListener): List<String> =
+            (listener.events.last() as SuiteFinished).result.flows.map { it.summary() }
+    }
+
+    private var runJob: Job? = null
+
+    /** Cancels the run [runInJob] started. It does not throw, so the code that calls it goes on. */
+    private fun cancelRun() = checkNotNull(runJob) { "No run was started with runInJob" }.cancel()
+
+    /** Runs a suite in a job that [cancelRun] cancels, and waits for it to end. */
+    private fun runInJob(
+        suite: FlowSuite,
+        executor: ScriptedFlowExecutor,
+        vararg listeners: FlowSuiteListener,
+        optionsFor: (FlowFile) -> FlowOptions = ::optionsFor,
+    ): EndedRun {
+        var thrown: Throwable? = null
+        var returned: FlowSuiteResult? = null
+        runBlocking {
+            withTimeout(30.seconds) {
+                val job = launch(start = CoroutineStart.LAZY) {
+                    try {
+                        returned = runner.run(suite, executor, DEVICE, optionsFor, listeners.toList())
+                    } catch (e: CancellationException) {
+                        thrown = e
+                        throw e
+                    }
+                }
+                runJob = job
+                job.join()
+            }
+        }
+        return EndedRun(thrown, returned)
     }
 
     private fun run(suite: FlowSuite, executor: ScriptedFlowExecutor, vararg listeners: FlowSuiteListener): FlowSuiteResult =

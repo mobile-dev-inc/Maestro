@@ -41,9 +41,17 @@ interface FlowSuiteRunner {
      * [SuiteFinished]. See [FlowSuiteListener] for the rules.
      *
      * A flow that does not pass is an entry of the result, not an exception. The caller stops a run by
-     * cancelling the coroutine: the execution in flight ends as cancelled, the flows after it are not run,
-     * [SuiteFinished] is sent, and the cancellation is rethrown. If [optionsFor] throws, the run ends the
-     * same way, with that exception.
+     * cancelling the coroutine: the execution in flight ends as cancelled, the flows after it are not run
+     * and no options are asked for them, [SuiteFinished] is sent, and the cancellation is rethrown. The
+     * runner looks for a cancel itself before it starts each flow, so this holds for an executor that does
+     * not notice one. A cancel that arrives after the last flow, or while [SuiteFinished] is sent, is
+     * rethrown too, and the entries keep the verdicts the flows ended with. If [optionsFor] throws, the run
+     * ends the same way, with that exception.
+     *
+     * **The result is the suite's final word on every flow**, and [SuiteFinished] carries it. An entry's
+     * verdict and failure are what [FlowExecutor.execute] returned. The runner sends no event in an
+     * executor's place: when an executor throws, which the contract does not allow, listeners get no
+     * [maestro.flowexecutor.contract.FlowFinished] for that flow, and its entry is the only record of it.
      *
      * The runner does not retry a flow, run two flows at once, or limit how long one takes.
      *
@@ -83,11 +91,16 @@ class SequentialFlowSuiteRunner : FlowSuiteRunner {
     ): FlowSuiteResult {
         val results = mutableListOf<FlowResult>()
         // Executes one flow and records its entry. The entry is recorded even when the call throws a cancellation.
+        // An executor need not notice a cancel, so the runner looks for one itself before each thing it starts.
         val executeAndRecord: suspend (FlowFile) -> FlowResult.Executed = { flowFile ->
-            execute(flowFile, executor, device, optionsFor(flowFile), listeners, results::add)
+            currentCoroutineContext().ensureActive()
+            val options = optionsFor(flowFile)
+            currentCoroutineContext().ensureActive()
+            execute(flowFile, executor, device, options, listeners, results::add)
         }
         try {
             notify(listeners, "SuiteStarted") { it.onSuiteStarted(SuiteStarted(suite.flows)) }
+            currentCoroutineContext().ensureActive()
             for (flowFile in suite.orderedFlows) {
                 val result = executeAndRecord(flowFile)
                 if (result.verdict != Verdict.Passed && !suite.orderedFlowsContinueOnFailure) {
@@ -97,6 +110,7 @@ class SequentialFlowSuiteRunner : FlowSuiteRunner {
             }
             results += suite.orderedFlows.drop(results.size).map { FlowResult.NotRun(it) }
             suite.otherFlows.forEach { executeAndRecord(it) }
+            currentCoroutineContext().ensureActive()
         } finally {
             // When the run ends early, the flows it did not get to are not run. A cancelled coroutine cannot
             // call a listener that suspends, so the last event is sent from where the cancel cannot reach.
@@ -105,6 +119,8 @@ class SequentialFlowSuiteRunner : FlowSuiteRunner {
                 notify(listeners, "SuiteFinished") { it.onSuiteFinished(SuiteFinished(FlowSuiteResult(results.toList()))) }
             }
         }
+        // A cancel that arrived while SuiteFinished was sent.
+        currentCoroutineContext().ensureActive()
         return FlowSuiteResult(results.toList())
     }
 
@@ -160,15 +176,16 @@ class SequentialFlowSuiteRunner : FlowSuiteRunner {
     }
 
     /**
-     * Sends one of the runner's own events to every listener, in order. A listener that throws is logged and
-     * the next one still gets the event. When the caller has cancelled the run, the cancellation goes on.
+     * Sends one of the runner's own events to every listener, in order. Whatever a listener throws, an
+     * [Error] included, is logged, and the next listener still gets the event. A cancellation is the one
+     * exception: when the caller has cancelled the run, it goes on.
      */
     private suspend fun notify(listeners: List<FlowSuiteListener>, event: String, call: suspend (FlowSuiteListener) -> Unit) {
         for (listener in listeners) {
             try {
                 call(listener)
-            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                currentCoroutineContext().ensureActive()
+            } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+                if (e is CancellationException) currentCoroutineContext().ensureActive()
                 logger.warn("A listener threw from {}. The run goes on.", event, e)
             }
         }

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import maestro.flowexecutor.contract.Cancelled
@@ -25,12 +26,13 @@ import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.id
 import maestro.utils.artifacts.ArtifactManifest
 import java.time.Instant
+import kotlin.time.Duration
 
 /** What a [ScriptedFlowExecutor] does with one flow. */
 sealed interface Script {
 
-    /** The flow starts, runs one step and ends with this verdict. */
-    data class Ends(val verdict: Verdict, val failure: Failure? = null) : Script
+    /** The flow starts, runs one step, which takes [takes], and ends with this verdict. */
+    data class Ends(val verdict: Verdict, val failure: Failure? = null, val takes: Duration = Duration.ZERO) : Script
 
     /** The flow does not load: no [FlowStarted], and a [FlowFinished] with this failure. */
     data class DoesNotLoad(val failure: Failure) : Script
@@ -48,9 +50,18 @@ data class Execution(val flowId: String, val device: String, val options: FlowOp
 /**
  * An executor for the runner's tests. Its device is a string. Each flow does what [scripts] says for its
  * id, and passes when it says nothing. It follows the contract's listener rules: a listener that throws
- * changes nothing, and the events after a cancel are sent from where the cancel cannot interrupt them.
+ * changes nothing, and the events after a cancel are sent from where the cancel cannot interrupt them. A
+ * cancellation that comes out of a listener is not swallowed: it ends the execution.
+ *
+ * Unless a script says to wait, the executor never suspends of its own accord, so it does not notice a
+ * cancel. A runner that relied on the executor to notice one would go on to the next flow.
+ *
+ * @param afterExecution called with the flow's id when an execution is over, just before `execute` returns.
  */
-class ScriptedFlowExecutor(private val scripts: Map<String, Script> = emptyMap()) : FlowExecutor<String> {
+class ScriptedFlowExecutor(
+    private val scripts: Map<String, Script> = emptyMap(),
+    private val afterExecution: (String) -> Unit = {},
+) : FlowExecutor<String> {
 
     /** Every call of [execute], in order. */
     val executions = mutableListOf<Execution>()
@@ -71,6 +82,7 @@ class ScriptedFlowExecutor(private val scripts: Map<String, Script> = emptyMap()
             is Script.DoesNotLoad -> finish(flowId, FlowExecutionResult(Verdict.Failed, script.failure, ArtifactManifest()), listeners)
             is Script.Ends -> {
                 start(flowId, listeners)
+                if (script.takes > Duration.ZERO) delay(script.takes)
                 finish(flowId, FlowExecutionResult(script.verdict, script.failure, ArtifactManifest()), listeners)
             }
             Script.WaitsUntilCancelled -> {
@@ -103,6 +115,7 @@ class ScriptedFlowExecutor(private val scripts: Map<String, Script> = emptyMap()
     private suspend fun finish(flowId: String, result: FlowExecutionResult, listeners: List<FlowListener>): FlowExecutionResult {
         val flowFinished = FlowFinished(flowId, result, Instant.now())
         send(flowFinished, listeners) { it.onFlowFinished(flowFinished) }
+        afterExecution(flowId)
         return result
     }
 
@@ -111,8 +124,9 @@ class ScriptedFlowExecutor(private val scripts: Map<String, Script> = emptyMap()
         listeners.forEach { listener ->
             try {
                 call(listener)
-            } catch (_: IllegalStateException) {
-                // A listener that throws changes nothing.
+            } catch (e: Exception) {
+                // A listener that throws changes nothing, unless what it throws is a cancellation.
+                if (e is CancellationException) throw e
             }
         }
     }
@@ -145,5 +159,34 @@ class RecordingSuiteListener(private val failsOn: (Any) -> Boolean = { false }) 
         yield()
         events.add(event)
         check(!failsOn(event)) { "The listener fails on $event" }
+    }
+}
+
+/**
+ * A listener that does something when an event arrives and never suspends, so a cancel does not stop it
+ * from getting the events that follow. It records every event before it acts on it.
+ *
+ * @param act called with each event. It may throw, or cancel the run.
+ */
+class ActingSuiteListener(private val act: (Any) -> Unit = {}) : FlowSuiteListener {
+
+    /** Every event received, in order. */
+    val events = mutableListOf<Any>()
+
+    override suspend fun onSuiteStarted(event: SuiteStarted) = receive(event)
+
+    override suspend fun onFlowStarted(event: FlowStarted) = receive(event)
+
+    override suspend fun onStepStarted(event: StepStarted) = receive(event)
+
+    override suspend fun onStepFinished(event: StepFinished) = receive(event)
+
+    override suspend fun onFlowFinished(event: FlowFinished) = receive(event)
+
+    override suspend fun onSuiteFinished(event: SuiteFinished) = receive(event)
+
+    private fun receive(event: Any) {
+        events.add(event)
+        act(event)
     }
 }
