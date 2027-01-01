@@ -245,6 +245,7 @@ class Orchestra(
 
         var flowSuccess = false
         var exception: Throwable? = null
+        var hookCancellation: CancellationException? = null
         try {
             executeDefineVariablesCommands(commands, config)
             // After the variables: `appId: ${APP_ID}` only evaluates once they are defined.
@@ -288,7 +289,10 @@ class Orchestra(
                         )
                     } catch (e: CancellationException) {
                         // The whole run is being killed (timeout/cancel), not a hook failure — propagate.
-                        throw e
+                        // Not from here: that would skip onFlowEnd, which detaches this flow's log capture
+                        // and writes manifest.json. It is rethrown below, once the flow has been ended.
+                        hookCancellation = e
+                        false
                     } catch (e: Throwable) {
                         // Must not escape this `finally`: that skips onFlowEnd, where device logs are
                         // collected and manifest.json written, so a failed run would ship no logs.
@@ -308,6 +312,8 @@ class Orchestra(
             artifactsGenerator.appCrashReport = crash // saved into the bundle with the other artifacts
 
             dispatch("onFlowEnd") { it.onFlowEnd() }
+
+            hookCancellation?.let { throw it }
 
             // A failed flow whose app crashed failed because of the crash. This is the one place the
             // crash is raised; the failing command's own error rides along.

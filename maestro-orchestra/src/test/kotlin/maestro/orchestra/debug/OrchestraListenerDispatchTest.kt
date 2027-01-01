@@ -5,6 +5,11 @@ import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import maestro.DeviceInfo
 import maestro.KeyCode
@@ -1210,6 +1215,85 @@ class OrchestraListenerDispatchTest {
             "inner" to "inner",
             "condition" to "repeat",
         ).inOrder()
+    }
+
+    private fun configWithCompleteHook(hook: MaestroCommand) = MaestroCommand(
+        applyConfigurationCommand = ApplyConfigurationCommand(
+            config = MaestroConfig(onFlowComplete = MaestroOnFlowComplete(commands = listOf(hook))),
+        ),
+    )
+
+    private val openLink = MaestroCommand(openLinkCommand = OpenLinkCommand(link = "https://example.com"))
+
+    @Test
+    fun `a cancel during an onFlowComplete hook still ends the flow for listeners, once, and writes the manifest`() {
+        val listener = AdditionsListener()
+        val hookStarted = CompletableDeferred<Unit>()
+        val maestro = mockMaestro()
+        coEvery { maestro.openLink(any(), any(), any(), any()) } coAnswers {
+            hookStarted.complete(Unit)
+            awaitCancellation()
+        }
+        val orchestra = Orchestra(maestro = maestro, artifactsDir = tempDir, listeners = listOf(listener))
+
+        val thrown = runBlocking {
+            val flow = async(Dispatchers.Default) { runCatching { orchestra.runFlow(listOf(configWithCompleteHook(openLink), completedLeaf)) } }
+            hookStarted.await()
+            flow.cancel()
+            runCatching { flow.await() }.exceptionOrNull()
+        }
+
+        assertThat(thrown).isInstanceOf(CancellationException::class.java)
+        assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        assertThat(listener.events.last()).isEqualTo("flowEnd")
+        assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
+    }
+
+    @Test
+    fun `a cancellation thrown by an onFlowComplete hook is rethrown after the flow has ended for listeners`() {
+        val listener = AdditionsListener()
+        val orchestra = Orchestra(
+            maestro = mockMaestro(openLinkThrows = CancellationException("timed out inside")),
+            artifactsDir = tempDir,
+            listeners = listOf(listener),
+        )
+
+        val thrown = assertThrows<CancellationException> {
+            runBlocking { orchestra.runFlow(listOf(configWithCompleteHook(openLink), completedLeaf)) }
+        }
+
+        assertThat(thrown).hasMessageThat().isEqualTo("timed out inside")
+        assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        assertThat(tempDir.resolve("manifest.json").toFile().exists()).isTrue()
+    }
+
+    @Test
+    fun `the flow ends for listeners once when it passes, when a command fails and when it is cancelled in a command`() {
+        val passes = AdditionsListener()
+        runBlocking { Orchestra(maestro = mockMaestro(), listeners = listOf(passes)).runFlow(listOf(completedLeaf)) }
+
+        val fails = AdditionsListener()
+        runCatching {
+            runBlocking { Orchestra(maestro = mockMaestroForLeafOutcomes(), listeners = listOf(fails)).runFlow(listOf(failedLeaf)) }
+        }
+
+        val cancelled = AdditionsListener()
+        val started = CompletableDeferred<Unit>()
+        val maestro = mockMaestro()
+        coEvery { maestro.openLink(any(), any(), any(), any()) } coAnswers {
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        runBlocking {
+            val flow = async(Dispatchers.Default) { runCatching { Orchestra(maestro = maestro, listeners = listOf(cancelled)).runFlow(listOf(openLink)) } }
+            started.await()
+            flow.cancel()
+            runCatching { flow.await() }
+        }
+
+        for (listener in listOf(passes, fails, cancelled)) {
+            assertThat(listener.events.filter { it == "flowEnd" }).hasSize(1)
+        }
     }
 
     @Test
