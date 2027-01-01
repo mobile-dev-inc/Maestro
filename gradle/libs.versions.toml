@@ -59,6 +59,8 @@ selenium = "4.54.0"
 selenium-devtools = "4.54.0"
 simulatorServer = "37010dc7"
 skiko = "0.8.18"
+# The version log4j-slf4j2-impl (see log4j) is built against.
+slf4j = "2.0.17"
 squareOkhttp = "4.12.1"
 squareOkio = "3.16.2"
 squareMockWebServer = "4.12.1"
@@ -150,6 +152,7 @@ skiko-windows-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-
 skiko-windows-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
 square-okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "squareOkhttp" }
 square-okhttp-logs = { module = "com.squareup.okhttp3:logging-interceptor", version.ref = "squareOkhttp" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 square-okio = { module = "com.squareup.okio:okio", version.ref = "squareOkio" }
 square-okio-jvm = { module = "com.squareup.okio:okio-jvm", version.ref = "squareOkio" }
 square-mock-server = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "squareMockWebServer" }
