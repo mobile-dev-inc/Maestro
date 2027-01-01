@@ -95,18 +95,22 @@ internal class ArtifactWriter(
     }
 
     /**
-     * Where a file of [kind] goes. Only a file a command names can be refused for its name: it has to land in
-     * the folder the bundle keeps for that command.
+     * Where a file of [kind] goes. Only a file a command names can be refused for its name: it has to name a
+     * file, which the collector checks before the extension is added, and to land in the folder the bundle keeps
+     * for that command.
      *
      * A name a command gives does not overwrite a file that is there: the second file of a name is `name-2`,
      * the third `name-3`. So every file is written once, and is announced once.
      */
     private fun allocate(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String): File =
         when (kind) {
-            ArtifactKind.TAKE_SCREENSHOT -> generateSequence(1) { it + 1 }
-                .map { nth -> if (nth == 1) name else "$name-$nth" }
-                .map { collector.allocateCommandOutput(kind, it + BundleLayout.SCREENSHOT_EXTENSION, TAKE_SCREENSHOT_COMMAND, stepId) }
-                .first { !it.exists() }
+            ArtifactKind.TAKE_SCREENSHOT -> {
+                ArtifactCollector.validateCommandPath(name, TAKE_SCREENSHOT_COMMAND)
+                generateSequence(1) { it + 1 }
+                    .map { nth -> if (nth == 1) name else "$name-$nth" }
+                    .map { collector.allocateCommandOutput(kind, it + BundleLayout.SCREENSHOT_EXTENSION, TAKE_SCREENSHOT_COMMAND, stepId) }
+                    .first { !it.exists() }
+            }
             ArtifactKind.SCREENSHOT ->
                 collector.allocate(kind, format, "${BundleLayout.STEP_SCREENSHOTS_DIR}/$name${BundleLayout.SCREENSHOT_EXTENSION}")
             ArtifactKind.SCREEN_HIERARCHY -> collector.allocate(kind, format, "${BundleLayout.SCREEN_HIERARCHY_DIR}/$name.json")
