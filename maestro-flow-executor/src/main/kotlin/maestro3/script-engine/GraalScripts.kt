@@ -91,6 +91,7 @@ internal class GraalScripts(
      * It returns when the script has ended, or after [STOP_LIMIT] when the script is somewhere a stop cannot reach,
      * such as a read function that does not return. That script is still told to stop: its evaluation ends as
      * stopped whenever it comes back, unless the script itself goes on from there, and then a close asks again.
+     * Either way the thread that evaluated is not left interrupted by the stop.
      *
      * A stop that comes after an evaluation has begun and before its script can be reached interrupts nothing:
      * it is kept for that evaluation, which executes no script and ends as stopped. A stop when no evaluation has
@@ -224,6 +225,9 @@ internal class GraalScripts(
                 }
             } finally {
                 world.leave()
+                // A stop reaches a script that is in host code by interrupting its thread, and a stop that gave up
+                // does not take that back. The thread is the caller's and has work to do after this.
+                if (stopAsked) Thread.interrupted()
             }
         }
 
