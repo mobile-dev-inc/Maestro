@@ -1,12 +1,36 @@
 package maestro.cli.command
 
+import dev.mobile.devicecore.prototype.api.ANDROID_EMU
+import dev.mobile.devicecore.prototype.api.Device
+import dev.mobile.devicecore.prototype.api.IOS_SIM
+import dev.mobile.devicecore.prototype.api.TargetId
+import dev.mobile.devicecore.prototype.api.TargetSelector
+import dev.mobile.devicecore.prototype.api.adaptors.android.AndroidDeviceProvider
+import dev.mobile.devicecore.prototype.api.adaptors.ios.IosDeviceProvider
+import kotlinx.coroutines.runBlocking
+import maestro.cli.util.EnvUtils
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
+import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
+import maestro.flowexecutor.maestro3.executor.stepTraceListener
+import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.io.path.nameWithoutExtension
 
+// The hidden `--maestro-3` option of `maestro test`: one flow file, on the Maestro 3 executor, on one device that
+// device-core connects. It is how the Maestro 3 executor is reached until the suite runner can reach it, and it
+// goes when the runner does. Nothing here is used by the normal `maestro test` path.
+
+/** What `maestro test --maestro-3` was asked for, as the command line gave it. */
 internal class Maestro3Request(
     val flow: Path,
     val platform: String?,
@@ -16,16 +40,139 @@ internal class Maestro3Request(
 )
 
 internal sealed interface Maestro3Plan {
+    /** One execution, ready to start. Nothing has been created and no device has been reached. */
     class Run(val flowFile: FlowFile, val options: FlowOptions, val platform: DevicePlatform, val udid: String?) : Maestro3Plan
 
+    /** The request cannot be run, and [message] says why. */
     class Refuse(val message: String) : Maestro3Plan
 }
 
-@Suppress("UNUSED_PARAMETER")
-internal fun planMaestro3(request: Maestro3Request): Maestro3Plan = Maestro3Plan.Refuse("not built")
+private const val ONE_FLOW_FILE = "--maestro-3 runs one flow file"
 
-@Suppress("UNUSED_PARAMETER")
-internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {}
+/** The variable a flow reads the device's id from, as in Maestro 2. */
+private const val DEVICE_UDID = "MAESTRO_DEVICE_UDID"
 
-@Suppress("UNUSED_PARAMETER")
-internal fun resultLines(result: FlowExecutionResult, outputDir: Path): List<String> = emptyList()
+/**
+ * Decides what one request executes. It reaches no device and creates nothing.
+ *
+ * - The workspace root is the nearest folder that holds `config.yaml`, starting at the flow's own folder. When
+ *   none does, it is the flow's own folder.
+ * - The output directory is `maestro3/<the flow file's name, without its extension>` under the request's output
+ *   root. The executor needs a folder of its own, so one that holds anything is refused.
+ * - The env is what `-e` gave. When a device was named, `MAESTRO_DEVICE_UDID` is its id, whatever `-e` said.
+ *   Shell variables are not passed.
+ */
+internal fun planMaestro3(request: Maestro3Request): Maestro3Plan {
+    val flow = request.flow.toAbsolutePath().normalize()
+    if (Files.isDirectory(flow)) {
+        return Maestro3Plan.Refuse("$ONE_FLOW_FILE, and $flow is a folder.")
+    }
+    val platform = when (request.platform?.lowercase()) {
+        "android" -> DevicePlatform.Android
+        "ios" -> DevicePlatform.Ios
+        null -> return Maestro3Plan.Refuse("--maestro-3 needs a platform: pass --platform android or --platform ios.")
+        else -> return Maestro3Plan.Refuse(
+            "--maestro-3 runs on android or ios, not on \"${request.platform}\": pass --platform android or --platform ios.",
+        )
+    }
+    val outputDir = request.outputRoot.toAbsolutePath().normalize().resolve("maestro3").resolve(flow.nameWithoutExtension)
+    if (Files.isDirectory(outputDir) && Files.list(outputDir).use { it.findAny().isPresent }) {
+        return Maestro3Plan.Refuse("The output directory $outputDir is not empty. Remove it, or pass another --test-output-dir.")
+    }
+    val udid = request.udid?.takeIf { it.isNotBlank() }
+    val env = if (udid == null) request.env else request.env + (DEVICE_UDID to udid)
+    return Maestro3Plan.Run(FlowFile(flow, workspaceRootOf(flow)), FlowOptions(env = env, outputDir = outputDir), platform, udid)
+}
+
+private fun workspaceRootOf(flow: Path): Path =
+    generateSequence(flow.parent) { it.parent }.firstOrNull { Files.isRegularFile(it.resolve("config.yaml")) } ?: flow.parent
+
+/**
+ * Executes the plan on the device it names, and gives the exit code: 0 when the flow passed, 1 otherwise.
+ *
+ * It prints one line for each finished step, then the result. When the environment variable `MAESTRO_STEP_TRACE`
+ * is set, the step trace is written to the file it names.
+ */
+internal suspend fun runMaestro3(plan: Maestro3Plan.Run): Int {
+    val device = connect(plan.platform, plan.udid)
+    try {
+        Files.createDirectories(plan.options.outputDir)
+        val trace = System.getenv("MAESTRO_STEP_TRACE")?.let { Files.newBufferedWriter(Path.of(it)) }
+        try {
+            val listeners = listOfNotNull(stepLines(System.out), trace?.let(::stepTraceListener))
+            val result = Maestro3FlowExecutor(platformOf = { plan.platform })
+                .execute(plan.flowFile, device, plan.options, listeners)
+            resultLines(result, plan.options.outputDir).forEach(::println)
+            return if (result.verdict == Verdict.Passed) 0 else 1
+        } finally {
+            trace?.close()
+        }
+    } finally {
+        device.close()
+    }
+}
+
+private suspend fun connect(platform: DevicePlatform, udid: String?): Device =
+    when (platform) {
+        DevicePlatform.Android -> AndroidDeviceProvider().connect(TargetSelector(TargetId.ANDROID_EMU, udid))
+        DevicePlatform.Ios -> IosDeviceProvider().connect(TargetSelector(TargetId.IOS_SIM, udid))
+    }
+
+/**
+ * What `maestro test --maestro-3` does with its arguments. A refusal is printed to the error stream, and exits 1.
+ *
+ * @param testOutputDir what `--test-output-dir` gave. Without it the output root is a folder named for the time,
+ * under `tests` in Maestro's state folder, which is where `maestro test` puts its debug output.
+ */
+internal fun maestro3ExitCode(
+    flows: Collection<Path>,
+    platform: String?,
+    udid: String?,
+    env: Map<String, String>,
+    testOutputDir: Path?,
+): Int {
+    val outputRoot = testOutputDir
+        ?: EnvUtils.xdgStateHome().resolve("tests").resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss")))
+    val plan = when (val flow = flows.singleOrNull()) {
+        null -> Maestro3Plan.Refuse("$ONE_FLOW_FILE, and ${flows.size} were given.")
+        else -> planMaestro3(Maestro3Request(flow, platform, udid, env, outputRoot))
+    }
+    return when (plan) {
+        is Maestro3Plan.Refuse -> {
+            System.err.println(plan.message)
+            1
+        }
+        is Maestro3Plan.Run -> runBlocking { runMaestro3(plan) }
+    }
+}
+
+private const val OUTCOME_WIDTH = 9
+
+/** A listener that writes one line to [out] for each finished step: how it ended, then its description, indented by its depth. */
+internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {
+    private val open = mutableMapOf<Int, Pair<Int, String>>()
+
+    override suspend fun onStepStarted(event: StepStarted) {
+        val depth = event.parentStepId?.let { open[it]?.first?.plus(1) } ?: 0
+        open[event.stepId] = depth to event.description
+    }
+
+    override suspend fun onStepFinished(event: StepFinished) {
+        val (depth, description) = open.remove(event.stepId) ?: return
+        val (word, why) = when (val outcome = event.outcome) {
+            StepOutcome.Passed -> "passed" to null
+            is StepOutcome.Skipped -> "skipped" to outcome.reason
+            is StepOutcome.Warned -> "warned" to "${outcome.failure.code}: ${outcome.failure.message}"
+            is StepOutcome.Failed -> "failed" to "${outcome.failure.code}: ${outcome.failure.message}"
+        }
+        out.appendLine(word.padEnd(OUTCOME_WIDTH) + "  ".repeat(depth) + description + (why?.let { ": $it" } ?: ""))
+    }
+}
+
+/** What is printed when an execution ends: the verdict, the failure's code and message, and where the output is. */
+internal fun resultLines(result: FlowExecutionResult, outputDir: Path): List<String> =
+    listOfNotNull(
+        result.verdict.name,
+        result.failure?.let { "${it.code}: ${it.message}" },
+        "Output: $outputDir",
+    )
