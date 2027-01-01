@@ -47,7 +47,7 @@ internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts,
  * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
  * one in the ports [execute] is given: it stamps every event and every line of the log.
  *
- * @param listeners the caller's listeners, in the order given.
+ * @param listeners the caller's listeners, in the order given. They come after the ones the executor ships.
  * @param clock the clock [ports] holds.
  * @param device the device the flow is executed on.
  */
@@ -66,7 +66,8 @@ internal class FlowExecution(
 
     /**
      * The one way to the listeners, for the interpreter and for the artifact writer. It is made when [execute]
-     * starts, with the clock of the ports it is given.
+     * starts, with the clock of the ports it is given: the shipped listeners use the ports and the caps [execute]
+     * is given.
      */
     private lateinit var events: Events
 
@@ -128,7 +129,7 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         log = ExecutionLog(ports.clock)
-        events = Events(flowFile.id, listeners, ports.clock, log::line)
+        events = Events(flowFile.id, shippedListeners(ports) + listeners, ports.clock, log::line)
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
@@ -141,6 +142,15 @@ internal class FlowExecution(
         if (cancelled) job?.ensureActive()
         return result
     }
+
+    /**
+     * The listeners the executor ships, which hear every event before any listener of the caller's does.
+     *
+     * @param ports the ports the execution goes through: evidence capture asks their device and writes to their
+     * artifact sink.
+     */
+    private fun shippedListeners(ports: ExecutionPorts): List<FlowListener> =
+        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts))
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
     private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =
