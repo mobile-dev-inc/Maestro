@@ -25,6 +25,7 @@ import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.id
 import maestro.test.drivers.FakeDriver
 import maestro.utils.artifacts.ArtifactKind
+import maestro.utils.artifacts.BundleLayout
 import org.apache.logging.log4j.LogManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -145,10 +146,10 @@ class Maestro2OptionsAndOutputTest {
     }
 
     @Test
-    fun `without a capture option a passed step has no screenshot and the screen is not recorded`() {
+    fun `without the capture switch a passed step has no screenshot and the screen is not recorded`() {
         val driver = FakeDevices.WaitingFakeDriver()
 
-        val ran = Executions.execute(workspace, passingFlow(), FakeDevices.device(driver)) { it.copy(captureDeviceLogs = true) }
+        val ran = Executions.execute(workspace, passingFlow(), FakeDevices.device(driver))
 
         assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
         assertThat(ran.artifacts.map { it.kind }).containsNoneOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_RECORDING)
@@ -156,28 +157,31 @@ class Maestro2OptionsAndOutputTest {
     }
 
     @Test
-    fun `either capture option turns on a screenshot at every step and a recording of the screen`() {
-        for (option in listOf("screenshotEveryStep", "recordScreen")) {
-            val driver = FakeDevices.WaitingFakeDriver()
+    fun `the capture switch adds a screenshot at every step, a recording of the screen and a screenshot when the flow ends`() {
+        val driver = FakeDevices.WaitingFakeDriver()
 
-            val ran = Executions.execute(workspace, passingFlow(), FakeDevices.device(driver)) {
-                if (option == "recordScreen") it.copy(recordScreen = true) else it.copy(screenshotEveryStep = true)
-            }
-
-            assertWithMessage(option).that(ran.result?.verdict).isEqualTo(Verdict.Passed)
-            val screenshots = ran.artifacts.filter { it.kind == ArtifactKind.SCREENSHOT }
-            // Orchestra also takes one for the command the parser inserted to apply the config, which has no step.
-            assertWithMessage(option).that(screenshots.map { it.stepId }).containsExactly(0, 1, null)
-            for (screenshot in screenshots.filter { it.stepId != null }) {
-                assertWithMessage(option).that(Files.size(ran.outputDir.resolve(screenshot.relativePath))).isGreaterThan(0L)
-                // The shot is of the screen before the command acts, and is announced once the step has started.
-                val started = ran.events.indexOf(ran.stepsStarted.single { it.stepId == screenshot.stepId })
-                assertWithMessage(option).that(ran.events.indexOf(screenshot)).isGreaterThan(started)
-            }
-            assertWithMessage(option).that(ran.artifacts.map { it.kind }).contains(ArtifactKind.SCREEN_RECORDING)
-            driver.assertHasEvent(FakeDriver.Event.StartRecording)
-            assertWithMessage(option).that(Bundle.readManifest(ran.outputDir)).isEqualTo(ran.result?.artifacts)
+        val ran = Executions.execute(workspace, passingFlow(), FakeDevices.device(driver)) {
+            it.copy(captureFullArtifacts = true)
         }
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
+        val screenshots = ran.artifacts.filter { it.kind == ArtifactKind.SCREENSHOT }
+        assertThat(screenshots.mapNotNull { it.stepId }).containsExactly(0, 1)
+        for (screenshot in screenshots.filter { it.stepId != null }) {
+            assertThat(Files.size(ran.outputDir.resolve(screenshot.relativePath))).isGreaterThan(0L)
+            // The shot is of the screen before the command acts, and is announced once the step has started.
+            val started = ran.events.indexOf(ran.stepsStarted.single { it.stepId == screenshot.stepId })
+            assertThat(ran.events.indexOf(screenshot)).isGreaterThan(started)
+        }
+        // The screenshot of the screen when the flow ends belongs to no step.
+        assertThat(
+            screenshots.filter {
+                it.stepId == null
+            }.map { it.relativePath }
+        ).containsExactly(BundleLayout.FINAL_SCREENSHOT)
+        assertThat(ran.artifacts.map { it.kind }).contains(ArtifactKind.SCREEN_RECORDING)
+        driver.assertHasEvent(FakeDriver.Event.StartRecording)
+        assertThat(Bundle.readManifest(ran.outputDir)).isEqualTo(ran.result?.artifacts)
     }
 
     @Test
@@ -247,7 +251,7 @@ class Maestro2OptionsAndOutputTest {
         val workspaceBefore = Bundle.snapshot(workspace.root)
         val workingDirBefore = namesIn(workingDir)
 
-        val ran = Executions.execute(workspace, flow) { it.copy(screenshotEveryStep = true) }
+        val ran = Executions.execute(workspace, flow) { it.copy(captureFullArtifacts = true) }
 
         assertThat(ran.result?.verdict).isEqualTo(Verdict.Failed)
         assertThat(ran.artifacts.map { it.kind }).containsAtLeast(

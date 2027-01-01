@@ -49,14 +49,13 @@ import kotlin.io.path.nameWithoutExtension
  *   inside it. A `retry` gets one step however many attempts it makes, and the steps of every attempt are
  *   inside it. A hook gets no step.
  * - **Outcomes.** A command that fails ends the flow, and its step is `Failed`. An `optional` command that
- *   fails is `Warned`, with the failure it would have had. A command whose `when` is false, or a `repeat`
- *   that makes no pass, is `Skipped`. Within a `retry`, the steps of an attempt that failed stay `Failed`
- *   even when a later attempt passes.
+ *   fails is `Warned`, with the failure it would have had. An `optional` `runFlow`, `repeat` or `retry` whose
+ *   command failed is `Warned` with that command's failure. A command whose `when` is false, or a `repeat`
+ *   that makes no pass, is `Skipped`.
  * - **Failures.** Mapped from what Maestro 2 throws: see [Failures].
- * - **Capture options.** Maestro 2 has one switch for a screenshot at every step and a recording of the
- *   screen together, and always captures device logs. So [FlowOptions.screenshotEveryStep] and
- *   [FlowOptions.recordScreen] each turn on both, and [FlowOptions.captureDeviceLogs] changes nothing: an
- *   execution may capture more than was asked for, never less.
+ * - **The capture switch.** [FlowOptions.captureFullArtifacts] is `Orchestra`'s switch of the same name, passed
+ *   on as it is: a screenshot at every step, a recording of the screen for the whole execution, and a
+ *   screenshot when the flow ends. `Orchestra` collects device logs on every execution.
  * - **The app id option.** [FlowOptions.appId] is used when the flow's own `appId` is blank. It is what
  *   `FlowStarted` reports and what crash reports are collected for. A Maestro 2 flow does not load without an
  *   `appId` or a `url`, and commands such as `launchApp` take the flow's when the flow is loaded, so the
@@ -195,8 +194,7 @@ class Maestro2FlowExecutor(
         private fun orchestra(device: Maestro, flow: LoadedFlow, tracker: StepTracker) = Orchestra(
             maestro = device,
             artifactsDir = options.outputDir,
-            // Maestro 2's one switch covers both. Device logs are captured whatever the options say.
-            captureFullArtifacts = options.screenshotEveryStep || options.recordScreen,
+            captureFullArtifacts = options.captureFullArtifacts,
             listeners = listOf(tracker),
             lookupTimeoutMs = lookupTimeoutMs,
             optionalLookupTimeoutMs = optionalLookupTimeoutMs,

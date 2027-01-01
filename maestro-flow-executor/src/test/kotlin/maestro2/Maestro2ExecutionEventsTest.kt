@@ -1,6 +1,7 @@
 package maestro.flowexecutor.maestro2
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CancellationException
 import maestro.flowexecutor.conformance.Bundle
 import maestro.flowexecutor.contract.ArtifactWritten
@@ -278,6 +279,10 @@ class Maestro2ExecutionEventsTest {
         assertThat(attempts).hasSize(2)
         assertThat(attempts[0]).isInstanceOf(StepOutcome.Failed::class.java)
         assertThat(attempts[1]).isEqualTo(StepOutcome.Passed)
+        // The attempt that failed has the screenshot a failed step gets, though the flow passed.
+        val failedAttempt = ran.steps("/commands/0/subcommands/0").first().stepId
+        assertThat(ran.artifacts.filter { it.stepId == failedAttempt }.map { it.kind })
+            .containsExactly(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
     }
 
     @Test
@@ -309,6 +314,87 @@ class Maestro2ExecutionEventsTest {
         // Innermost first: a step does not finish while a step inside it is open.
         assertThat(ran.stepsFinished.map { it.stepId }).containsExactly(2, 1, 0).inOrder()
         assertThat(ran.stepsFinished.map { it.failure }.toSet()).containsExactly(child)
+    }
+
+    @Test
+    fun `an optional runFlow, repeat or retry whose command fails is Warned with that command's failure, and the flow goes on`() {
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - runFlow:
+                optional: true
+                commands:
+                  - assertVisible: Not on the screen
+                  - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            - repeat:
+                times: 2
+                optional: true
+                commands:
+                  - assertVisible: Not on the screen
+            - retry:
+                maxRetries: 1
+                optional: true
+                commands:
+                  - assertVisible: Not on the screen
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow)
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
+        assertThat(ran.result?.failure).isNull()
+        assertThat(ran.outcome("/commands/3")).isEqualTo(StepOutcome.Passed)
+        for (container in listOf("/commands/0", "/commands/1", "/commands/2")) {
+            val inside = ran.steps("$container/subcommands/0").map { (ran.finished(it).outcome as StepOutcome.Failed).failure }
+            val warned = ran.finished(ran.step(container))
+            // The container carries the failure of the step inside it that made it fail: the last attempt's, for the retry.
+            assertWithMessage(container).that((warned.outcome as StepOutcome.Warned).failure).isSameInstanceAs(inside.last())
+            assertWithMessage(container).that(warned.failure).isSameInstanceAs(inside.last())
+            assertWithMessage(container).that(inside.last()).isInstanceOf(ExpectationFailed::class.java)
+        }
+        // A failure inside ends the container: the runFlow's second command and the repeat's second pass do not execute.
+        assertThat(ran.steps("/commands/0/subcommands/1")).isEmpty()
+        assertThat(ran.steps("/commands/1/subcommands/0")).hasSize(1)
+        assertThat(ran.steps("/commands/2/subcommands/0")).hasSize(2)
+    }
+
+    /**
+     * `Orchestra` executes a subflow's commands only when its `onFlowStart` hook changed something on the
+     * device. After a hook of assertions alone it skips them and the `runFlow` still passes. The commands that
+     * did not execute get no step, which is all the events say about it.
+     */
+    @Test
+    fun `a subflow whose commands Orchestra skips has steps for its hooks only, and its runFlow passes`() {
+        workspace.write(
+            "sub.yaml",
+            """
+            appId: ${FakeDevices.APP_ID}
+            onFlowStart:
+              - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            onFlowComplete:
+              - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            ---
+            - assertVisible: Not on the screen
+            """,
+        )
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - runFlow: sub.yaml
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow)
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
+        assertThat(ran.commandIds)
+            .containsExactly("/commands/0", "/commands/0/subflow/onFlowStart/0", "/commands/0/subflow/onFlowComplete/0").inOrder()
+        assertThat(ran.stepsFinished.map { it.outcome }.toSet()).containsExactly(StepOutcome.Passed)
+        assertThat(Executions.executor().readFlow(flow).commands.single().subflow?.commands?.map { it.id })
+            .containsExactly("/commands/0/subflow/commands/0")
     }
 
     @Test
