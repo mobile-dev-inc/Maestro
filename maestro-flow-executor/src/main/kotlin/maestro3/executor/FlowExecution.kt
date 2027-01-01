@@ -2,6 +2,7 @@ package maestro.flowexecutor.maestro3.executor
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
+import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
@@ -74,14 +75,22 @@ internal class FlowExecution(
                 workspaceFiles.readBytes(scope.mentioningFile, reference)
             },
             clock = clock,
-            artifacts = ArtifactWriter(options.outputDir) { stepId, kind, relativePath ->
-                events.artifactWritten(stepId, kind, relativePath)
-            }.also { writer ->
-                writer.beforeManifest {
-                    writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
-                }
-            },
+            artifacts = writer,
         )
+    }
+
+    /**
+     * The artifact writer of [ports]. The execution keeps it, so that it can write the manifest itself when
+     * finishing the artifacts did not get that far, whatever the ports it is handed have over the writer.
+     */
+    private val writer: ArtifactWriter by lazy {
+        ArtifactWriter(options.outputDir) { stepId, kind, relativePath ->
+            events.artifactWritten(stepId, kind, relativePath)
+        }.also { writer ->
+            writer.beforeManifest {
+                writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
+            }
+        }
     }
 
     /**
@@ -105,8 +114,22 @@ internal class FlowExecution(
             )
         }
         val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
-        val failure = executed ?: cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
-        val result = FlowExecutionResult(verdictOf(failure), failure, ports.artifacts.finish())
+        return ended(executed ?: cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs), ports.artifacts, caps)
+    }
+
+    /**
+     * The end of every execution: the artifacts are finished, which writes the manifest, and `FlowFinished` is
+     * sent with the result.
+     *
+     * Finishing is cut off at its cap. The manifest is written all the same, by this execution's own writer,
+     * with what was collected by then.
+     *
+     * @param failure what failed before this, which what fails here does not replace.
+     */
+    private suspend fun ended(failure: Failure?, artifacts: ArtifactSink, caps: Caps): FlowExecutionResult {
+        val finished = capped(caps.finishArtifactsMs) { artifacts.finish() }
+        val deciding = failure ?: cutOffUnless(finished, "Finishing the artifacts", caps.finishArtifactsMs)
+        val result = FlowExecutionResult(verdictOf(deciding), deciding, finished ?: writer.writeManifestOnly())
         events.flowFinished(result)
         return result
     }
