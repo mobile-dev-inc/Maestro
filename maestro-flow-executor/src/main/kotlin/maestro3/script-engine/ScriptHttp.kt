@@ -120,13 +120,10 @@ internal class ScriptRequests(private val client: () -> OkHttpClient) {
     /**
      * Sends [request] and waits for the response.
      *
-     * @throws ScriptApiFailure when no response came.
+     * @throws ScriptApiFailure when no response came, and when the request is one that cannot be sent.
      */
     fun send(request: ScriptHttpRequest): ScriptHttpResponse {
-        val body = request.form?.let(::multipart) ?: request.body?.toRequestBody()
-        val call = Request.Builder().url(request.url).method(request.method, body)
-        request.headers.forEach { (name, value) -> call.addHeader(name, value) }
-        val sent = client().newCall(call.build())
+        val sent = client().newCall(toSend(request))
         // In this order, against the order in [cancel]: whichever comes second sees what the first wrote.
         waiting = sent
         if (cancelled) sent.cancel()
@@ -155,6 +152,26 @@ internal class ScriptRequests(private val client: () -> OkHttpClient) {
         cancelled = true
         waiting?.cancel()
     }
+
+    /**
+     * The request as the client sends it. The client refuses an address that is not HTTP, a method that cannot
+     * have the body it is given or cannot go without one, a header it cannot write, and a form with no field.
+     * The script asked for each of those, so each is the script's failure.
+     */
+    private fun toSend(request: ScriptHttpRequest): Request = try {
+        val body = request.form?.let(::multipart) ?: request.body?.toRequestBody()
+        val toSend = Request.Builder().url(request.url).method(request.method, body)
+        request.headers.forEach { (name, value) -> toSend.addHeader(name, value) }
+        toSend.build()
+    } catch (refused: IllegalArgumentException) {
+        throw cannotBeSent(request, refused)
+    } catch (refused: IllegalStateException) {
+        throw cannotBeSent(request, refused)
+    }
+
+    private fun cannotBeSent(request: ScriptHttpRequest, refused: RuntimeException) = ScriptApiFailure(
+        ScriptFailed(FailureCodes.SCRIPT_THREW, "${request.method} ${request.url} cannot be sent: ${refused.message}"),
+    )
 
     private fun multipart(form: Map<String, FormField>): MultipartBody {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)

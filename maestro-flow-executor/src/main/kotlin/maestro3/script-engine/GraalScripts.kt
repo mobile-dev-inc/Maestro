@@ -19,6 +19,7 @@ import org.graalvm.polyglot.proxy.ProxyExecutable
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.time.Duration
+import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeoutException
 
 /**
@@ -107,9 +108,20 @@ internal class GraalScripts(
             calls.requests = requests
         }
         val js = started.value
+        // A script can catch what the read function throws. A cancellation is kept here, to be thrown on whatever
+        // the script did with it.
+        var cancelled: CancellationException? = null
+        val readForScope = { reference: String ->
+            try {
+                readFile(scope, reference)
+            } catch (thrown: CancellationException) {
+                cancelled = thrown
+                throw thrown
+            }
+        }
         synchronized(calls) {
             printed.reset()
-            js.give(scope, requests)
+            js.give(scope, JsApi(requests, readForScope))
         }
         var read: ScriptValue? = null
         var itself = false
@@ -133,6 +145,7 @@ internal class GraalScripts(
             // Nothing is left to take back from an engine that was closed under the script.
             if (threw?.isCancelled == true) return failed(FailureCodes.SCRIPT_THREW, "the script engine was closed")
             try {
+                cancelled?.let { throw it }
                 when {
                     calls.stopAsked || threw?.isInterrupted == true -> failed(FailureCodes.SCRIPT_THREW, "the script was stopped")
                     threw != null -> ScriptOutcome.Threw(failureOf(threw), console())
@@ -145,13 +158,13 @@ internal class GraalScripts(
         }
     }
 
-    /** Puts in what a script has for one call: the scope's variables, and `http`, which reads files for that scope. */
-    private fun Started.give(scope: ScriptScope, requests: ScriptRequests) {
+    /** Puts in what a script has for one call: the scope's variables, and [http], which reads files for that scope. */
+    private fun Started.give(scope: ScriptScope, http: JsApi) {
         val globals = context.getBindings(JS)
         // A variable with the name of a global that lasts would take that global away, so it is left out. `http`
         // is put in after the variables, so it wins over one with its name.
         scope.env.filterKeys { it !in given }.forEach { (name, value) -> globals.putMember(name, value) }
-        globals.putMember("http", JsApi(requests) { reference -> readFile(scope, reference) })
+        globals.putMember("http", http)
     }
 
     /** Takes out the call's variables and any global the script made: no variable is there for the next call. */
@@ -162,10 +175,16 @@ internal class GraalScripts(
 
     private fun failed(code: String, message: String) = ScriptOutcome.Threw(ScriptFailed(code, message), console())
 
-    /** The failure a part of the API threw, or the one any thrown script gets. */
-    private fun failureOf(thrown: PolyglotException): ScriptFailed {
-        val fromApi = if (thrown.isHostException) thrown.asHostException() as? ScriptApiFailure else null
-        return fromApi?.failure ?: ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw")
+    /**
+     * The failure of a script that threw: the one a part of the API threw, or the one any thrown script gets.
+     *
+     * Only what the script did is its failure. An exception from the executor's side of the engine, which is the
+     * read function and the engine's own code, and an error inside GraalJS, are thrown on as they are.
+     */
+    private fun failureOf(thrown: PolyglotException): ScriptFailed = when {
+        thrown.isHostException -> (thrown.asHostException() as? ScriptApiFailure)?.failure ?: throw thrown.asHostException()
+        thrown.isInternalError -> throw thrown
+        else -> ScriptFailed(FailureCodes.SCRIPT_THREW, "${thrown.message}")
     }
 
     private fun console(): List<String> {
