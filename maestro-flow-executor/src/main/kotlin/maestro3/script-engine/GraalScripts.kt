@@ -324,7 +324,8 @@ internal class GraalScripts(
         fun scriptValue(value: Value, isUndefined: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
             value.isString -> ScriptValue.Text(value.asString())
             value.isBoolean -> ScriptValue.Bool(value.asBoolean())
-            value.isNumber && value.fitsInDouble() -> ScriptValue.Number(value.asDouble())
+            value.isNumber ->
+                if (value.fitsInDouble()) ScriptValue.Number(value.asDouble()) else ScriptValue.Other("a whole number too large to be read exactly")
             value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
             value.hasArrayElements() -> items(value, isUndefined, inside)?.let { ScriptValue.ListOf(it) }
             value.canExecute() -> ScriptValue.Other("a function")
