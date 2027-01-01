@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.ScriptValue
@@ -14,6 +15,7 @@ import org.graalvm.polyglot.PolyglotAccess
 import org.graalvm.polyglot.PolyglotException
 import org.graalvm.polyglot.Value
 import org.graalvm.polyglot.io.IOAccess
+import org.graalvm.polyglot.proxy.ProxyExecutable
 import java.io.ByteArrayOutputStream
 import java.net.URI
 
@@ -34,7 +36,7 @@ import java.net.URI
 @Suppress("UnusedPrivateProperty", "UnusedParameter") // Not built yet. The signatures are the final ones.
 internal class GraalScripts(
     proxy: URI?,
-    platform: DevicePlatform?,
+    private val platform: DevicePlatform?,
     private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,
 ) : Scripts {
 
@@ -63,11 +65,17 @@ internal class GraalScripts(
             scope.env.filterKeys { it !in js.given }.forEach { (name, value) -> globals.putMember(name, value) }
             ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
         } catch (thrown: PolyglotException) {
-            ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw"), console())
+            ScriptOutcome.Threw(failureOf(thrown), console())
         } finally {
             // The call's variables and any global the script made: no variable is there for the next call.
             globals.memberKeys.filter { it !in js.given }.forEach { globals.removeMember(it) }
         }
+    }
+
+    /** The failure a part of the API threw, or the one any thrown script gets. */
+    private fun failureOf(thrown: PolyglotException): ScriptFailed {
+        val fromApi = if (thrown.isHostException) thrown.asHostException() as? ScriptApiFailure else null
+        return fromApi?.failure ?: ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw")
     }
 
     private fun console(): List<String> = printed.toString(Charsets.UTF_8).removeSuffix("\n").lines().filter { it.isNotEmpty() }
@@ -92,13 +100,23 @@ internal class GraalScripts(
             .option("js.strict", "true")
             .out(printed)
             .build()
-        context.eval(JS, SET_UP)
+        val notBuilt = ProxyExecutable { (name) ->
+            val message = "`${name.asString()}` is not built yet in Maestro 3"
+            throw ScriptApiFailure(ScriptFailed(Maestro3FailureCodes.SCRIPT_API_NOT_BUILT, message))
+        }
+        context.eval(JS, SET_UP).execute(notBuilt, platformName())
         return Started(
             context = context,
             evaluate = context.eval(JS, EVALUATE),
             isUndefined = context.eval(JS, "(value) => value === undefined"),
             given = context.getBindings(JS).memberKeys.toSet(),
         )
+    }
+
+    private fun platformName(): String = when (platform) {
+        DevicePlatform.Android -> "android"
+        DevicePlatform.Ios -> "ios"
+        null -> "unknown"
     }
 
     /**
@@ -126,18 +144,25 @@ internal class GraalScripts(
 
         /**
          * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
-         * other code, the ones that print, and the ones that name Java. Then it adds what a script is given.
+         * other code, the ones that print, and the ones that name Java. Then it adds what a script is given
+         * that is not a host object. `faker` and `relativePoint` are there to say they are not built.
          *
          * A variable nobody declared reads as `undefined` and is not an error, so `NAME || "default"` works: the
          * global object's prototype says it has every name.
          */
         val SET_UP = """
+            (function (notBuilt, platform) {
             for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
                                 "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
                 delete globalThis[name]
             }
             Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
             globalThis.output = {}
+            globalThis.json = (text) => JSON.parse(text)
+            globalThis.maestro = { platform: platform, copiedText: null }
+            globalThis.faker = new Proxy({}, { get() { notBuilt("faker") } })
+            globalThis.relativePoint = () => notBuilt("relativePoint")
+            })
         """.trimIndent()
 
         /**
