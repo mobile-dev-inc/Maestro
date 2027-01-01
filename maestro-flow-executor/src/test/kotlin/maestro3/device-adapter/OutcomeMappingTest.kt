@@ -268,6 +268,34 @@ class OutcomeMappingTest {
         assertFailure(TAP, AppCrashed::class, APP_UNRESPONSIVE)
     }
 
+    /**
+     * device-core's own messages for these two speak to the Kotlin code that called it: "ask the crash for the
+     * platform's report, or launch the app again", and "Screen.tap isn't built for this platform yet". Whoever
+     * reads the failure wrote a flow.
+     */
+    @Test
+    fun `a crashed app's message names the app and says it crashed, with none of device-core's advice`() {
+        device.tapAnswers = { throw DeviceCoreAppCrashed(CRASH) }
+
+        val message = failureOf(TAP).message.lowercase()
+
+        assertThat(message).contains("com.example")
+        assertThat(message).contains("crashed")
+        assertThat(message).doesNotContain("ask the crash")
+    }
+
+    @Test
+    fun `a command that is not built says so without naming device-core's member, which is in the detail`() {
+        device.tapAnswers = { throw NotImplementedError("Screen.tap isn't built for this platform yet") }
+
+        val failure = failureOf(TAP)
+
+        assertThat(failure.message.lowercase()).contains("command")
+        assertThat(failure.message.lowercase()).contains("not built")
+        assertThat(failure.message.lowercase()).doesNotContain("screen.tap")
+        assertThat(failure.detail).isEqualTo("Screen.tap isn't built for this platform yet")
+    }
+
     @Test
     fun `a command the target does not support is FlowInvalid, command unsupported`() {
         device.tapAnswers = { throw NotImplementedError("tap is not built for this target") }

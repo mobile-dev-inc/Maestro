@@ -34,13 +34,21 @@ internal inline fun failureIfThrown(during: DeviceStep, act: () -> Performed): P
     try {
         act()
     } catch (crashed: AppCrashed) {
-        failed(CrashFailure(FailureCodes.APP_CRASHED, messageOf(crashed)))
+        // device-core's own message tells its caller to ask the crash for the report. A flow's author cannot.
+        failed(CrashFailure(FailureCodes.APP_CRASHED, "${crashed.crash.appId.value} crashed"))
     } catch (unresponsive: AppUnresponsive) {
         failed(CrashFailure(FailureCodes.APP_UNRESPONSIVE, messageOf(unresponsive)))
     } catch (unprepared: InjectionUnavailable) {
         failed(ExpectationFailed(Maestro3FailureCodes.SCREEN_UNREADABLE, messageOf(unprepared)))
     } catch (notBuilt: NotImplementedError) {
-        failed(FlowInvalid(Maestro3FailureCodes.COMMAND_UNSUPPORTED, messageOf(notBuilt)))
+        // device-core's own message names the member of its API that is not built, which is kept as the detail.
+        failed(
+            FlowInvalid(
+                Maestro3FailureCodes.COMMAND_UNSUPPORTED,
+                "This command is not built for this platform yet",
+                detail = messageOf(notBuilt),
+            ),
+        )
     } catch (environment: DeviceEnvError) {
         failed(environmentFailure(environment, during))
     } catch (lost: IOException) {
