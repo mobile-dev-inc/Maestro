@@ -359,6 +359,8 @@ class LoadTest {
             "index" to "- tapOn: {text: A, index: 1}",
             "enabled" to "- tapOn: {text: A, enabled: true}",
             "selected" to "- tapOn: {text: A, selected: true}",
+            // 3.0 lets a retry name a file. The commands are there so that the key is the flow's one problem.
+            "file" to "- retry: {maxRetries: 2, file: login.yaml, commands: [{tapOn: A}]}",
         )
 
         notBuilt.forEach { (key, written) ->
@@ -391,19 +393,84 @@ class LoadTest {
         assertThat(problem.line).isEqualTo(3)
     }
 
+    /** A script as a whole value, a script inside text, and a script in a condition: each is checked. */
     @Test
     fun `a JS typo is a load diagnostic`() {
-        val flow = """
+        val wholeValue = """
             appId: com.example
             ---
             - tapOn: Login
             - inputText: ${'$'}{1 +}
         """
+        val insideText = """
+            appId: com.example
+            ---
+            - tapOn: Login
+            - inputText: "user ${'$'}{2 *} of ${'$'}{3}"
+        """
+        val inACondition = """
+            appId: com.example
+            ---
+            - tapOn: Login
+            - runFlow:
+                when:
+                  true: ${'$'}{4 -}
+                commands:
+                  - tapOn: A
+        """
 
-        val problem = theOnly(load(flow))
+        listOf(wholeValue to "1 +", insideText to "2 *", inACondition to "4 -").forEach { (flow, script) ->
+            val problem = theOnly(load(flow))
 
-        assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
-        assertThat(problem.line).isEqualTo(4)
+            assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
+            assertThat(problem.line).isIn(4..8)
+            assertSays(problem.message, script)
+        }
+        assertThat(theOnly(load(wholeValue)).line).isEqualTo(4)
+    }
+
+    /** The loader reads a literal with the parser the conversion table uses, so a range holds for a literal too. */
+    @Test
+    fun `a literal out of its range is a load problem`() {
+        val outOfRange = mapOf(
+            "- tapOn: [\"150%\", \"50%\"]" to null,
+            "- tapOn: {point: [\"50%\", \"-1%\"]}" to "point",
+            "- assertVisible: {text: Done, timeout: -1}" to "timeout",
+        )
+
+        outOfRange.forEach { (written, key) ->
+            val flow = """
+                appId: com.example
+                ---
+                $written
+            """
+
+            val problem = theOnly(load(flow))
+
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+            if (key != null) assertSays(problem.message, key)
+        }
+    }
+
+    @Test
+    fun `times and maxRetries below zero are load problems`() {
+        val belowZero = mapOf(
+            "- repeat: {times: -1, commands: [{tapOn: A}]}" to "times",
+            "- retry: {maxRetries: -1, commands: [{tapOn: A}]}" to "maxRetries",
+        )
+
+        belowZero.forEach { (written, key) ->
+            val flow = """
+                appId: com.example
+                ---
+                $written
+            """
+
+            val problem = theOnly(load(flow))
+
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+            assertSays(problem.message, key)
+        }
     }
 
     @Test

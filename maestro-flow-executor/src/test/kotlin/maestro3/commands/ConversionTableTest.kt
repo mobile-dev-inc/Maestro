@@ -48,6 +48,14 @@ class ConversionTableTest {
     }
 
     @Test
+    fun `a whole number refuses a negative number`() {
+        assertThat(WholeNumberType.from(Number(0.0))).isEqualTo(Parsed.Ok(0))
+
+        assertThat(WholeNumberType.from(Number(-1.0))).isInstanceOf(Parsed.Bad::class.java)
+        assertThat(WholeNumberType.from(Text("-1"))).isInstanceOf(Parsed.Bad::class.java)
+    }
+
+    @Test
     fun `milliseconds refuse a negative number`() {
         assertThat(MillisType.from(Number(0.0))).isEqualTo(Parsed.Ok(0L))
 
