@@ -49,8 +49,6 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: a file the script of a `runScript` uploads is looked for from the flow's file.
- *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
  * @param caps how long `onFlowComplete` may take.
@@ -206,11 +204,14 @@ internal class StepExecutor(
      * The script file of a `runScript`, executed once. A script that throws is the step's failure. What the
      * script printed is the step's, however the script ended.
      *
+     * This is the one place a script file is put in what a script reads, so a path the script writes, for a
+     * file to upload, is resolved from the script's own file and not from the flow's.
+     *
      * @param env the `runScript`'s `env`, which the script reads beside the variables of [scope], and nothing
      * after it does.
      */
     private suspend fun runScript(command: RunScriptCommand, env: Map<String, String>, scope: Scope): Ended {
-        val inScript = scope.child(env).script
+        val inScript = scope.child(env).script.copy(mentioningFile = command.script.mentioningFile)
         val script = scriptCall { scripts.run(command.script.source, inScript) }
         val outcome = when (script) {
             is ScriptOutcome.Returned -> StepOutcome.Passed
