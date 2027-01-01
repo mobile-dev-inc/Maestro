@@ -7,6 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import maestro.flowexecutor.conformance.RecordingFlowListener
 import maestro.flowexecutor.contract.ArtifactWritten
+import maestro.flowexecutor.contract.CommandIds
+import maestro.flowexecutor.contract.CommandIds.FlowList
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.CANCELLED
@@ -27,6 +29,7 @@ import maestro.flowexecutor.maestro3.behavior.Ended.Passed
 import maestro.flowexecutor.maestro3.behavior.Ended.Skipped
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
@@ -561,8 +564,9 @@ class ListenersTest {
         assertThat(log.filter { it.contains("flow started", ignoreCase = true) && it.contains("Checkout") }).hasSize(1)
     }
 
+    /** The command's id says which command of the flow it is, and the step's id which occurrence of it. */
     @Test
-    fun `the Maestro log has a line for each step that starts, with its description and where it is written`() {
+    fun `the Maestro log has a line for each step that starts, with its command and where it is written`() {
         val flow = """
             appId: com.example
             ---
@@ -574,12 +578,18 @@ class ListenersTest {
 
         val started = log.filter { it.contains("started", ignoreCase = true) && it.contains("tapOn") }
         assertThat(started).hasSize(2)
-        assertThat(started[0]).contains("""tapOn "A"""")
+        assertThat(started[0]).ignoringCase().contains("step 0")
+        assertThat(started[0]).contains(CommandIds.inFlow(FlowList.Commands, 0))
         assertThat(started[0]).contains("flow.yaml:3")
-        assertThat(started[1]).contains("""tapOn "B"""")
+        assertThat(started[1]).ignoringCase().contains("step 1")
+        assertThat(started[1]).contains(CommandIds.inFlow(FlowList.Commands, 1))
         assertThat(started[1]).contains("flow.yaml:4")
     }
 
+    /**
+     * Why is the failure's type and its code. Its message is not on the line: a message can repeat a value the
+     * flow evaluated. A skipped step says why it was skipped.
+     */
     @Test
     fun `the Maestro log has a line for each step that finishes, with how it ended and why`() {
         val flow = """
@@ -589,24 +599,107 @@ class ListenersTest {
             - tapOn:
                 text: B
                 optional: true
+            - runFlow:
+                when:
+                  visible: Cookies
+                commands:
+                  - tapOn: Accept
             - tapOn: C
         """
+        val look = AssertVisibleStep(element(text = "Cookies", timeoutMs = 0, stable = false))
         val device = FakeDevice(
             TapOnStep(element(text = "B")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "nothing matched B")),
+            look to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "nothing matched Cookies")),
             TapOnStep(element(text = "C")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "nothing matched C")),
         )
 
         val log = maestroLogOf(flow, device)
 
         val finished = log.filter { it.contains("finished", ignoreCase = true) && it.contains("step", ignoreCase = true) }
-        assertThat(finished).hasSize(3)
+        assertThat(finished).hasSize(4)
+        assertThat(finished[0]).ignoringCase().contains("step 0")
+        assertThat(finished[0]).contains("tapOn")
+        assertThat(finished[0]).contains(CommandIds.inFlow(FlowList.Commands, 0))
         assertThat(finished[0]).ignoringCase().contains("passed")
         assertThat(finished[1]).ignoringCase().contains("warned")
+        assertThat(finished[1]).contains("ExpectationFailed")
         assertThat(finished[1]).contains(ELEMENT_NOT_FOUND)
-        assertThat(finished[1]).contains("nothing matched B")
-        assertThat(finished[2]).ignoringCase().contains("failed")
-        assertThat(finished[2]).contains(ELEMENT_NOT_FOUND)
-        assertThat(finished[2]).contains("nothing matched C")
+        assertThat(finished[2]).contains("runFlow")
+        assertThat(finished[2]).ignoringCase().contains("skipped")
+        assertThat(finished[2]).ignoringCase().contains("condition did not hold")
+        assertThat(finished[3]).ignoringCase().contains("failed")
+        assertThat(finished[3]).contains("ExpectationFailed")
+        assertThat(finished[3]).contains(ELEMENT_NOT_FOUND)
+        assertThat(log.filter { it.contains("nothing matched") }).isEmpty()
+    }
+
+    /**
+     * The value reaches the device, a condition, a script's console and what a script throws, and the failure
+     * the device gives repeats it. The log is a file of the bundle, which is kept and passed on, so it has none
+     * of them.
+     */
+    @Test
+    fun `the Maestro log holds no value the flow evaluated and nothing a script printed or threw`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{PASSWORD}
+            - runFlow:
+                when:
+                  visible: ${'$'}{PASSWORD}
+                commands:
+                  - tapOn: A
+            - tapOn:
+                text: ${'$'}{PASSWORD}
+                optional: true
+            - runScript: bad.js
+        """
+        val files = mapOf("bad.js" to """console.log("printed " + PASSWORD); throw new Error("token=" + PASSWORD)""")
+        val notFound = StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched hunter2", "looked for hunter2"))
+        val device = FakeDevice(
+            AssertVisibleStep(element(text = "hunter2", timeoutMs = 0, stable = false)) to notFound,
+            TapOnStep(element(text = "hunter2")) to notFound,
+        )
+        val steps = CopyOnWriteArrayList<StepFinished>()
+        val noting = object : FlowListener {
+            override suspend fun onStepFinished(event: StepFinished) {
+                steps += event
+            }
+        }
+
+        val log = maestroLogOf(flow, device, files, env = mapOf("PASSWORD" to "hunter2"), listeners = listOf(noting))
+
+        assertThat(device.steps).contains(InputTextStep("hunter2"))
+        assertThat(steps.map { it.outcome::class }).containsExactly(
+            StepOutcome.Passed::class,
+            StepOutcome.Skipped::class,
+            StepOutcome.Warned::class,
+            StepOutcome.Failed::class,
+        ).inOrder()
+        assertThat(steps.last().failure?.message).contains("hunter2")
+        assertThat(steps.last().consoleOutput).containsExactly("printed hunter2")
+        assertThat(log.filter { it.contains("finished", ignoreCase = true) }).hasSize(4)
+        assertThat(log.filter { it.contains("hunter2") }).isEmpty()
+    }
+
+    /** What a listener throws can say anything, a step's description included, so the line has its type alone. */
+    @Test
+    fun `the Maestro log's line for a listener that throws has the type of what was thrown and not its message`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{PASSWORD}
+        """
+        val throwing = object : FlowListener {
+            override suspend fun onStepStarted(event: StepStarted): Unit = throw IllegalStateException("saw ${event.description}")
+        }
+
+        val log = maestroLogOf(flow, env = mapOf("PASSWORD" to "hunter2"), listeners = listOf(throwing))
+
+        val threw = log.filter { it.contains("listener", ignoreCase = true) && it.contains("onStepStarted") }
+        assertThat(threw).hasSize(1)
+        assertThat(threw.single()).contains("IllegalStateException")
+        assertThat(log.filter { it.contains("hunter2") }).isEmpty()
     }
 
     /** The log is the last file written, so it can name every file but itself. */
@@ -807,8 +900,16 @@ class ListenersTest {
     /**
      * The lines of the Maestro log of an execution of [flow]. The harness deletes the output directory before it
      * returns, so the file is read by a listener of the caller's, when it is announced: it is complete then.
+     *
+     * @param listeners the caller's other listeners, which come before the one that reads the log.
      */
-    private fun maestroLogOf(flow: String, device: FakeDevice = FakeDevice()): List<String> {
+    private fun maestroLogOf(
+        flow: String,
+        device: FakeDevice = FakeDevice(),
+        files: Map<String, String> = emptyMap(),
+        env: Map<String, String> = emptyMap(),
+        listeners: List<FlowListener> = emptyList(),
+    ): List<String> {
         val outputDir = AtomicReference<Path>()
         val text = AtomicReference("")
         val reader = object : FlowListener {
@@ -817,7 +918,8 @@ class ListenersTest {
             }
         }
 
-        execute(flow, device, options = { options -> options.also { outputDir.set(it.outputDir) } }, listeners = listOf(reader))
+        val keepingTheDir = { options: FlowOptions -> options.also { outputDir.set(it.outputDir) } }
+        execute(flow, device, files, env, options = keepingTheDir, listeners = listeners + reader)
 
         return text.get().lines()
     }
