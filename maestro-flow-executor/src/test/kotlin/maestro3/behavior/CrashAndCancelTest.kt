@@ -1056,6 +1056,152 @@ class CrashAndCancelTest {
         assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
     }
 
+    /** The step's failure is at stage 3 and the throw at stage 5, so the step's is the first in lifecycle order. Stage 6 still runs. */
+    @Test
+    fun `a step failure decides over a throw from stopping what was left open, and the crash check is still made`() {
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "A")) to StepOutcome.Failed(notFound))
+        device.stopping = { error("boom") }
+
+        val execution = execute(ONE_TAP, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.failure).isEqualTo(notFound)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `a step failure decides over a throw from the crash check`() {
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "A")) to StepOutcome.Failed(notFound))
+        device.crashed = { error("boom") }
+
+        val execution = execute(ONE_TAP, device)
+
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.failure).isEqualTo(notFound)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    /** The verdict is the one the step's failure decides, so a device that is gone stays `Errored` for that and not for the throw. */
+    @Test
+    fun `an unavailable device decides over a throw in teardown`() {
+        val gone = DeviceUnavailable(DEVICE_UNAVAILABLE, "the device is gone")
+        val device = FakeDevice(TapOnStep(element(text = "A")) to StepOutcome.Failed(gone))
+        device.stopping = { error("boom") }
+        device.crashed = { error("boom") }
+
+        val execution = execute(ONE_TAP, device)
+
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.failure).isEqualTo(gone)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+    }
+
+    @Test
+    fun `a crash the check finds decides when stopping what was left open threw, and explains the step failure`() {
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "A")) to StepOutcome.Failed(notFound))
+        device.stopping = { error("boom") }
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(ONE_TAP, device)
+
+        assertThat(execution.failure).isEqualTo(AppCrashed(APP_CRASHED, "crashed", stepFailure = notFound))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `a throw from stopping what was left open, with nothing failed before, is an InternalError, and the crash check is still made`() {
+        val device = FakeDevice()
+        device.stopping = { error("boom") }
+
+        val execution = execute(ONE_TAP, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.manifest).isNotNull()
+    }
+
+    @Test
+    fun `a throw from stopping what was left open after a cancel leaves the verdict cancelled, and the crash check is still made`() {
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+        device.stopping = { error("boom") }
+
+        val execution = execute(ONE_TAP, device, cancel = cancel)
+
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+    }
+
+    @Test
+    fun `a stop that is cut off at its cap does not hide an earlier failure`() {
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "A")) to StepOutcome.Failed(notFound))
+        device.stopping = { awaitCancellation() }
+
+        val execution = execute(ONE_TAP, device, caps = Caps(stopOpenMs = 200))
+
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.failure).isEqualTo(notFound)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `a crash the check finds decides over a stop that was cut off at its cap`() {
+        val device = FakeDevice()
+        device.stopping = { awaitCancellation() }
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(ONE_TAP, device, caps = Caps(stopOpenMs = 200))
+
+        assertThat(execution.failure).isEqualTo(AppCrashed(APP_CRASHED, "crashed"))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    /** Stage 5 comes before stage 6, so the stop's failure is the first. Both are `teardown_timed_out`: the message says which. */
+    @Test
+    fun `when the stop and the crash check both fail, the stop's failure is the flow's`() {
+        val cutOff = FakeDevice()
+        cutOff.stopping = { awaitCancellation() }
+        cutOff.crashed = { awaitCancellation() }
+        val threw = FakeDevice()
+        threw.stopping = { error("the stop broke") }
+        threw.crashed = { error("the check broke") }
+
+        val bothCutOff = execute(ONE_TAP, cutOff, caps = Caps(stopOpenMs = 200, crashCheckMs = 200))
+        val bothThrew = execute(ONE_TAP, threw)
+
+        assertThat(bothCutOff.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(bothCutOff.failure?.message?.lowercase()).contains("stopping")
+        assertThat(bothCutOff.failure?.message?.lowercase()).doesNotContain("crash")
+        assertThat(bothThrew.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(bothThrew.failure?.message).contains("the stop broke")
+    }
+
+    /** Building the starting scope is where the throw is, and it is a stage like any other: what comes after it still runs. */
+    @Test
+    fun `a blank app id in the options still stops what was left open`() {
+        val device = FakeDevice()
+
+        val execution =
+            execute("- tapOn: A", device, flowFile = { it.copy(text = "- tapOn: A") }, options = { it.copy(appId = " ") })
+
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(device.calls).containsExactly("stopOpen")
+    }
+
     /** The script engine it is given, which tells [told] each time it is closed, before it closes. */
     private class ScriptsToldOfClose(private val real: Scripts, private val told: () -> Unit) : Scripts by real {
         override fun close() {
@@ -1093,3 +1239,10 @@ class CrashAndCancelTest {
         return execute(flow, device, cancel = cancel)
     }
 }
+
+/** A flow of one tap, for the cases that are about what comes after the flow's commands. */
+private const val ONE_TAP = """
+    appId: com.example
+    ---
+    - tapOn: A
+"""
