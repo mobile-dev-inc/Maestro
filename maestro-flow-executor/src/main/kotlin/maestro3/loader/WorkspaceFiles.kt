@@ -23,26 +23,35 @@ import java.nio.file.Path
 internal class WorkspaceFiles(private val root: Path) {
 
     /**
-     * Where [reference] leads.
-     *
-     * The top-level flow file, which no file mentions, is found the same way: `resolve(from = flowFile.path,
-     * reference = flowFile.path.toString())`. A path that is not relative is taken as it is, and it is still
-     * held to the root, so this is also what rejects a flow file outside the workspace. There is no other read.
+     * Where [reference] leads. A path that is not relative is taken as it is, and it is still held to the root.
+     * Text the filesystem cannot take as a path leads nowhere.
      *
      * @param from the file that mentions it. It need not be a file on disk: unsaved text has a path too.
      * @param reference the path as written.
      */
     fun resolve(from: Path, reference: String): Resolved =
         try {
-            val real = realPath(from.resolveSibling(reference).normalize())
+            held(from.resolveSibling(reference))
+        } catch (_: InvalidPathException) {
+            Resolved.Missing
+        }
+
+    /**
+     * Where the top-level flow file is, which no file mentions. Its path is held to the root like any other,
+     * so this is also what rejects a flow file outside the workspace.
+     */
+    fun resolve(flowFile: Path): Resolved = held(flowFile)
+
+    /** The one check every path goes through: it is followed through every link and held to the root. */
+    private fun held(candidate: Path): Resolved =
+        try {
+            val real = realPath(candidate.normalize())
             when {
                 !real.startsWith(realPath(root.normalize())) -> Resolved.Outside
                 Files.isRegularFile(real) -> Checked(real)
                 else -> Resolved.Missing
             }
         } catch (_: IOException) {
-            Resolved.Missing
-        } catch (_: InvalidPathException) {
             Resolved.Missing
         }
 

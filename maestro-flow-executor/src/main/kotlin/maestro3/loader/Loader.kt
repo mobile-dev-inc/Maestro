@@ -25,7 +25,7 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
      */
     fun load(flowFile: FlowFile): LoadResult {
         val files = WorkspaceFiles(flowFile.workspaceRoot)
-        val found = files.resolve(from = flowFile.path, reference = flowFile.path.toString())
+        val found = files.resolve(flowFile.path)
         val text = when (found) {
             is Resolved.Inside -> flowFile.text ?: files.read(found)
             Resolved.Missing -> flowFile.text
