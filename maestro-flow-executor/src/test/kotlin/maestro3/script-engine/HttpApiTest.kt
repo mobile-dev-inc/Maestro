@@ -173,7 +173,8 @@ class HttpApiTest {
             dead.start()
             dead.port.also { dead.shutdown() }
         }
-        val settings = mapOf("http.proxyHost" to "127.0.0.1", "http.proxyPort" to "$deadPort", "http.nonProxyHosts" to "")
+        val settings =
+            mapOf("http.proxyHost" to "127.0.0.1", "http.proxyPort" to "$deadPort", "http.nonProxyHosts" to "")
         val before = settings.keys.associateWith { System.getProperty(it) }
         settings.forEach { (name, value) -> System.setProperty(name, value) }
 

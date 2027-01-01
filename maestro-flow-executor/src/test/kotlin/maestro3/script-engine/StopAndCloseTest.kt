@@ -60,7 +60,9 @@ class StopAndCloseTest {
      */
     @Test
     fun `a job a stopped script left queued does not execute in the next evaluation`() = inAnEngine { scripts ->
-        val stopped = onAnotherThread { scripts.evaluate("Promise.resolve().then(() => { output.late = true }); $SAY_STARTED; while (true) {}", scope()) }
+        val stopped = onAnotherThread {
+            scripts.evaluate("Promise.resolve().then(() => { output.late = true }); $SAY_STARTED; while (true) {}", scope())
+        }
         awaitStarted()
         scripts.stop()
         assertStopped(stopped)

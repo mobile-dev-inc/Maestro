@@ -28,7 +28,8 @@ class ScriptFailuresTest {
 
     @Test
     fun `a cancellation thrown in the read function is thrown on`() {
-        val scripts = GraalScripts(proxy = null, platform = null) { _, _ -> throw CancellationException("cancelled while reading") }
+        val scripts =
+            GraalScripts(proxy = null, platform = null) { _, _ -> throw CancellationException("cancelled while reading") }
 
         val thrown = scripts.use { assertThrows<CancellationException> { it.evaluate(UPLOAD, scope()) } }
 
@@ -38,9 +39,12 @@ class ScriptFailuresTest {
     /** A script can catch what the read function throws. A cancellation is not the script's to keep. */
     @Test
     fun `a cancellation the script catches is still thrown on`() {
-        val scripts = GraalScripts(proxy = null, platform = null) { _, _ -> throw CancellationException("cancelled while reading") }
+        val scripts =
+            GraalScripts(proxy = null, platform = null) { _, _ -> throw CancellationException("cancelled while reading") }
 
-        val thrown = scripts.use { assertThrows<CancellationException> { it.evaluate("try { $UPLOAD } catch (caught) {}; 1", scope()) } }
+        val thrown = scripts.use {
+            assertThrows<CancellationException> { it.evaluate("try { $UPLOAD } catch (caught) {}; 1", scope()) }
+        }
 
         assertThat(thrown).hasMessageThat().isEqualTo("cancelled while reading")
     }
