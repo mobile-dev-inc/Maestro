@@ -115,6 +115,32 @@ class HttpApiTest {
         assertThat(taken(proxy)?.requestLine).isEqualTo("GET $NOWHERE HTTP/1.1")
     }
 
+    /**
+     * The JVM's own proxy settings are the process's, not the caller's. For the length of the case they name a
+     * port nothing listens on, and say that no host is exempt, so a request that went by them would get no
+     * response.
+     */
+    @Test
+    fun `requests go directly when no proxy is given, whatever proxy the JVM is set to use`() = withServer { server ->
+        server.enqueue(MockResponse().setBody("directly"))
+        val deadPort = MockWebServer().let { dead ->
+            dead.start()
+            dead.port.also { dead.shutdown() }
+        }
+        val settings = mapOf("http.proxyHost" to "127.0.0.1", "http.proxyPort" to "$deadPort", "http.nonProxyHosts" to "")
+        val before = settings.keys.associateWith { System.getProperty(it) }
+        settings.forEach { (name, value) -> System.setProperty(name, value) }
+
+        val outcome = try {
+            evaluate("http.get(URL).body", server)
+        } finally {
+            before.forEach { (name, value) -> if (value == null) System.clearProperty(name) else System.setProperty(name, value) }
+        }
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Text("directly")))
+        assertThat(taken(server)?.path).isEqualTo(PATH)
+    }
+
     /** No file called `data.txt` exists: what is sent can only be what the read function returned. */
     @Test
     fun `a file upload sends what the read function gives`() = withServer { server ->
