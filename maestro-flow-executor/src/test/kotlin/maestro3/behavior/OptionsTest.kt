@@ -71,7 +71,8 @@ class OptionsTest {
     fun `a script proxy that ends with a slash ends the execution before the first step`() {
         val device = FakeDevice()
 
-        val execution = execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("http://proxy.example.com:8080/")) })
+        val execution =
+            execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("http://proxy.example.com:8080/")) })
 
         assertEndedBeforeTheFirstStep(execution, device, SCRIPT_PROXY_UNUSABLE)
     }
@@ -131,7 +132,8 @@ class OptionsTest {
     fun `a proxy's scheme is read ignoring case`() {
         val device = FakeDevice()
 
-        val execution = execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("HTTP://proxy.example.com:8080")) })
+        val execution =
+            execute(FLOW, device, options = { it.copy(scriptHttpProxy = URI("HTTP://proxy.example.com:8080")) })
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)

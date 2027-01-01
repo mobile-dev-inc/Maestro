@@ -227,7 +227,8 @@ internal class GraalScripts(
         /** The items of [list], or null when it is one of the lists it is [inside] or an item of it contains itself. */
         private fun items(list: Value, inside: List<Value>): List<ScriptValue>? {
             if (inside.any { it == list }) return null
-            val items = List(list.arraySize.toInt()) { index -> scriptValue(list.getArrayElement(index.toLong()), inside + list) }
+            val items =
+                List(list.arraySize.toInt()) { index -> scriptValue(list.getArrayElement(index.toLong()), inside + list) }
             return items.filterNotNull().takeIf { it.size == items.size }
         }
     }

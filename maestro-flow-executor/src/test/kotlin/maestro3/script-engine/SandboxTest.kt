@@ -57,7 +57,8 @@ class SandboxTest {
             scripts.run(import, scope())
 
             val left = scripts.evaluate("[output.promiseEnded, output.refused, output.imported, output.loaded]", scope())
-            val expected = listOf(ScriptValue.Bool(true), ScriptValue.Bool(true), ScriptValue.Undefined, ScriptValue.Undefined)
+            val expected =
+                listOf(ScriptValue.Bool(true), ScriptValue.Bool(true), ScriptValue.Undefined, ScriptValue.Undefined)
             assertThat(left).isEqualTo(returned(ScriptValue.ListOf(expected)))
         }
     }
