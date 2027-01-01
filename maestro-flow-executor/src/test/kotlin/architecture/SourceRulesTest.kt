@@ -131,7 +131,7 @@ class SourceRulesTest {
     @Test
     fun `executor may import every maestro3 folder and maestro-utils`() {
         val file = source(
-            "maestro3/executor/Maestro3FlowExecutor.kt",
+            "maestro3/executor/FlowExecution.kt",
             """
             import $M3.deviceadapter.DeviceCoreAdapter
             import $M3.scriptengine.GraalScripts
@@ -143,7 +143,224 @@ class SourceRulesTest {
         )
 
         assertThat(SourceRules.importViolations(file))
-            .containsExactly("maestro3/executor/Maestro3FlowExecutor.kt imports $DEVICE_CORE.Device")
+            .containsExactly("maestro3/executor/FlowExecution.kt imports $DEVICE_CORE.Device")
+    }
+
+    @Test
+    fun `device-adapter may import a step and the failure codes from commands, and not a flow, a scope or a script`() {
+        val file = source(
+            "maestro3/device-adapter/DeviceCoreAdapter.kt",
+            """
+            import $M3.commands.DeviceStep
+            import $M3.commands.TapOnStep
+            import $M3.commands.LaunchAppStep
+            import $M3.commands.Maestro3FailureCodes
+            import $M3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+            import $M3.commands.Scope
+            import $M3.commands.Flow
+            import $M3.commands.FlowCommand
+            import $M3.commands.TapOnCommand
+            import $M3.commands.Scripts
+            import $M3.commands.Expr
+            import $M3.commands.*
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.Scope",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.Flow",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.FlowCommand",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.TapOnCommand",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.Scripts",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.Expr",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.commands.*",
+        )
+    }
+
+    @Test
+    fun `loader may import the syntax check and not Scripts, ScriptOutcome, Scope or the evaluator`() {
+        val file = source(
+            "maestro3/loader/Decode.kt",
+            """
+            package $M3.loader
+
+            import $M3.commands.ScriptSyntax
+            import $M3.commands.Literal
+            import $M3.commands.TapOnCommand
+            import $M3.commands.Scripts
+            import $M3.commands.ScriptOutcome
+            import $M3.commands.Scope
+            import $M3.commands.Evaluator
+            import $M3.commands.evaluate
+            import $M3.commands.*
+
+            fun run(scripts: $M3.commands.Scripts) = scripts.evaluate("1")
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/loader/Decode.kt imports $M3.commands.Scripts ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt imports $M3.commands.ScriptOutcome ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt imports $M3.commands.Scope ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt imports $M3.commands.Evaluator ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt imports $M3.commands.evaluate ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt imports $M3.commands.* ($LOADER_WHY)",
+            "maestro3/loader/Decode.kt names $M3.commands.Scripts on line 13 ($LOADER_WHY)",
+        )
+    }
+
+    @Test
+    fun `the artifact writer may not import the loader or FlowFile`() {
+        val file = source(
+            "maestro3/executor/ArtifactWriter.kt",
+            """
+            import $M3.interpreter.ArtifactSink
+            import $CONTRACT.ArtifactWritten
+            import maestro.utils.artifacts.ArtifactCollector
+            import $M3.loader.WorkspaceFiles
+            import $CONTRACT.FlowFile
+            import $CONTRACT.*
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/executor/ArtifactWriter.kt imports $M3.loader.WorkspaceFiles ($WRITER_WHY)",
+            "maestro3/executor/ArtifactWriter.kt imports $CONTRACT.FlowFile ($WRITER_WHY)",
+            "maestro3/executor/ArtifactWriter.kt imports $CONTRACT.* ($WRITER_WHY)",
+        )
+    }
+
+    @Test
+    fun `a shipped listener may import the interpreter's ports and not the loader, a command or the rest of the interpreter`() {
+        val file = source(
+            "maestro3/executor/EvidenceCaptureListener.kt",
+            """
+            import $CONTRACT.FlowListener
+            import $M3.interpreter.ScreenCapture
+            import $M3.interpreter.ArtifactSink
+            import $M3.interpreter.StepEvidenceListener
+            import $M3.interpreter.StepEvidence
+            import $M3.executor.ExecutionLog
+            import $M3.commands.Maestro3FailureCodes
+            import $M3.loader.Loader
+            import $M3.commands.FlowCommand
+            import $M3.commands.RunFlowCommand
+            import $M3.commands.Flow
+            import $M3.commands.*
+            import $M3.interpreter.Interpreter
+            import $M3.interpreter.*
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.loader.Loader ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.commands.FlowCommand ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.commands.RunFlowCommand ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.commands.Flow ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.commands.* ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.interpreter.Interpreter ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.interpreter.* ($LISTENER_WHY)",
+        )
+        // The same imports are fine in a file of the folder that is neither the writer nor a listener.
+        assertThat(SourceRules.importViolations(SourceFile("maestro3/executor/FlowExecution.kt", file.text))).isEmpty()
+    }
+
+    @Test
+    fun `a device-core, Graal, YAML or other-executor name written in full is refused`() {
+        val file = source(
+            "maestro3/interpreter/Lifecycle.kt",
+            """
+            package $M3.interpreter
+
+            import $M3.commands.Flow
+
+            val device: $DEVICE_CORE.Device? = null
+            val point = $DEVICE_CORE.ScreenPoint::class
+            val context = org.graalvm.polyglot.Context.create()
+            val load = org.snakeyaml.engine.v2.api.Load(settings)
+            val old: maestro.orchestra.Orchestra? = null
+            val other = maestro.flowexecutor.maestro2.Maestro2FlowExecutor()
+            val flow: $M3.commands.Flow? = null
+            val text = "$DEVICE_CORE.Screen" // org.graalvm.polyglot.Value
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/interpreter/Lifecycle.kt names $DEVICE_CORE.Device on line 5",
+            "maestro3/interpreter/Lifecycle.kt names org.graalvm.polyglot.Context.create on line 7",
+            "maestro3/interpreter/Lifecycle.kt names org.snakeyaml.engine.v2.api.Load on line 8",
+            "maestro3/interpreter/Lifecycle.kt names maestro.orchestra.Orchestra on line 9",
+            "maestro3/interpreter/Lifecycle.kt names maestro.flowexecutor.maestro2.Maestro2FlowExecutor on line 10",
+        )
+    }
+
+    @Test
+    fun `a commands name the device adapter may not import is refused written in full too`() {
+        val file = source(
+            "maestro3/device-adapter/Outcomes.kt",
+            """
+            val device: $DEVICE_CORE.Device? = null
+            val step: $M3.commands.TapOnStep? = null
+            val scope: $M3.commands.Scope? = null
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file))
+            .containsExactly("maestro3/device-adapter/Outcomes.kt names $M3.commands.Scope on line 3")
+    }
+
+    @Test
+    fun `Maestro3FlowExecutor may name device-core's Device and no other file in executor may`() {
+        val text = """
+            import $DEVICE_CORE.Device
+            import $DEVICE_CORE.Screen
+
+            fun wrap(device: $DEVICE_CORE.Device) = device
+        """.trimIndent()
+
+        assertThat(SourceRules.importViolations(SourceFile("maestro3/executor/Maestro3FlowExecutor.kt", text)))
+            .containsExactly("maestro3/executor/Maestro3FlowExecutor.kt imports $DEVICE_CORE.Screen")
+        assertThat(SourceRules.importViolations(SourceFile("maestro3/executor/StepTraceListener.kt", text))).containsExactly(
+            "maestro3/executor/StepTraceListener.kt imports $DEVICE_CORE.Device",
+            "maestro3/executor/StepTraceListener.kt imports $DEVICE_CORE.Screen",
+            "maestro3/executor/StepTraceListener.kt names $DEVICE_CORE.Device on line 4",
+        )
+    }
+
+    @Test
+    fun `a typealias to a device-core, Graal or YAML type is refused`() {
+        val file = source(
+            "maestro3/device-adapter/DeviceCoreAdapter.kt",
+            """
+            import $DEVICE_CORE.Device
+            typealias ConnectedDevice = Device
+            typealias FullName = $DEVICE_CORE.Screen
+            typealias Handler = suspend (Device) -> Unit
+            typealias Js = org.graalvm.polyglot.Value
+            typealias Names = List<String>
+            """,
+        )
+
+        assertThat(SourceRules.aliasedLibraryTypes(file)).containsExactly(
+            "maestro3/device-adapter/DeviceCoreAdapter.kt: typealias ConnectedDevice on line 2 ($ALIAS_WHY)",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt: typealias FullName on line 3 ($ALIAS_WHY)",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt: typealias Handler on line 4 ($ALIAS_WHY)",
+            "maestro3/device-adapter/DeviceCoreAdapter.kt: typealias Js on line 5 ($ALIAS_WHY)",
+        )
+    }
+
+    @Test
+    fun `a typealias in a file that imports every name of a YAML package is refused`() {
+        val file = source(
+            "maestro3/loader/YamlTree.kt",
+            """
+            import org.snakeyaml.engine.v2.nodes.*
+            typealias Tree = Node
+            """,
+        )
+
+        assertThat(SourceRules.aliasedLibraryTypes(file))
+            .containsExactly("maestro3/loader/YamlTree.kt: typealias Tree on line 2 ($ALIAS_WHY)")
     }
 
     @Test
@@ -247,6 +464,42 @@ class SourceRulesTest {
         )
     }
 
+    @Test
+    fun `a reference to System getenv and a sleep through TimeUnit are refused`() {
+        val file = source(
+            "maestro3/interpreter/Lifecycle.kt",
+            """
+            val read: (String) -> String? = System::getenv
+            val property = System::getProperty
+            fun pause() = TimeUnit.SECONDS.sleep(1)
+            fun wait(clock: Clock) = clock.sleep(5)
+            """,
+        )
+
+        assertThat(SourceRules.bannedCalls(file)).containsExactly(
+            "maestro3/interpreter/Lifecycle.kt: System.getenv on line 1 (the process environment is the caller's to pass in)",
+            "maestro3/interpreter/Lifecycle.kt: System.getProperty on line 2 (system properties are the caller's to pass in)",
+            "maestro3/interpreter/Lifecycle.kt: TimeUnit sleep on line 3 (a wait suspends and never blocks a thread)",
+        )
+    }
+
+    @Test
+    fun `System and Thread under another name are refused`() {
+        val file = source(
+            "maestro3/executor/ExecutionLog.kt",
+            """
+            import java.lang.System as Os
+            import java.lang.Thread.sleep as pause
+            val home = Os.getenv("HOME")
+            """,
+        )
+
+        assertThat(SourceRules.bannedCalls(file)).containsExactly(
+            "maestro3/executor/ExecutionLog.kt: java.lang.System on line 1 ($OWN_NAME_WHY)",
+            "maestro3/executor/ExecutionLog.kt: java.lang.Thread on line 2 ($OWN_NAME_WHY)",
+        )
+    }
+
     // ---- raw file access
 
     @Test
@@ -333,6 +586,69 @@ class SourceRulesTest {
     }
 
     @Test
+    fun `a function of ours named readBytes, with two arguments, is not a file read`() {
+        val file = source(
+            "maestro3/loader/Link.kt",
+            """
+            val bytes = workspaceFiles.readBytes(from, reference)
+            val text = workspaceFiles.readText(from, nameOf(reference, folder))
+            val raw = path.readBytes()
+            val decoded = path.readText(Charsets.UTF_8)
+            """,
+        )
+
+        assertThat(SourceRules.rawFileAccess(file)).containsExactly(
+            "maestro3/loader/Link.kt: readBytes on line 3 ($FILES_WHY)",
+            "maestro3/loader/Link.kt: readText on line 4 ($FILES_WHY)",
+        )
+    }
+
+    @Test
+    fun `a reference to toFile or readBytes is refused`() {
+        val file = source(
+            "maestro3/executor/FlowExecution.kt",
+            """
+            val files = paths.map(Path::toFile)
+            val read = workspaceFiles::readBytes
+            val text = Path::readText
+            """,
+        )
+
+        assertThat(SourceRules.rawFileAccess(file)).containsExactly(
+            "maestro3/executor/FlowExecution.kt: toFile on line 1 ($FILES_WHY)",
+            "maestro3/executor/FlowExecution.kt: readBytes on line 2 ($FILES_WHY)",
+            "maestro3/executor/FlowExecution.kt: readText on line 3 ($FILES_WHY)",
+        )
+    }
+
+    @Test
+    fun `a read through a URL, a channel or the path's own filesystem is refused`() {
+        val file = source(
+            "maestro3/interpreter/Lifecycle.kt",
+            """
+            import java.io.RandomAccessFile
+            import java.nio.channels.FileChannel
+            import java.nio.file.FileSystem
+            val stream = path.toUri().toURL().openStream()
+            val real = path.toRealPath()
+            val provider = path.fileSystem.provider()
+            val same = path.getFileSystem()
+            """,
+        )
+
+        assertThat(SourceRules.rawFileAccess(file)).containsExactly(
+            "maestro3/interpreter/Lifecycle.kt: java.io.RandomAccessFile on line 1 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: java.nio.channels.FileChannel on line 2 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: java.nio.file.FileSystem on line 3 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: toUri on line 4 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: openStream on line 4 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: toRealPath on line 5 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: fileSystem on line 6 ($FILES_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: getFileSystem on line 7 ($FILES_WHY)",
+        )
+    }
+
+    @Test
     fun `a file stream is refused`() {
         val file = source(
             "maestro3/device-adapter/Evidence.kt",
@@ -403,6 +719,23 @@ class SourceRulesTest {
 
         assertThat(SourceRules.catchOutsideAllowedFiles(file))
             .containsExactly("maestro3/executor/MaestroLogListener.kt: runCatching on line 1 ($CATCH_WHY)")
+    }
+
+    @Test
+    fun `the catch of a flow of values is refused`() {
+        val file = source(
+            "maestro3/executor/FlowExecution.kt",
+            """
+            fun quiet(events: Flow<Event>) = events
+                .catch { log(it) }
+            fun local() = catch { start() }
+            """,
+        )
+
+        assertThat(SourceRules.catchOutsideAllowedFiles(file)).containsExactly(
+            "maestro3/executor/FlowExecution.kt: catch on line 2 ($CATCH_WHY)",
+            "maestro3/executor/FlowExecution.kt: catch on line 3 ($CATCH_WHY)",
+        )
     }
 
     @Test
@@ -545,20 +878,65 @@ class SourceRulesTest {
     }
 
     @Test
-    fun `else in a when with no subject is allowed`() {
+    fun `else in a when with no subject is allowed when no branch checks for a member`() {
         val file = source(
             "maestro3/interpreter/ExecuteStep.kt",
             """
             import $M3.commands.TapOnCommand
 
-            fun depth(command: Any) = when {
-                command is TapOnCommand -> 1
-                else -> 2
+            fun depth(count: Int, text: Any) = when {
+                count > 3 -> TapOnCommand(count)
+                text is String -> null
+                else -> null
             }
             """,
         )
 
         assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES)).isEmpty()
+    }
+
+    @Test
+    fun `else in a when with no subject beside a check for a member is refused`() {
+        val file = source(
+            "maestro3/interpreter/ExecuteStep.kt",
+            """
+            import $M3.commands.TapOnCommand
+
+            fun depth(command: Any, deep: Boolean) = when {
+                deep && command is TapOnCommand -> 1
+                else -> 2
+            }
+            """,
+        )
+
+        assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES))
+            .containsExactly("maestro3/interpreter/ExecuteStep.kt: else beside TapOnCommand in the when on line 3 ($ELSE_WHY)")
+    }
+
+    @Test
+    fun `else beside a branch with a guard is refused`() {
+        val file = source(
+            "maestro3/interpreter/ExecuteStep.kt",
+            """
+            import $M3.commands.TapOnCommand
+            import $CONTRACT.StepOutcome
+
+            fun depth(command: FlowCommand, deep: Boolean) = when (command) {
+                is TapOnCommand if deep -> 1
+                else -> 2
+            }
+            fun word(outcome: StepOutcome, loud: Boolean) = when (outcome) {
+                StepOutcome.Passed if loud -> "PASSED"
+                else if loud -> "OTHER"
+                else -> "other"
+            }
+            """,
+        )
+
+        assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES)).containsExactly(
+            "maestro3/interpreter/ExecuteStep.kt: else beside TapOnCommand in the when on line 4 ($ELSE_WHY)",
+            "maestro3/interpreter/ExecuteStep.kt: else beside StepOutcome.Passed in the when on line 8 ($ELSE_WHY)",
+        )
     }
 
     @Test
@@ -617,7 +995,7 @@ class SourceRulesTest {
             """,
         )
 
-        assertThat(SourceRules.sealedFamilyMembers(file, setOf("FlowCommand", "ControlCommand", "DeviceCommand"))).containsExactly(
+        assertThat(SourceRules.sealedFamilyMembers(listOf(file), setOf("FlowCommand", "ControlCommand", "DeviceCommand"))).containsExactly(
             "DeviceCommand", "$M3.commands",
             "TapOnCommand", "$M3.commands",
             "RunFlowCommand", "$M3.commands",
@@ -639,8 +1017,50 @@ class SourceRulesTest {
             """,
         )
 
-        assertThat(SourceRules.sealedFamilyMembers(file, setOf("StepOutcome")))
+        assertThat(SourceRules.sealedFamilyMembers(listOf(file), setOf("StepOutcome")))
             .containsExactly("Passed", CONTRACT, "Failed", CONTRACT)
+    }
+
+    @Test
+    fun `a member declared through an interface between it and the family is found`() {
+        val steps = source(
+            "maestro3/commands/DeviceSteps.kt",
+            """
+            package $M3.commands
+
+            sealed interface DeviceStep
+            data class SwipeStep(val from: String) : GestureStep
+            """,
+        )
+        val gestures = source(
+            "maestro3/commands/Gestures.kt",
+            """
+            package $M3.commands
+
+            sealed interface GestureStep : DeviceStep
+            sealed interface Unrelated
+            data object Other : Unrelated
+            """,
+        )
+
+        assertThat(SourceRules.sealedFamilyMembers(listOf(steps, gestures), setOf("DeviceStep")))
+            .containsExactly("GestureStep", "$M3.commands", "SwipeStep", "$M3.commands")
+    }
+
+    @Test
+    fun `a member with a private or annotated constructor is found`() {
+        val file = source(
+            "maestro3/commands/DeviceSteps.kt",
+            """
+            package $M3.commands
+
+            class LaunchAppStep private constructor(val appId: String) : DeviceStep
+            class TapOnStep @JvmOverloads internal constructor(val text: String, val repeat: Int = 1) : DeviceStep
+            """,
+        )
+
+        assertThat(SourceRules.sealedFamilyMembers(listOf(file), setOf("DeviceStep")))
+            .containsExactly("LaunchAppStep", "$M3.commands", "TapOnStep", "$M3.commands")
     }
 
     // ---- Expr
@@ -694,9 +1114,55 @@ class SourceRulesTest {
 
         assertThat(SourceRules.exprReadOutsideEvaluator(file)).containsExactly(
             "maestro3/loader/FieldDecoders.kt: Literal on line 5 ($LOADER_EXPR_WHY)",
-            "maestro3/loader/FieldDecoders.kt: Literal on line 6 ($LOADER_EXPR_WHY)",
-            "maestro3/loader/FieldDecoders.kt: Script on line 7 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/FieldDecoders.kt: .value on line 6 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/FieldDecoders.kt: .source on line 7 ($LOADER_EXPR_WHY)",
             "maestro3/loader/FieldDecoders.kt: Literal on line 8 ($LOADER_EXPR_WHY)",
+        )
+    }
+
+    @Test
+    fun `the loader may not read a value, a source or parts through an inferred type`() {
+        val file = source(
+            "maestro3/loader/Decode.kt",
+            """
+            import $M3.commands.Literal
+
+            fun number(text: String): Int {
+                val literal = Literal(text.toInt())
+                return literal.value
+            }
+            fun source(script: Any) = built(script)?.source
+            fun parts() = template()
+                .parts
+            fun reader() = Holder::value
+            val named = Holder(value = 1, source = "a", parts = emptyList())
+            """,
+        )
+
+        assertThat(SourceRules.exprReadOutsideEvaluator(file)).containsExactly(
+            "maestro3/loader/Decode.kt: .value on line 5 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/Decode.kt: .source on line 7 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/Decode.kt: .parts on line 9 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/Decode.kt: .value on line 10 ($LOADER_EXPR_WHY)",
+        )
+    }
+
+    @Test
+    fun `the loader may not import a case of Expr under another name`() {
+        val file = source(
+            "maestro3/loader/Decode.kt",
+            """
+            import $M3.commands.Literal as L
+            import $M3.commands.Script
+            import $M3.commands.TextTemplate as Template
+
+            fun isPlain(expr: Any) = expr is L
+            """,
+        )
+
+        assertThat(SourceRules.exprReadOutsideEvaluator(file)).containsExactly(
+            "maestro3/loader/Decode.kt: Literal as L on line 1 ($LOADER_EXPR_WHY)",
+            "maestro3/loader/Decode.kt: TextTemplate as Template on line 3 ($LOADER_EXPR_WHY)",
         )
     }
 
@@ -708,6 +1174,21 @@ class SourceRulesTest {
         assertThat(SourceRules.packageFor("maestro3/device-adapter/DeviceCoreAdapter.kt")).isEqualTo("$M3.deviceadapter")
         assertThat(SourceRules.packageFor("contract/Failure.kt")).isEqualTo(CONTRACT)
         assertThat(SourceRules.packageFor("Root.kt")).isEqualTo("maestro.flowexecutor")
+    }
+
+    @Test
+    fun `a hyphen is dropped only from the name of a component folder`() {
+        assertThat(SourceRules.packageFor("con-tract/Failure.kt")).isEqualTo("maestro.flowexecutor.con-tract")
+        assertThat(SourceRules.packageFor("maestro-3/commands/Flow.kt")).isEqualTo("maestro.flowexecutor.maestro-3.commands")
+        assertThat(SourceRules.packageFor("maestro3/script-engine/js-api/JsApi.kt")).isEqualTo("$M3.scriptengine.js-api")
+        assertThat(SourceRules.packageFor("maestro3/comm-ands/Flow.kt")).isEqualTo("$M3.comm-ands")
+    }
+
+    @Test
+    fun `a top-level folder that is not the contract or an executor is refused`() {
+        assertThat(SourceRules.unexpectedTopLevelEntries(listOf("contract", "maestro2", "maestro3"))).isEmpty()
+        assertThat(SourceRules.unexpectedTopLevelEntries(listOf("contract", "con-tract", "maestro-3", "maestro3", "Loose.kt")))
+            .containsExactly("con-tract", "maestro-3", "Loose.kt")
     }
 
     @Test
@@ -732,6 +1213,7 @@ class SourceRulesTest {
         assertThat(SourceRules.catchOutsideAllowedFiles(file)).isEmpty()
         assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES)).isEmpty()
         assertThat(SourceRules.exprReadOutsideEvaluator(file)).isEmpty()
+        assertThat(SourceRules.aliasedLibraryTypes(SourceFile("contract/Failure.kt", "typealias Js = org.graalvm.polyglot.Value"))).isEmpty()
     }
 
     /** A source file whose text is [text] without its indent, so line 1 is the first line written. */
@@ -769,5 +1251,10 @@ class SourceRulesTest {
         const val ELSE_WHY = "a new member has to fail to compile until this when handles it"
         const val EXPR_WHY = "an Expr is read only by the evaluator"
         const val LOADER_EXPR_WHY = "the loader may construct an Expr and never read one"
+        const val LOADER_WHY = "the loader does not execute scripts"
+        const val WRITER_WHY = "the artifact writer does not know where the workspace is"
+        const val LISTENER_WHY = "a shipped listener does not know control flow"
+        const val ALIAS_WHY = "a device-core, Graal or YAML type keeps its own name, so the rules can see it"
+        const val OWN_NAME_WHY = "System and Thread are used by their own names, so the banned calls can be seen"
     }
 }

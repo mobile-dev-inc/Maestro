@@ -210,6 +210,16 @@ object SourceRules {
             .associate { it.groupValues[1] to ownPackage }
     }
 
+    /** Not built yet: the members across several files, found one file at a time. */
+    fun sealedFamilyMembers(files: List<SourceFile>, parents: Set<String>): Map<String, String> =
+        files.fold(emptyMap()) { found, file -> found + sealedFamilyMembers(file, parents) }
+
+    /** Not built yet. */
+    fun aliasedLibraryTypes(file: SourceFile): List<String> = emptyList<String>().also { file.path }
+
+    /** Not built yet. */
+    fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.take(0)
+
     /** The package a file at [path] has to declare: the root package plus its folders, hyphens removed. */
     fun packageFor(path: String): String =
         (listOf(ROOT_PACKAGE) + path.split('/').dropLast(1).map { it.replace("-", "") }).joinToString(".")
