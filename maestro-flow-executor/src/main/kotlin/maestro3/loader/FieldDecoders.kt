@@ -32,8 +32,8 @@ import maestro.flowexecutor.maestro3.commands.valueInvalidMessage
  * under a condition, or under an element of a condition. They are the only way a key is read. A decoder claims
  * the key it reads, and [reportUnclaimed] makes a diagnostic of every key written that nothing claimed.
  *
- * A decoder is handed the declared key, which carries its name and its type, so it cannot read a key the place
- * does not declare.
+ * A decoder is handed the declared key, which carries its name and its type, and a key declared for another
+ * place is refused, so it cannot read a key the place does not declare.
  *
  * @param owner what the keys are written under, as a message names it.
  * @param keys the keys that can be written at this place.
@@ -276,8 +276,13 @@ internal class FieldDecoders(
         return key
     }
 
-    /** What is written for [key], which this claims. */
+    /**
+     * What is written for [key], which this claims. A key that is not declared for this place is refused: it is
+     * a mistake in a decoder, not in a flow.
+     */
     private fun take(key: Key): Positioned? {
+        val declared = keys.keys.any { it === key }
+        require(declared) { "`${key.name}` is not a key declared for $owner, so its decoder cannot read it" }
         claimed += key.name
         return entries.firstOrNull { (written, _) -> written.written == key.name }?.second
     }
