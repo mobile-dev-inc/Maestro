@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FlowExecutionResult
+import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -151,6 +152,12 @@ class Maestro3SingleFlowTest {
     private val startedAt: Instant = Instant.parse("2027-01-01T00:00:00Z")
     private val notFound = ExpectationFailed("element_not_found", "No element matched text \"Log in\"")
 
+    private val notBuilt = FlowInvalid(
+        "command_unsupported",
+        "This command is not built for this platform yet",
+        detail = "Keyboard.hide is not built for IOS_SIM",
+    )
+
     private fun started(stepId: Int, parentStepId: Int?, description: String) =
         StepStarted("flow.yaml", stepId, parentStepId, "command-$stepId", "tapOn", description, dir.resolve("flow.yaml"), stepId + 3, startedAt)
 
@@ -177,6 +184,39 @@ class Maestro3SingleFlowTest {
         ).inOrder()
     }
 
+    @Test fun `a step whose failure has a detail prints the detail on the line after it, one level deeper than the step`() = runBlocking {
+        val out = StringBuilder()
+        val listener = stepLines(out)
+        listener.onStepStarted(started(0, null, "runFlow (inline)"))
+        listener.onStepStarted(started(1, 0, "hideKeyboard"))
+        listener.onStepStarted(started(2, 0, "tap on \"Log in\""))
+        listener.onStepFinished(finished(1, StepOutcome.Failed(notBuilt)))
+        listener.onStepFinished(finished(2, StepOutcome.Failed(notFound)))
+        listener.onStepFinished(finished(0, StepOutcome.Warned(notBuilt)))
+        assertThat(out.lines().filter { it.isNotEmpty() }).containsExactly(
+            "failed     hideKeyboard: command_unsupported: This command is not built for this platform yet",
+            "             Keyboard.hide is not built for IOS_SIM",
+            "failed     tap on \"Log in\": element_not_found: No element matched text \"Log in\"",
+            "warned   runFlow (inline): command_unsupported: This command is not built for this platform yet",
+            "           Keyboard.hide is not built for IOS_SIM",
+        ).inOrder()
+    }
+
+    @Test fun `a detail of several lines is printed line by line, and a blank detail is not printed`() = runBlocking {
+        val out = StringBuilder()
+        val listener = stepLines(out)
+        listener.onStepStarted(started(0, null, "hideKeyboard"))
+        listener.onStepFinished(finished(0, StepOutcome.Failed(notBuilt.copy(detail = "Keyboard.hide is not built\n\n  for IOS_SIM\n"))))
+        listener.onStepStarted(started(1, null, "hideKeyboard"))
+        listener.onStepFinished(finished(1, StepOutcome.Failed(notBuilt.copy(detail = " \n"))))
+        assertThat(out.lines().filter { it.isNotEmpty() }).containsExactly(
+            "failed   hideKeyboard: command_unsupported: This command is not built for this platform yet",
+            "           Keyboard.hide is not built",
+            "             for IOS_SIM",
+            "failed   hideKeyboard: command_unsupported: This command is not built for this platform yet",
+        ).inOrder()
+    }
+
     @Test fun `a passed result prints the verdict and the output directory`() {
         val lines = resultLines(FlowExecutionResult(Verdict.Passed, null, ArtifactManifest()), outputRoot)
         assertThat(lines).containsExactly("Passed", "Output: $outputRoot").inOrder()
@@ -187,6 +227,32 @@ class Maestro3SingleFlowTest {
         assertThat(lines).containsExactly(
             "Failed",
             "element_not_found: No element matched text \"Log in\"",
+            "Output: $outputRoot",
+        ).inOrder()
+    }
+
+    @Test fun `a result whose failure has a detail prints the detail after the failure's line`() {
+        val lines = resultLines(FlowExecutionResult(Verdict.Failed, notBuilt, ArtifactManifest()), outputRoot)
+        assertThat(lines).containsExactly(
+            "Failed",
+            "command_unsupported: This command is not built for this platform yet",
+            "  Keyboard.hide is not built for IOS_SIM",
+            "Output: $outputRoot",
+        ).inOrder()
+    }
+
+    @Test fun `a result's detail of several lines is printed line by line, and a blank detail is not printed`() {
+        val severalLines = notBuilt.copy(detail = "Keyboard.hide is not built\n\n  for IOS_SIM\n")
+        assertThat(resultLines(FlowExecutionResult(Verdict.Failed, severalLines, ArtifactManifest()), outputRoot)).containsExactly(
+            "Failed",
+            "command_unsupported: This command is not built for this platform yet",
+            "  Keyboard.hide is not built",
+            "    for IOS_SIM",
+            "Output: $outputRoot",
+        ).inOrder()
+        assertThat(resultLines(FlowExecutionResult(Verdict.Failed, notBuilt.copy(detail = ""), ArtifactManifest()), outputRoot)).containsExactly(
+            "Failed",
+            "command_unsupported: This command is not built for this platform yet",
             "Output: $outputRoot",
         ).inOrder()
     }
