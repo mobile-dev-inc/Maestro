@@ -1,9 +1,18 @@
 package maestro.flowexecutor.maestro3.executor
 
+import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.ArtifactWritten
+import maestro.flowexecutor.contract.Cancelled
+import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.Failure
+import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.InternalError
+import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 
 /**
@@ -11,20 +20,48 @@ import maestro.flowexecutor.contract.StepStarted
  * The log is written to the bundle as the last file before the manifest, so it has no line for itself and none
  * for `FlowFinished`, which comes after both.
  *
+ * The log is a file of the bundle, which is kept and passed on, so it never holds a value the flow evaluated. A
+ * step is named by its id, its command's id and its command's name, and never by its description. A failure is
+ * its type and its code, and never its message or its detail. What a script printed is not written.
+ *
  * @param log the log of the execution, which whoever ends the execution writes as the Maestro log.
  */
 internal class MaestroLogListener(private val log: ExecutionLog) : FlowListener {
 
+    /** The command of each step that is open, as its lines name it. */
+    private val commandOf = mutableMapOf<Int, String>()
+
     override suspend fun onFlowStarted(event: FlowStarted) = log.line("Flow started: ${event.name}")
 
-    override suspend fun onStepStarted(event: StepStarted) =
-        log.line("Step ${event.stepId} started: ${event.description} (${event.file.fileName}:${event.startLine})")
+    override suspend fun onStepStarted(event: StepStarted) {
+        val command = "${event.name} ${event.commandId}"
+        commandOf[event.stepId] = command
+        log.line("Step ${event.stepId} started: $command (${event.file.fileName}:${event.startLine})")
+    }
 
-    /** A step that failed or ended with a warning has its failure's code and message on the line. */
     override suspend fun onStepFinished(event: StepFinished) {
-        val why = event.failure?.let { ", ${it.code}: ${it.message}" }.orEmpty()
-        log.line("Step ${event.stepId} finished: ${event.outcome::class.simpleName}$why")
+        val ended = when (val outcome = event.outcome) {
+            is StepOutcome.Passed -> "passed"
+            is StepOutcome.Skipped -> "skipped, ${outcome.reason}"
+            is StepOutcome.Warned -> "warned, ${typeAndCode(outcome.failure)}"
+            is StepOutcome.Failed -> "failed, ${typeAndCode(outcome.failure)}"
+        }
+        log.line("Step ${event.stepId} finished: ${commandOf.remove(event.stepId)}: $ended")
     }
 
     override suspend fun onArtifactWritten(event: ArtifactWritten) = log.line("Wrote ${event.relativePath}")
+}
+
+/** A failure as the log has it: its type and its code. Its message and its detail can repeat a value the flow evaluated. */
+internal fun typeAndCode(failure: Failure): String {
+    val type = when (failure) {
+        is ExpectationFailed -> "ExpectationFailed"
+        is AppCrashed -> "AppCrashed"
+        is FlowInvalid -> "FlowInvalid"
+        is ScriptFailed -> "ScriptFailed"
+        is DeviceUnavailable -> "DeviceUnavailable"
+        is Cancelled -> "Cancelled"
+        is InternalError -> "InternalError"
+    }
+    return "$type ${failure.code}"
 }
