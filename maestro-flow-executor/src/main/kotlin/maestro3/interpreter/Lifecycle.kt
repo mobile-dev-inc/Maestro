@@ -42,7 +42,7 @@ internal class Interpreter(private val device: StepDevice, scripts: Scripts, pri
             is Evaluated.Bad -> scope.failure
             is Evaluated.Ok -> {
                 events.flowStarted(flowName(flow.header), flow.header.tags, scope.value.appId.value)
-                val steps = StepExecutor(device, evaluator, events, currentCoroutineContext().job)
+                val steps = StepExecutor(device, evaluator, artifacts, events, currentCoroutineContext().job)
                 when (val outcome = steps.executeFlowBody(flow, CommandIds::inFlow, scope.value, parentStepId = null)) {
                     is StepOutcome.Failed -> outcome.failure
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null

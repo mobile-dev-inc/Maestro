@@ -20,6 +20,8 @@ import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
 import maestro.flowexecutor.maestro3.loader.WorkspaceFiles
 import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
+import maestro.utils.artifacts.ArtifactFormat
+import maestro.utils.artifacts.ArtifactKind
 
 /** The interpreter's four interfaces, for one execution. */
 internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts, val clock: Clock, val artifacts: ArtifactSink)
@@ -57,6 +59,9 @@ internal class FlowExecution(
     /**
      * The ports of this execution: the device, the script engine, reading a script's uploads through the
      * workspace's files, the clock, and the artifact writer over the output directory.
+     *
+     * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
+     * listed and announced whenever there is a manifest, also for a flow that does not load.
      */
     val ports: ExecutionPorts by lazy {
         val workspaceFiles = WorkspaceFiles(flowFile.workspaceRoot)
@@ -68,6 +73,10 @@ internal class FlowExecution(
             clock = clock,
             artifacts = ArtifactWriter(options.outputDir) { stepId, kind, relativePath ->
                 events.artifactWritten(stepId, kind, relativePath)
+            }.also { writer ->
+                writer.beforeManifest {
+                    writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
+                }
             },
         )
     }
@@ -99,3 +108,6 @@ internal class FlowExecution(
     /** The variables the executor sets: the flow file's name, without its extension. */
     private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
 }
+
+/** The name of the Maestro log, without its extension. The artifact writer decides where it goes. */
+private const val MAESTRO_LOG_NAME = "maestro"

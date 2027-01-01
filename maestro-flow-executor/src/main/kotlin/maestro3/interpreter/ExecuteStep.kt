@@ -14,6 +14,7 @@ import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.DeviceCommand
+import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.Evaluated
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.Flow
@@ -25,8 +26,11 @@ import maestro.flowexecutor.maestro3.commands.RunFlowCommand
 import maestro.flowexecutor.maestro3.commands.RunScriptCommand
 import maestro.flowexecutor.maestro3.commands.Scope
 import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
 import maestro.flowexecutor.maestro3.commands.describeAsWritten
 import maestro.flowexecutor.maestro3.commands.startingEnv
+import maestro.utils.artifacts.ArtifactFormat
+import maestro.utils.artifacts.ArtifactKind
 
 /**
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
@@ -40,6 +44,7 @@ import maestro.flowexecutor.maestro3.commands.startingEnv
 internal class StepExecutor(
     private val device: StepDevice,
     private val evaluator: Evaluator,
+    private val artifacts: ArtifactSink,
     private val events: Events,
     private val executionJob: Job,
 ) {
@@ -68,15 +73,28 @@ internal class StepExecutor(
     suspend fun executeStep(command: FlowCommand, commandId: String, scope: Scope, parentStepId: Int?): StepOutcome =
         when (command) {
             is DeviceCommand ->
-                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { evaluated ->
+                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { stepId, evaluated ->
                     val performed = device.perform(evaluated.step)
-                    Ended(performed.outcome, performed.evidence)
+                    Ended(withItsScreenshotKept(stepId, evaluated.step, performed), performed.evidence)
                 }
             is RunFlowCommand, is RepeatCommand, is RetryCommand, is RunScriptCommand ->
-                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }) {
+                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }) { _, _ ->
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }
         }
+
+    /**
+     * The step's outcome, once the screenshot a `takeScreenshot` took is in the bundle under the name the flow
+     * gave it. A name the artifact writer refuses is the flow's mistake, and fails the step.
+     */
+    private suspend fun withItsScreenshotKept(stepId: Int, step: DeviceStep, performed: Performed): StepOutcome {
+        val screenshot = performed.screenshot
+        if (step !is TakeScreenshotStep || screenshot == null) return performed.outcome
+        return when (val write = artifacts.write(stepId, ArtifactKind.TAKE_SCREENSHOT, ArtifactFormat.PNG, step.fileName, screenshot)) {
+            is ArtifactWrite.Written -> performed.outcome
+            is ArtifactWrite.NameRejected -> StepOutcome.Failed(FlowInvalid(Maestro3FailureCodes.ARTIFACT_NAME_INVALID, write.reason))
+        }
+    }
 
     /**
      * Evaluates the command, takes the next step id, sends `StepStarted`, does [body] and sends `StepFinished`.
@@ -95,7 +113,7 @@ internal class StepExecutor(
         parentStepId: Int?,
         evaluate: () -> Evaluated<T>,
         description: (T) -> String,
-        body: suspend (T) -> Ended,
+        body: suspend (stepId: Int, T) -> Ended,
     ): StepOutcome {
         val evaluated = unlessItThrows(command, { Evaluated.Bad(it) }) { scriptCall(evaluate) }
         val stepId = nextStepId++
@@ -106,7 +124,7 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(evaluated.value) }
+                unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
             }
         }
         events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console)
