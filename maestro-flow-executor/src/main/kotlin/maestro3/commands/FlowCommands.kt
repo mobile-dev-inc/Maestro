@@ -54,7 +54,12 @@ internal data class RunFlowCommand(
 /**
  * `repeat`: its commands a number of times, or for as long as a condition holds.
  *
- * @property whileCondition the `while:` key.
+ * A flow may give both keys. They combine, as in 2.x: the loop ends at whichever comes first, the count
+ * reached or the condition no longer holding. A `repeat` with neither key does not load, so the loader never
+ * builds one.
+ *
+ * @property times the `times:` key, or null when the flow does not give it.
+ * @property whileCondition the `while:` key, or null when the flow does not give it.
  */
 internal data class RepeatCommand(
     val times: Expr<Int>?,
