@@ -150,6 +150,33 @@ class HttpApiTest {
         assertThat(part(sent, "data")).endsWith("\r\n\r\nwhat the file holds")
     }
 
+    @Test
+    fun `an upload's mediaType is the content type of its part`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcome = upload("""{filePath: "data.csv", mediaType: "text/csv"}""", server)
+
+        assertThat(outcome).isEqualTo(returned(ScriptValue.Number(OK.toDouble())))
+        assertThat(part(taken(server)?.body?.readUtf8(), "data")).contains("Content-Type: text/csv\r\n")
+    }
+
+    /** As 2.x: a `mediaType` that cannot be read as one is the same as none, and is not an error. */
+    @Test
+    fun `an upload with no mediaType, or one that is not a media type, has no content type`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(OK))
+        server.enqueue(MockResponse().setResponseCode(OK))
+
+        val outcomes = listOf("""{filePath: "data.csv"}""", """{filePath: "data.csv", mediaType: "not a media type"}""")
+            .map { upload(it, server) }
+
+        assertThat(outcomes).containsExactly(returned(ScriptValue.Number(OK.toDouble())), returned(ScriptValue.Number(OK.toDouble())))
+        repeat(outcomes.size) {
+            val sent = part(taken(server)?.body?.readUtf8(), "data")
+            assertThat(sent).endsWith("\r\n\r\nwhat the file holds")
+            assertThat(sent).doesNotContain("Content-Type")
+        }
+    }
+
     /**
      * An engine that sent nothing at all would pass this, so the same engine first uploads a file the read
      * function gives. The refused upload then fails the script and no second request arrives.
@@ -178,6 +205,11 @@ class HttpApiTest {
     /** Evaluates [script] in a new engine, with [server]'s address as the variable `URL`. */
     private fun evaluate(script: String, server: MockWebServer): ScriptOutcome =
         newEngine().use { it.evaluate(script, scope(server.url(PATH).toString())) }
+
+    /** Posts a form whose field `data` is [field], in a new engine that reads every file as the same text. */
+    private fun upload(field: String, server: MockWebServer): ScriptOutcome =
+        GraalScripts(proxy = null, platform = null) { _, _ -> "what the file holds".toByteArray() }
+            .use { it.evaluate("http.post(URL, {multipartForm: {data: $field}}).status", scope(server.url(PATH).toString())) }
 
     private fun newEngine(): Scripts = GraalScripts(proxy = null, platform = null) { _, _ -> null }
 
