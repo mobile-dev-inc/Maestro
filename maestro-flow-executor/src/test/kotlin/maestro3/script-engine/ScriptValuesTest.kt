@@ -126,6 +126,24 @@ class ScriptValuesTest {
         assertThat(stderr.toString(Charsets.UTF_8)).isEmpty()
     }
 
+    /**
+     * In turn: a list that is its own item, and one that is an item of its item. The last is not refused: the
+     * same list twice in a list contains nothing of itself.
+     */
+    @Test
+    fun `a value that contains itself fails the script`() = inAnEngine { scripts ->
+        val itself = scripts.evaluate("var a = []; a.push(a); a", scope())
+        val throughAnItem = scripts.evaluate("var a = [[]]; a[0].push(a); a", scope())
+        val twice = scripts.evaluate("var b = [1]; [b, b]", scope())
+
+        listOf(itself, throughAnItem).forEach { outcome ->
+            assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+            assertThat((outcome as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
+        }
+        val one = ScriptValue.ListOf(listOf(ScriptValue.Number(1.0)))
+        assertThat(twice).isEqualTo(returned(ScriptValue.ListOf(listOf(one, one))))
+    }
+
     @Test
     fun `faker says it is not built`() = inAnEngine { scripts ->
         val outcome = scripts.evaluate("faker.name().firstName()", scope())
