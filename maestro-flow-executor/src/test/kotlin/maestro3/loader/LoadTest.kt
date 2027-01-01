@@ -1315,6 +1315,41 @@ class LoadTest {
         assertThat(problem.line).isEqualTo(3)
     }
 
+    @Test
+    fun `an explicit YAML tag gives the value it says, and one that cannot be honoured is a problem that names it`() {
+        val honoured = listOf(
+            "- assertVisible: {text: A, timeout: !!int 100}",
+            "- assertVisible: {text: A, timeout: !!float 100}",
+            "- tapOn: {text: A, optional: !!bool true}",
+            "- tapOn: !!str Login",
+            "- tapOn: !!map {text: A}",
+            "- tapOn: !!seq [\"50%\", \"50%\"]",
+            "- launchApp: !!null null",
+        )
+        val refused = mapOf(
+            "- tapOn: {text: A, optional: !!bool yes}" to "!!bool",
+            "- assertVisible: {text: A, timeout: !!int abc}" to "!!int",
+            "- assertVisible: {text: A, timeout: !!float abc}" to "!!float",
+            "- tapOn: {text: !!null Login}" to "!!null",
+            "- tapOn: !custom Login" to "!custom",
+            "- tapOn: !!binary TG9naW4=" to "!!binary",
+            "- tapOn: !!set {a, b}" to "!!set",
+            "- tapOn: {!custom text: Login}" to "!custom",
+        )
+
+        honoured.forEach { written ->
+            assertWithMessage(written).that(load("appId: com.example\n---\n$written").map { it.message }).isEmpty()
+        }
+        // The tag says the value is text, so it is: `abc` is not a number, whatever it is tagged.
+        assertSays(theOnly(load("appId: com.example\n---\n- assertVisible: {text: A, timeout: !!str 100x}")).message, "timeout takes a number")
+        refused.forEach { (written, tag) ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertWithMessage(written).that(problem.message).contains(tag)
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
     /**
      * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
      * that are not text.
