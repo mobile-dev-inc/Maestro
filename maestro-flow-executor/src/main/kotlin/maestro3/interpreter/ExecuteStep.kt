@@ -51,6 +51,9 @@ import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
 import java.nio.file.Path
 
+/** What selects every command of a list. */
+private val EVERY_COMMAND: (FlowCommand) -> Boolean = { true }
+
 /**
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
@@ -98,6 +101,9 @@ internal class StepExecutor(
      * has the top-level flow's. When it has not, as for a `runFlow` file, the header's `env` is evaluated here
      * and wins over a variable of the same name in [scope]. A value that cannot be evaluated is the failure,
      * and nothing of the flow executes.
+     * @param onlyLines the lines of [flow]'s file to execute, or null for the whole flow. With a range, only the
+     * commands of [flow] whose first line is in it execute, each of them whole and under the id it has in the
+     * whole flow. The range is the caller's, of the top-level file, so a `runFlow` file is given none.
      * @return the first `Failed` of the three lists, in that order, and else `Passed`.
      */
     suspend fun executeFlowBody(
@@ -106,6 +112,7 @@ internal class StepExecutor(
         scope: Scope,
         parentStepId: Int?,
         headerEnvInScope: Boolean,
+        onlyLines: IntRange?,
     ): StepOutcome {
         val inFile = scope.copy(script = scope.script.copy(mentioningFile = flow.mentioningFile))
         val inFlow = if (headerEnvInScope) {
@@ -116,17 +123,18 @@ internal class StepExecutor(
                 is Evaluated.Bad -> return StepOutcome.Failed(env.failure)
             }
         }
-        val list: suspend (List<FlowCommand>, FlowList) -> StepOutcome = { commands, which ->
-            executeList(commands, { index -> idOf(which, index) }, inFlow, parentStepId)
+        val list: suspend (List<FlowCommand>, FlowList, (FlowCommand) -> Boolean) -> StepOutcome = { commands, which, selected ->
+            executeList(commands, { index -> idOf(which, index) }, inFlow, parentStepId, selected)
         }
-        val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart)) {
+        val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart, EVERY_COMMAND)) {
             is StepOutcome.Failed -> started
-            is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> list(flow.commands, FlowList.Commands)
+            is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned ->
+                list(flow.commands, FlowList.Commands) { onlyLines == null || it.at.startLine in onlyLines }
         }
         val completed = when {
             cancelled -> StepOutcome.Passed
             else -> unlessItThrows("`onFlowComplete`", { StepOutcome.Failed(it) }) {
-                withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete) }
+                withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete, EVERY_COMMAND) }
                     ?: StepOutcome.Failed(cutOff("`onFlowComplete`", caps.onFlowCompleteMs))
             }
         }
@@ -139,12 +147,23 @@ internal class StepExecutor(
     /**
      * A list of commands, in order. It is `Failed` at its first `Failed` step and stops there, and else `Passed`.
      * Once the caller has cancelled, the next command starts no step and fails the list as cancelled.
+     *
+     * @param selected which of [commands] execute. One that is left out keeps its place, so the ids of the rest
+     * do not change.
      */
-    suspend fun executeList(commands: List<FlowCommand>, idOf: (Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome {
+    suspend fun executeList(
+        commands: List<FlowCommand>,
+        idOf: (Int) -> String,
+        scope: Scope,
+        parentStepId: Int?,
+        selected: (FlowCommand) -> Boolean = EVERY_COMMAND,
+    ): StepOutcome {
         commands.forEachIndexed { index, command ->
-            when (val outcome = executeStep(command, idOf(index), scope, parentStepId)) {
-                is StepOutcome.Failed -> return outcome
-                is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> Unit
+            if (selected(command)) {
+                when (val outcome = executeStep(command, idOf(index), scope, parentStepId)) {
+                    is StepOutcome.Failed -> return outcome
+                    is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> Unit
+                }
             }
         }
         return StepOutcome.Passed
@@ -208,7 +227,7 @@ internal class StepExecutor(
         return when (val flow = command.flow) {
             is FlowToRun.InFile -> {
                 val idOf = { list: FlowList, index: Int -> CommandIds.inSubflow(commandId, list, index) }
-                executeFlowBody(subflows.getValue(flow.file.path), idOf, inside, stepId, headerEnvInScope = false)
+                executeFlowBody(subflows.getValue(flow.file.path), idOf, inside, stepId, headerEnvInScope = false, onlyLines = null)
             }
             is FlowToRun.Inline -> executeList(flow.commands, { CommandIds.subcommand(commandId, it) }, inside, stepId)
         }

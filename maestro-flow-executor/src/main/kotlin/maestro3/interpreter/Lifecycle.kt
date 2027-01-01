@@ -69,8 +69,16 @@ internal class Interpreter(
             is Evaluated.Bad -> scope.failure
             is Evaluated.Ok -> {
                 events.flowStarted(flowName(flow.header), flow.header.tags, scope.value.appId.value)
-                when (val outcome = steps.executeFlowBody(flow, CommandIds::inFlow, scope.value, parentStepId = null, headerEnvInScope = true)) {
-                    is StepOutcome.Failed -> outcome.failure
+                val body = steps.executeFlowBody(
+                    flow,
+                    CommandIds::inFlow,
+                    scope.value,
+                    parentStepId = null,
+                    headerEnvInScope = true,
+                    onlyLines = options.lines,
+                )
+                when (body) {
+                    is StepOutcome.Failed -> body.failure
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null
                 }
             }
