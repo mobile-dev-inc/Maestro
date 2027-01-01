@@ -1,0 +1,469 @@
+package maestro.flowexecutor.maestro3.behavior
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import maestro.flowexecutor.conformance.RecordingFlowListener
+import maestro.flowexecutor.contract.ArtifactWritten
+import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.CANCELLED
+import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
+import maestro.flowexecutor.contract.FlowEvent
+import maestro.flowexecutor.contract.FlowFinished
+import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.behavior.Ended.Failed
+import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Warned
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.executor.stepTraceListener
+import maestro.flowexecutor.maestro3.interpreter.Bounds
+import maestro.flowexecutor.maestro3.interpreter.Caps
+import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
+import maestro.flowexecutor.maestro3.interpreter.Point
+import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
+import maestro.flowexecutor.maestro3.interpreter.StepEvidence
+import maestro.utils.artifacts.ArtifactKind
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * The listeners the executor ships (evidence capture, the Maestro log, the step trace) and the rules it
+ * follows when it calls a caller's listener.
+ */
+class ListenersTest {
+
+    @Test
+    fun `a failed step gets a screenshot and a hierarchy`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.outputFiles).containsAtLeast("screenshots/step-000.png", "screen-hierarchy/step-000.json")
+        assertThat(execution.events.filter { it is ArtifactWritten && it.stepId != null }).containsExactly(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"),
+        )
+    }
+
+    @Test
+    fun `a warned step gets a screenshot`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                optional: true
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Warned, ELEMENT_NOT_FOUND))
+        assertThat(execution.outputFiles).contains("screenshots/step-000.png")
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
+    }
+
+    @Test
+    fun `the steps around a failed step get their own`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 1
+                commands:
+                  - runFlow:
+                      commands:
+                        - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.stepId to it.name })
+            .containsExactly(0 to "repeat", 1 to "runFlow", 2 to "tapOn").inOrder()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
+            ArtifactWritten("flow.yaml", 1, ArtifactKind.SCREENSHOT, "screenshots/step-001.png"),
+            ArtifactWritten("flow.yaml", 2, ArtifactKind.SCREENSHOT, "screenshots/step-002.png"),
+        )
+        assertThat(execution.outputFiles)
+            .containsAtLeast("screenshots/step-000.png", "screenshots/step-001.png", "screenshots/step-002.png")
+    }
+
+    @Test
+    fun `a cancelled step gets none`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
+        assertThat(device.captures).isEqualTo(0)
+    }
+
+    @Test
+    fun `no capture is tried when the device is unavailable`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(DeviceUnavailable(DEVICE_UNAVAILABLE, "the device is gone")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, DEVICE_UNAVAILABLE))
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(device.captures).isEqualTo(0)
+    }
+
+    @Test
+    fun `a capture that fails leaves the outcome reported and nothing listed`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = { ScreenCapture(null, null) }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+        assertThat(device.captures).isEqualTo(1)
+        assertThat(execution.manifest).isNotNull()
+        val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
+        assertThat(execution.manifest?.entries?.filter { it.kind in evidenceKinds }).isEmpty()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds }).isEmpty()
+    }
+
+    @Test
+    fun `a capture that hangs is cut off`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = { awaitCancellation() }
+
+        val execution = execute(flow, device, caps = Caps(captureMs = 200))
+
+        assertThat(device.captures).isEqualTo(1)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
+    }
+
+    /**
+     * The second flow is the other half of the rule: the `runFlow` step around the failed script does touch
+     * the device, so it gets a screenshot of its own, and the `runScript` step inside it still gets none.
+     */
+    @Test
+    fun `a failed runScript step gets no screenshot`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: bad.js
+        """
+        val insideRunFlow = """
+            appId: com.example
+            ---
+            - runFlow:
+                commands:
+                  - runScript: bad.js
+        """
+        val files = mapOf("bad.js" to """throw new Error("no")""")
+        val device = FakeDevice()
+        val deviceOfRunFlow = FakeDevice()
+
+        val execution = execute(flow, device, files = files)
+        val aroundIt = execute(insideRunFlow, deviceOfRunFlow, files = files)
+
+        assertThat(execution.steps).containsExactly(StepSummary("runScript bad.js", Failed, SCRIPT_THREW))
+        assertThat(device.captures).isEqualTo(0)
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
+        assertThat(aroundIt.steps).containsExactly(
+            StepSummary("runFlow (inline)", Failed, SCRIPT_THREW),
+            StepSummary("runScript bad.js", Failed, SCRIPT_THREW),
+        ).inOrder()
+        assertThat(aroundIt.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT })
+            .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
+        assertThat(deviceOfRunFlow.captures).isEqualTo(1)
+    }
+
+    @Test
+    fun `screenshotEveryStep captures before every step and at the end`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+
+        val execution = execute(flow, options = { it.copy(screenshotEveryStep = true) })
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(execution.outputFiles)
+            .containsAtLeast("screenshots/step-000-before.png", "screenshots/step-001-before.png", "screenshots/final.png")
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000-before.png"),
+            ArtifactWritten("flow.yaml", 1, ArtifactKind.SCREENSHOT, "screenshots/step-001-before.png"),
+            ArtifactWritten("flow.yaml", null, ArtifactKind.SCREENSHOT, "screenshots/final.png"),
+        ).inOrder()
+    }
+
+    @Test
+    fun `the Maestro log is always written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val notLoading = """
+            appId: com.example
+            ---
+            - explode
+        """
+
+        val execution = execute(flow)
+        val notLoaded = execute(notLoading)
+
+        listOf(execution, notLoaded).forEach { either ->
+            assertThat(either.outputFiles).contains("logs/maestro.log")
+            assertThat(either.manifest?.entries?.filter { it.kind == ArtifactKind.MAESTRO_LOG }?.map { it.relativePath })
+                .containsExactly("logs/maestro.log")
+        }
+    }
+
+    @Test
+    fun `a listener that throws does not change the verdict and later listeners still get the event`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val throwsFromEveryMethod = object : FlowListener {
+            override suspend fun onFlowStarted(event: FlowStarted): Unit = error("onFlowStarted threw")
+
+            override suspend fun onStepStarted(event: StepStarted): Unit = error("onStepStarted threw")
+
+            override suspend fun onStepFinished(event: StepFinished): Unit = error("onStepFinished threw")
+
+            override suspend fun onArtifactWritten(event: ArtifactWritten): Unit = error("onArtifactWritten threw")
+
+            override suspend fun onFlowFinished(event: FlowFinished): Unit = error("onFlowFinished threw")
+        }
+        val after = RecordingFlowListener()
+
+        val execution = execute(flow, listeners = listOf(throwsFromEveryMethod, after))
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(execution.failure).isNull()
+        assertThat(after.events).isNotEmpty()
+        assertThat(after.events).containsExactlyElementsIn(execution.events).inOrder()
+    }
+
+    /** The listener's wait is a coroutine `delay`, as a listener that writes to a socket would suspend. */
+    @Test
+    fun `each listener call is awaited before the executor moves on`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val order = CopyOnWriteArrayList<String>()
+        val slow = object : FlowListener {
+            override suspend fun onStepStarted(event: StepStarted) {
+                delay(LISTENER_TAKES_MS)
+                order += "listener done"
+            }
+        }
+        val device = FakeDevice {
+            order += "performed"
+            StepOutcome.Passed
+        }
+
+        execute(flow, device, listeners = listOf(slow))
+
+        assertThat(order).containsExactly("listener done", "performed").inOrder()
+    }
+
+    @Test
+    fun `the caller's listeners are called in the order given`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val calls = CopyOnWriteArrayList<Pair<String, FlowEvent>>()
+        val listeners = listOf(NotingListener("first", calls), NotingListener("second", calls))
+
+        val execution = execute(flow, listeners = listeners)
+
+        val kinds = execution.events.map { it::class }
+        assertThat(kinds).containsAtLeast(StepStarted::class, StepFinished::class, FlowFinished::class)
+        val firstThenSecond = execution.events.flatMap { listOf("first" to it, "second" to it) }
+        assertThat(calls).containsExactlyElementsIn(firstThenSecond).inOrder()
+    }
+
+    @Test
+    fun `the shipped listeners are called before the caller's`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        val callers = RecordingFlowListener()
+
+        execute(flow, device, listeners = listOf(callers))
+
+        val screenshot = callers.events.indexOf(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"))
+        val stepFinished = callers.events.indexOfFirst { it is StepFinished && it.stepId == 0 }
+        assertThat(screenshot).isAtLeast(0)
+        assertThat(stepFinished).isAtLeast(0)
+        // Evidence capture had the StepFinished, and wrote its file, before the caller's listener was given it.
+        assertThat(screenshot).isLessThan(stepFinished)
+    }
+
+    @Test
+    fun `step evidence reaches a listener that asks for it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.evidence = {
+            StepEvidence(
+                element = ElementEvidence(
+                    bounds = Bounds(1, 2, 30, 40),
+                    tapPoint = Point(16, 22),
+                    attached = true,
+                    visible = true,
+                    enabled = null,
+                    hittable = true,
+                    stable = true,
+                ),
+                waitedMs = 120,
+                notFoundReason = null,
+            )
+        }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.evidence.keys).containsExactly(0)
+        assertThat(execution.evidence[0]).isEqualTo(
+            StepEvidence(ElementEvidence(Bounds(1, 2, 30, 40), Point(16, 22), true, true, null, true, true), 120, null),
+        )
+        assertThat(execution.evidence[0]?.element?.enabled).isNull()
+    }
+
+    @Test
+    fun `the step trace has one line per step, with the chosen element`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "B")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.evidence = { step ->
+            if (step == TapOnStep(element(text = "A"))) {
+                StepEvidence(ElementEvidence(Bounds(1, 2, 30, 40), Point(16, 22), true, true, null, true, true), 120, null)
+            } else {
+                StepEvidence(null, 5000, "no element matched")
+            }
+        }
+        val trace = StringBuilder()
+
+        execute(flow, device, listeners = listOf(stepTraceListener(trace)))
+
+        val json = ObjectMapper()
+        val lines = trace.lines().filter { it.isNotBlank() }
+        assertThat(lines).hasSize(2)
+        assertThat(json.readTree(lines[0])).isEqualTo(
+            json.readTree(
+                """{"stepIndex":0,"backendId":"maestro3","command":{"type":"tapOn"},"verdict":"PASS",""" +
+                    """"chosenElement":{"x":1,"y":2,"width":30,"height":40,"centerX":16,"centerY":22}}""",
+            ),
+        )
+        assertThat(json.readTree(lines[1])).isEqualTo(
+            json.readTree(
+                """{"stepIndex":1,"backendId":"maestro3","command":{"type":"tapOn"},"verdict":"FAIL",""" +
+                    """"error":{"type":"element_not_found","message":"no element matched"}}""",
+            ),
+        )
+    }
+
+    /** Notes each event it is given in a list it shares with another, under its own name. */
+    private class NotingListener(private val name: String, private val calls: MutableList<Pair<String, FlowEvent>>) : FlowListener {
+        override suspend fun onFlowStarted(event: FlowStarted) {
+            calls += name to event
+        }
+
+        override suspend fun onStepStarted(event: StepStarted) {
+            calls += name to event
+        }
+
+        override suspend fun onStepFinished(event: StepFinished) {
+            calls += name to event
+        }
+
+        override suspend fun onArtifactWritten(event: ArtifactWritten) {
+            calls += name to event
+        }
+
+        override suspend fun onFlowFinished(event: FlowFinished) {
+            calls += name to event
+        }
+    }
+
+    private companion object {
+        const val LISTENER_TAKES_MS = 100L
+    }
+}
