@@ -166,6 +166,8 @@ dependencies {
 
     implementation(project(":maestro-orchestra"))
     implementation(project(":maestro-client"))
+    // Flows are run through the flow suite runner, which brings the flow executor contract with it.
+    implementation(project(":maestro-flow-runner"))
     implementation(project(":maestro-ios"))
     implementation(project(":maestro-ios-driver"))
     implementation(libs.apk.parser)
