@@ -28,11 +28,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param deviceName the name of the device the suite runs on, which a report names.
  * @param captureSteps whether each flow's commands are listed, which only the detailed HTML report shows.
  * @param flowInfo the flow as it was read, for the properties a flow declares. No event carries those.
+ * @param now the wall clock in milliseconds, which the suite's start time and duration are read from.
  */
 class SummaryListener(
     private val deviceName: String?,
     private val captureSteps: Boolean,
     private val flowInfo: (FlowFile) -> FlowInfo?,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : FlowSuiteListener {
 
     /** One row of a flow's steps. A command that executes again, in a loop or a retry, replaces its row. */
@@ -51,14 +53,14 @@ class SummaryListener(
     private val executing = HashMap<String, Executing>()
     private val results = mutableListOf<TestExecutionSummary.FlowResult>()
     private val reportedById = HashMap<String, Int>()
-    private var startTime = System.currentTimeMillis()
+    private var startTime = 0L
 
     /** The summary of the run. Null until the run has ended. */
     var summary: TestExecutionSummary? = null
         private set
 
     override suspend fun onSuiteStarted(event: SuiteStarted) {
-        startTime = System.currentTimeMillis()
+        startTime = now()
         flowFiles = event.flows.associateBy { it.id }
     }
 
@@ -125,7 +127,7 @@ class SummaryListener(
                     passed = passed,
                     flows = results.toList(),
                     // Wall-clock time and not the sum of the flows, so the duration and the start time describe the same window.
-                    duration = (System.currentTimeMillis() - startTime).milliseconds,
+                    duration = (now() - startTime).milliseconds,
                     startTime = startTime,
                     deviceName = deviceName,
                 ),

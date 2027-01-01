@@ -53,8 +53,15 @@ class SummaryListenerTest {
         WorkingDirectory.baseDir = originalBaseDir
     }
 
-    private fun listener(captureSteps: Boolean = false, flows: Map<FlowFile, FlowInfo> = emptyMap()) =
-        SummaryListener(deviceName = "Pixel 9", captureSteps = captureSteps, flowInfo = { flows[it] })
+    // The wall clock the listener reads: at the start of the run, and when it ends.
+    private val clock = ArrayDeque(listOf(50_000L, 52_500L))
+
+    private fun listener(captureSteps: Boolean = false, flows: Map<FlowFile, FlowInfo> = emptyMap()) = SummaryListener(
+        deviceName = "Pixel 9",
+        captureSteps = captureSteps,
+        flowInfo = { flows[it] },
+        now = { if (clock.size > 1) clock.removeFirst() else clock.first() },
+    )
 
     private fun executed(flowFile: FlowFile, verdict: Verdict = Verdict.Passed) =
         FlowResult.Executed(flowFile, flowFile.path.fileName.toString(), verdict, failure = null, duration = 1.seconds)
@@ -109,8 +116,8 @@ class SummaryListenerTest {
         val suite = summary.suites.single()
         assertThat(suite.passed).isFalse()
         assertThat(suite.deviceName).isEqualTo("Pixel 9")
-        assertThat(suite.duration).isNotNull()
-        assertThat(suite.startTime).isNotNull()
+        assertThat(suite.duration).isEqualTo(2_500.milliseconds)
+        assertThat(suite.startTime).isEqualTo(50_000L)
         assertThat(suite.flows).containsExactly(
             TestExecutionSummary.FlowResult(
                 name = "Log in",

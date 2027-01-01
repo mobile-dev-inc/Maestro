@@ -183,3 +183,72 @@ class McpViewerFlowListenerTest {
         assertThat(last()).isEmpty()
     }
 }
+
+/**
+ * The viewer used to show the exact span of the source a command was parsed from. These flows are read by
+ * the Maestro 2 executor, and what the listener shows is compared with that span.
+ */
+class McpViewerFlowListenerSourceSpanTest {
+
+    @org.junit.jupiter.api.io.TempDir
+    lateinit var workspace: Path
+
+    private fun shownAndSpans(yaml: String): Pair<List<String>, List<String>> {
+        val path = workspace.resolve("flow.yaml")
+        val flowFile = maestro.flowexecutor.contract.FlowFile(path, path.parent, text = yaml)
+        val flow = maestro.flowexecutor.maestro2.Maestro2FlowExecutor().readFlow(flowFile)
+        val published = mutableListOf<ViewerEvent.FlowState>()
+        val listener = McpViewerFlowListener({ flow }, { yaml }, { published += it as ViewerEvent.FlowState })
+        runBlocking { listener.onFlowStarted(flowStarted()) }
+
+        val spans = mutableListOf<String>()
+        fun span(command: maestro.orchestra.MaestroCommand) {
+            command.sourceInfo?.let { spans += it.source.substring(it.startOffset, it.endOffset) }
+            (command.asCommand() as? maestro.orchestra.CompositeCommand)?.subCommands()?.forEach(::span)
+        }
+        maestro.orchestra.yaml.MaestroFlowParser.parseFlow(path, yaml, maestro.utils.FileAccessScope.everything).forEach(::span)
+        return published.last().commands.map { it.yaml } to spans
+    }
+
+    @Test
+    fun `commands written one to a list item show the span they were parsed from`() {
+        val (shown, spans) = shownAndSpans(
+            """
+            |appId: com.example
+            |---
+            |- launchApp # start clean
+            |# a comment between commands
+            |- tapOn:
+            |    id: continue # the big button
+            |    optional: true
+            |
+            |-   inputText: hello
+            |- repeat:
+            |    times: 2
+            |    commands:
+            |      - back # twice
+            |      - tapOn:
+            |          text: Next
+            |- runFlow:
+            |    when:
+            |      visible: Later
+            |    commands:
+            |      - tapOn: Later
+            |-
+            |  scroll
+            |- assertVisible: "a: b # not a comment"
+            """.trimMargin(),
+        )
+
+        assertThat(shown).isEqualTo(spans)
+    }
+
+    @Test
+    fun `commands that share a line each show that whole line, where the span ran from the command to the line's end`() {
+        // A command is known by its lines and not by its column, so the two cannot be told apart here.
+        val (shown, spans) = shownAndSpans("appId: com.example\n---\n[launchApp, back]\n")
+
+        assertThat(spans).containsExactly("launchApp, back]", "back]").inOrder()
+        assertThat(shown).containsExactly("[launchApp, back]", "[launchApp, back]").inOrder()
+    }
+}
