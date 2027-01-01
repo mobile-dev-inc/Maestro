@@ -23,8 +23,9 @@ How to read the table:
   `maestro.flowexecutor.maestro3`, except `Maestro3ConformanceTest`, which is beside the contract's
   suite in `maestro.flowexecutor.conformance`.
 - **Case** is the exact name of one `@Test` function, in backticks. A cell that starts with
-  `generated:` is a family of cases a `@TestFactory` produces; those are held to the catalogue by
-  their class name, not one by one.
+  `generated:` is a family of cases a `@TestFactory` of that class produces. Its name is a
+  pattern: the words after the last `<placeholder>` are how the name of every case in the family
+  ends, and each case a factory produces has to end as exactly one such row says.
 
 A test name cannot hold `.` or `:`, so a case says `maestro platform` for `maestro.platform`,
 `Java type` for `Java.type`, and so on.
@@ -364,6 +365,8 @@ The second is a spike call that follows what 2.x's code does.
 | A crashed app and an unresponsive app are both `AppCrashed`, with different codes | Design, Failures | OutcomeMappingTest | `a crashed app and an unresponsive app are AppCrashed, with different codes` |
 | "Not implemented" and "unsupported on this target" are `FlowInvalid` | Design, Failures | OutcomeMappingTest | `a command the target does not support is FlowInvalid, command unsupported` |
 | Any other environment error, or a lost connection, is `DeviceUnavailable`. The case uses an `OperationFailed` outside a launch and an `IOException`; a `TransportFailure` outside a launch is not pinned | Design, Failures | OutcomeMappingTest | `any other environment error or a lost connection is DeviceUnavailable` |
+| The catalogue lists no case that is not a test: every row names a test class and a `@Test` of it, or for a generated family a `@TestFactory` case that ends as the row says | Design, Behaviour first | CatalogueTest | `every case in the catalogue is a test` |
+| Every test is a row of the catalogue, once: every `@Test` under the Maestro 3 tests and of the conformance subclass, and every case a `@TestFactory` produces | Design, Behaviour first | CatalogueTest | `every test is in the catalogue` |
 | Every step that starts finishes once, and nothing finishes that did not start | Contract, Tests | Maestro3ConformanceTest | `steps pair up` |
 | Step ids are 0, 1, 2 and so on, in the order the steps start | Contract, Command ids and step ids | Maestro3ConformanceTest | `step ids increase` |
 | `FlowFinished` fires once and last in every scenario, and carries the result `execute` returns | Contract, Events and listeners | Maestro3ConformanceTest | `flow finished always fires` |
