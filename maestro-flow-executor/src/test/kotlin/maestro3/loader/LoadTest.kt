@@ -15,8 +15,8 @@ import maestro.flowexecutor.maestro3.behavior.read
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_UNKNOWN
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.KEY_NOT_BUILT
-import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_ID_MISSING
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -1381,7 +1381,8 @@ class LoadTest {
 
     @Test
     fun `platform under a condition says not built yet`() {
-        val problem = theOnly(load("appId: com.example\n---\n- runFlow: {when: {platform: android}, commands: [{tapOn: A}]}"))
+        val problem =
+            theOnly(load("appId: com.example\n---\n- runFlow: {when: {platform: android}, commands: [{tapOn: A}]}"))
 
         assertThat(problem.code).isEqualTo(KEY_NOT_BUILT)
         assertSays(problem.message, "platform")

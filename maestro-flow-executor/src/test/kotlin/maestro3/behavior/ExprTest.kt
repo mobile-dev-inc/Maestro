@@ -235,7 +235,8 @@ class ExprTest {
                 stable: "false"
         """
         val notStable = TapOnStep(element(text = "A", stable = false))
-        val device = FakeDevice(notStable to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
+        val device =
+            FakeDevice(notStable to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
 
         val execution = execute(flow, device)
 
