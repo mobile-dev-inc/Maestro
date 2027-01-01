@@ -65,6 +65,9 @@ class DeviceCoreAdapterTest {
     private val device = RecordingDevice()
     private val adapter = DeviceCoreAdapter(device, platform = null)
 
+    /** How long each crash made by [crashOf] was asked to wait for its report, in the order asked. */
+    private val reportWaitsMs = mutableListOf<Long>()
+
     @Test
     fun `a tap on an element`() {
         val element = element(text = "A")
@@ -217,6 +220,11 @@ class DeviceCoreAdapterTest {
         assertThrows<CancellationException> { runBlocking { DeviceCoreAdapter(second, platform = null).captureScreen() } }
     }
 
+    /**
+     * The platform writes the report after the app stops, and device-core has no default for how long to wait
+     * for it: it measured up to 9.5 s on an iOS simulator and says a caller that wants the report passes about
+     * 10 s. A wait of nothing would lose most reports there.
+     */
     @Test
     fun `crash reports an AppCrashed with the platform's report as detail`() {
         device.crashAnswers = { crashOf(it) }
@@ -227,6 +235,7 @@ class DeviceCoreAdapterTest {
         assertThat(crash).isInstanceOf(AppCrashed::class.java)
         assertThat(crash?.code).isEqualTo(APP_CRASHED)
         assertThat(crash?.detail).isEqualTo(REPORT)
+        assertThat(reportWaitsMs).containsExactly(10_000L)
     }
 
     /** The app crashed whether or not the platform's report can be read, so the crash is reported without it. */
@@ -726,10 +735,11 @@ class DeviceCoreAdapterTest {
     private fun timedOut(asked: SelectorWithState<State>): StateOutcome =
         StateOutcome.TimedOut(AbsentVia.CAP_WHILE_QUIET, capMs = asked.withinMs)
 
+    /** A crash that has a report, and adds how long it was asked to wait for it to [reportWaitsMs]. */
     private fun crashOf(app: AppId): Crash = object : Crash {
         override val appId = app
 
-        override suspend fun report(timeoutMs: Long): String = REPORT
+        override suspend fun report(timeoutMs: Long): String = REPORT.also { reportWaitsMs += timeoutMs }
     }
 
     private companion object {
