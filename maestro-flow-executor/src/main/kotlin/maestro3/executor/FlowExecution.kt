@@ -304,11 +304,11 @@ private fun optionNotBuilt(option: String): InternalError =
     InternalError(Maestro3FailureCodes.OPTION_NOT_BUILT, "The option `$option` is not built yet in Maestro 3")
 
 /**
- * The log's line for a flow that does not load: how many problems there are and where each is. What a problem
- * says is not in the log, since a message can quote the flow.
+ * The log's line for a flow that does not load: how many problems there are, and where each is with its code,
+ * which is a fixed word. What a problem says is not in the log, since a message can quote the flow.
  */
 private fun notLoadedLine(diagnostics: List<Diagnostic>): String {
-    val places = diagnostics.joinToString { "${it.file.fileName}:${it.line}" }
+    val places = diagnostics.joinToString { "${it.file.fileName}:${it.line} ${it.code}" }
     return "The flow does not load: ${diagnostics.size} problems, at $places"
 }
 
