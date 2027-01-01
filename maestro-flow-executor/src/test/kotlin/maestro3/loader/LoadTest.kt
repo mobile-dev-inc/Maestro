@@ -1247,6 +1247,25 @@ class LoadTest {
         assertThat(other.line).isEqualTo(2)
     }
 
+    @Test
+    fun `a path the filesystem cannot take is a problem at the command's line`() {
+        // YAML reads "\0" as the NUL character, which no path can hold.
+        listOf("runFlow" to "- runFlow: \"a\\0b.yaml\"", "runScript" to "- runScript: \"a\\0b.js\"").forEach { (command, written) ->
+            val flow = """
+                appId: com.example
+                ---
+                - tapOn: Login
+                $written
+            """
+
+            val problem = theOnly(load(flow))
+
+            assertSays(problem.message, command)
+            assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
+            assertWithMessage(written).that(problem.line).isEqualTo(4)
+        }
+    }
+
     /**
      * The problems of the flow `flow.yaml` among [files], when each file of [unreadable] is there and holds bytes
      * that are not text.
