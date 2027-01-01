@@ -20,7 +20,8 @@ How to read the table:
     A cell that starts `Spike call, departing from <section>` is a call that goes against what
     that section says, for the spike only.
 - **Test class** is the class's simple name. Every class is in a package under
-  `maestro.flowexecutor.maestro3`.
+  `maestro.flowexecutor.maestro3`, except `Maestro3ConformanceTest`, which is beside the contract's
+  suite in `maestro.flowexecutor.conformance`.
 - **Case** is the exact name of one `@Test` function, in backticks. A cell that starts with
   `generated:` is a family of cases a `@TestFactory` produces; those are held to the catalogue by
   their class name, not one by one.
@@ -28,8 +29,10 @@ How to read the table:
 A test name cannot hold `.` or `:`, so a case says `maestro platform` for `maestro.platform`,
 `Java type` for `Java.type`, and so on.
 
-The contract's conformance suite (`Maestro3ConformanceTest`) and the architecture tests are not
-behaviour cases and are not listed.
+The contract's conformance suite is listed, as the cases `Maestro3ConformanceTest` takes from it:
+they are the contract's rules, executed on this executor with its own flow for each of the suite's
+scenarios. The suite's own files, the tests of the scripted executor and the architecture tests
+are not behaviour cases of this executor and are not listed.
 
 The spike builds the commands and keys the design's "The spike" table names. Anything else in the
 3.0 syntax (`assertNotVisible`, `clearState` on `launchApp`, `repeat` on `tapOn`, a selector's
@@ -361,3 +364,29 @@ The second is a spike call that follows what 2.x's code does.
 | A crashed app and an unresponsive app are both `AppCrashed`, with different codes | Design, Failures | OutcomeMappingTest | `a crashed app and an unresponsive app are AppCrashed, with different codes` |
 | "Not implemented" and "unsupported on this target" are `FlowInvalid` | Design, Failures | OutcomeMappingTest | `a command the target does not support is FlowInvalid, command unsupported` |
 | Any other environment error, or a lost connection, is `DeviceUnavailable`. The case uses an `OperationFailed` outside a launch and an `IOException`; a `TransportFailure` outside a launch is not pinned | Design, Failures | OutcomeMappingTest | `any other environment error or a lost connection is DeviceUnavailable` |
+| Every step that starts finishes once, and nothing finishes that did not start | Contract, Tests | Maestro3ConformanceTest | `steps pair up` |
+| Step ids are 0, 1, 2 and so on, in the order the steps start | Contract, Command ids and step ids | Maestro3ConformanceTest | `step ids increase` |
+| `FlowFinished` fires once and last in every scenario, and carries the result `execute` returns | Contract, Events and listeners | Maestro3ConformanceTest | `flow finished always fires` |
+| After a cancel `FlowFinished` is still the last event, with the verdict `Cancelled` and a `Cancelled` failure | Contract, Events and listeners | Maestro3ConformanceTest | `flow finished fires after a cancel` |
+| A flow that does not load sends no `FlowStarted` and one `FlowFinished`, `Failed` with a `FlowInvalid` that carries diagnostics | Contract, execute | Maestro3ConformanceTest | `a flow that does not load still finishes` |
+| A listener that throws from every method does not change the verdict, and `execute` does not throw | Contract, Events and listeners | Maestro3ConformanceTest | `a throwing listener does not change the verdict` |
+| `execute` returns a result for every execution that was not cancelled, and throws nothing | Contract, The contract | Maestro3ConformanceTest | `execute returns a result unless it is cancelled` |
+| `execute` rethrows its caller's cancellation and returns no result | Contract, The contract | Maestro3ConformanceTest | `execute rethrows a cancellation` |
+| A command id from `readFlow` points at its own command and is the same on a second read, and every step's command id points at a command of `readFlow` with the step's file and line | Contract, Command ids and step ids | Maestro3ConformanceTest | `command ids match between readFlow and execute` |
+| A command inside a loop of three passes has three steps, all with its one command id | Contract, Command ids and step ids | Maestro3ConformanceTest | `a loop gives one step per pass with the command's id` |
+| A subflow two commands run has two sets of command ids that share none, and steps are reported under each | Contract, Command ids and step ids | Maestro3ConformanceTest | `a subflow used twice gives two sets of command ids` |
+| A step's parent is a step of the command its command is inside, and a top-level command's step has none | Contract, Command ids and step ids | Maestro3ConformanceTest | `a step's parent is a step of the command its command is inside` |
+| A loop has a step of its own, and it is the parent of the steps of the command inside the loop | Contract, Command ids and step ids | Maestro3ConformanceTest | `a loop has a step, which is the parent of the steps inside it` |
+| A command that runs a subflow has a step of its own, and it is the parent of the steps of the subflow's commands for that use | Contract, Command ids and step ids | Maestro3ConformanceTest | `a command that runs a subflow has a step, which is the parent of the subflow's steps` |
+| In a flow of top-level commands only, no step has a parent | Contract, Command ids and step ids | Maestro3ConformanceTest | `a top-level step has no parent` |
+| A step's parent is open when the step starts, and no step finishes while a step inside it is open | Contract, Command ids and step ids | Maestro3ConformanceTest | `a parent is a step that is still open` |
+| `manifest.json` is in the output directory in every scenario, is the result's `artifacts`, and is there, with the same bytes, when `FlowFinished` arrives | Contract, Artifacts | Maestro3ConformanceTest | `the manifest is written and is the result's artifacts` |
+| Every file in the output directory is listed in the manifest, every entry exists, and nothing listed is outside the directory | Contract, Artifacts | Maestro3ConformanceTest | `every file in the output directory is listed and every listed file exists` |
+| The workspace is the same after an execution as before it, in every scenario | Contract, Artifacts | Maestro3ConformanceTest | `the workspace is unchanged` |
+| Every file the manifest lists is announced by one `ArtifactWritten` before `FlowFinished`, and nothing else is announced | Contract, Events and listeners | Maestro3ConformanceTest | `every listed file is announced once before FlowFinished` |
+| An `ArtifactWritten` that names a step names one that started, and its kind is the kind of the manifest entry that lists the file | Contract, Artifacts | Maestro3ConformanceTest | `an announcement names a step that started and the kind of its entry` |
+| A failed step of a command that touches the device has a screenshot announced with its id | Contract, Events and listeners | Maestro3ConformanceTest | `a failed step has a screenshot` |
+| After a step fails and nothing absorbs the failure, no other command of the flow's list starts | Contract, Outcomes, failures and verdicts | Maestro3ConformanceTest | `a failure stops the commands after it` |
+| A flow that failed is `Failed` and carries a failure | Contract, Outcomes, failures and verdicts | Maestro3ConformanceTest | `a failed flow carries the failure that decided it` |
+| A step that is open when the caller cancels finishes `Failed` with a `Cancelled` failure, and every step that started finishes | Contract, Events and listeners | Maestro3ConformanceTest | `a step that is open when the flow is cancelled finishes as cancelled` |
+| Once a step has finished with a `Cancelled` failure, no step starts | Contract, Events and listeners | Maestro3ConformanceTest | `no step starts after a cancel` |
