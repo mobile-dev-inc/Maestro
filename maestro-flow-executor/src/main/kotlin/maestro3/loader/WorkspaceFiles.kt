@@ -1,7 +1,9 @@
 package maestro.flowexecutor.maestro3.loader
 
 import maestro.flowexecutor.maestro3.commands.MentioningFile
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -12,14 +14,13 @@ import java.nio.file.Path
  * A path is always resolved from the file that mentions it. Nothing is read by a bare path: [read] takes what
  * [resolve] gave, and [readBytes] takes a file this class marked as the one that mentions.
  *
- * Not built yet: a path is not held to the workspace root, so nothing is reported as outside it, and
- * [readBytes] reads nothing.
+ * Paths are compared as real paths: the root and the path are both followed through every symbolic link
+ * first. Making one reads nothing: the root is looked at each time a path is resolved. Everything goes through
+ * the filesystem the paths belong to, which need not be the default one.
  *
  * @param root the workspace root.
  */
-// Not built yet. The signatures are the final ones.
-@Suppress("UnusedPrivateProperty", "UnusedParameter", "FunctionOnlyReturningConstant")
-internal class WorkspaceFiles(root: Path) {
+internal class WorkspaceFiles(private val root: Path) {
 
     /**
      * Where [reference] leads.
@@ -31,13 +32,27 @@ internal class WorkspaceFiles(root: Path) {
      * @param from the file that mentions it. It need not be a file on disk: unsaved text has a path too.
      * @param reference the path as written.
      */
-    fun resolve(from: Path, reference: String): Resolved {
-        val candidate = from.resolveSibling(reference).normalize()
-        return if (Files.isRegularFile(candidate)) Checked(candidate.toRealPath()) else Resolved.Missing
-    }
+    fun resolve(from: Path, reference: String): Resolved =
+        try {
+            val real = realPath(from.resolveSibling(reference).normalize())
+            when {
+                !real.startsWith(realPath(root.normalize())) -> Resolved.Outside
+                Files.isRegularFile(real) -> Checked(real)
+                else -> Resolved.Missing
+            }
+        } catch (_: IOException) {
+            Resolved.Missing
+        } catch (_: InvalidPathException) {
+            Resolved.Missing
+        }
 
     /** The text of a file [resolve] found inside the workspace, or null when it cannot be read. */
-    fun read(inside: Resolved.Inside): String? = Files.readString(inside.realPath)
+    fun read(inside: Resolved.Inside): String? =
+        try {
+            Files.readString(inside.realPath)
+        } catch (_: IOException) {
+            null
+        }
 
     /** [file] as the file that mentions a path, for a script to carry to [readBytes] without being able to open it. */
     fun mentioningFile(file: Path): MentioningFile = Mentioning(file)
@@ -49,7 +64,29 @@ internal class WorkspaceFiles(root: Path) {
      * @param from the file that mentions it.
      * @param reference the path as written.
      */
-    fun readBytes(from: MentioningFile, reference: String): ByteArray? = null
+    fun readBytes(from: MentioningFile, reference: String): ByteArray? {
+        val mentions = from as? Mentioning ?: return null
+        return when (val found = resolve(mentions.file, reference)) {
+            is Resolved.Inside ->
+                try {
+                    Files.readAllBytes(found.realPath)
+                } catch (_: IOException) {
+                    null
+                }
+            Resolved.Outside, Resolved.Missing -> null
+        }
+    }
+
+    /**
+     * [path] with every symbolic link followed. Where nothing is there, the links are followed as far as the
+     * path exists and the rest is kept as written, so a path that is not there can still be placed inside the
+     * root or outside it.
+     */
+    private fun realPath(path: Path): Path {
+        var existing = path
+        while (!Files.exists(existing)) existing = existing.parent ?: return path
+        return existing.toRealPath().resolve(existing.relativize(path))
+    }
 }
 
 /** Where a path that a flow or a script writes leads. */
