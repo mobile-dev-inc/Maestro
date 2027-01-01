@@ -18,7 +18,7 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.id
-import maestro.flowexecutor.maestro3.commands.COMMANDS_OFF_THE_DEVICE
+import maestro.flowexecutor.maestro3.commands.COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.withoutExtension
@@ -134,8 +134,9 @@ internal class FlowExecution(
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. It is never empty:
      * a flow that does not load has a line for that, and the last line of every log is how the flow ended. A
-     * failure to finish the artifacts comes after the log is written, and is in the result and not in the log. Writing that last line asks the clock, which is a port: a throw there
-     * is a failure like any other where no step is open.
+     * failure to finish the artifacts comes after the log is written, and is in the result and not in the log.
+     * Writing that last line asks the clock, which is a port: a throw there is a failure like any other where no
+     * step is open.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -146,8 +147,13 @@ internal class FlowExecution(
         val job = currentCoroutineContext()[Job]
         val capture = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreen() } }
         val screenshot = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreenshot() } }
-        val evidence =
-            EvidenceCaptureListener(capture, screenshot, ports.artifacts, options.screenshotEveryStep, COMMANDS_OFF_THE_DEVICE)
+        val evidence = EvidenceCaptureListener(
+            capture,
+            screenshot,
+            ports.artifacts,
+            options.screenshotEveryStep,
+            COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE,
+        )
         events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {

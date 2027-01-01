@@ -36,19 +36,19 @@ import maestro.utils.artifacts.ArtifactKind
  * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
  * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
  * own files and this one.
- * @param commandsOffTheDevice the names of the commands whose step never touches the device. Which commands
- * those are is a fact about commands, so the listener is told and keeps no command's name itself.
+ * @param commandsThatNeverTouchTheDevice the names of the commands whose step never touches the device. Which
+ * commands those are is a fact about commands, so the listener is told and keeps no command's name itself.
  */
 internal class EvidenceCaptureListener(
     private val capture: suspend () -> ScreenCapture?,
     private val screenshot: suspend () -> ByteArray?,
     private val artifacts: ArtifactSink,
     private val everyStep: Boolean,
-    private val commandsOffTheDevice: Set<String>,
+    private val commandsThatNeverTouchTheDevice: Set<String>,
 ) : FlowListener {
 
     /** The steps that are open and never touch the device. */
-    private val offTheDevice = mutableSetOf<Int>()
+    private val stepsThatNeverTouchTheDevice = mutableSetOf<Int>()
 
     /** Whether the flow started. One that did not left no screen to keep at the end. */
     private var flowStarted = false
@@ -64,7 +64,7 @@ internal class EvidenceCaptureListener(
     }
 
     override suspend fun onStepStarted(event: StepStarted) {
-        if (event.name in commandsOffTheDevice) offTheDevice += event.stepId
+        if (event.name in commandsThatNeverTouchTheDevice) stepsThatNeverTouchTheDevice += event.stepId
         if (everyStep) screenshotTaken()?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
     }
 
@@ -73,7 +73,7 @@ internal class EvidenceCaptureListener(
      * cancel, and not for a device that is gone, which is asked nothing more from then on.
      */
     override suspend fun onStepFinished(event: StepFinished) {
-        val onTheDevice = !offTheDevice.remove(event.stepId)
+        val onTheDevice = !stepsThatNeverTouchTheDevice.remove(event.stepId)
         when (event.failure) {
             null, is Cancelled -> Unit
             is DeviceUnavailable -> deviceGone = true

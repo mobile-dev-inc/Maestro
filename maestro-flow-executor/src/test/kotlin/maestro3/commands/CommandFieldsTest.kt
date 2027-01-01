@@ -59,9 +59,10 @@ class CommandFieldsTest {
         val onTheDevice =
             setOf("tapOn", "assertVisible", "inputText", "launchApp", "takeScreenshot", "runFlow", "repeat", "retry")
 
-        assertThat(COMMANDS_OFF_THE_DEVICE).containsExactly("runScript")
-        assertThat(onTheDevice.intersect(COMMANDS_OFF_THE_DEVICE)).isEmpty()
-        assertThat(onTheDevice + COMMANDS_OFF_THE_DEVICE).containsExactlyElementsIn(CommandSpecs.all.map { it.name })
+        assertThat(COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE).containsExactly("runScript")
+        assertThat(onTheDevice.intersect(COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE)).isEmpty()
+        assertThat(onTheDevice + COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE)
+            .containsExactlyElementsIn(CommandSpecs.all.map { it.name })
     }
 
     /** The property each key with a value type fills, among [keys] and the keys written under them. */
