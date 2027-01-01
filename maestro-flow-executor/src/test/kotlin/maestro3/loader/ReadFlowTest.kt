@@ -1,0 +1,321 @@
+package maestro.flowexecutor.maestro3.loader
+
+import com.google.common.truth.Truth.assertThat
+import maestro.flowexecutor.contract.CommandInfo
+import maestro.flowexecutor.contract.FlowFile
+import maestro.flowexecutor.contract.FlowInfo
+import maestro.flowexecutor.maestro3.behavior.read
+import org.junit.jupiter.api.Test
+
+/**
+ * What `readFlow` says about a flow that loads. YAML text in, the contract's `FlowInfo` out.
+ *
+ * The flow is `flow.yaml`: the first line of the text is line 1. The workspace is gone when `read` returns, so a
+ * path is compared by its file name.
+ */
+class ReadFlowTest {
+
+    @Test
+    fun `readFlow gives the three lists, subcommands and subflow`() {
+        val flow = """
+            appId: com.example
+            onFlowStart:
+              - tapOn: Start
+            onFlowComplete:
+              - tapOn: Clean up
+              - tapOn: Done
+            ---
+            - repeat:
+                times: 2
+                commands:
+                  - tapOn: Next
+                  - tapOn: Back
+            - retry:
+                maxRetries: 1
+                commands:
+                  - tapOn: Submit
+            - runFlow:
+                commands:
+                  - tapOn: One
+                  - tapOn: Two
+                  - tapOn: Three
+            - runFlow: login.yaml
+            - tapOn: Last
+        """
+        val login = """
+            - inputText: hello
+            - tapOn: Login
+        """
+
+        val info = read(flow, files = mapOf("login.yaml" to login))
+
+        assertThat(info.onFlowStart.map { it.name }).containsExactly("tapOn")
+        assertThat(info.onFlowComplete.map { it.name }).containsExactly("tapOn", "tapOn")
+        val written = info.commands.map { command ->
+            Triple(command.name, command.subcommands.size, command.subflow?.commands?.map { it.name })
+        }
+        assertThat(written)
+            .containsExactly(
+                Triple("repeat", 2, null),
+                Triple("retry", 1, null),
+                Triple("runFlow", 3, null),
+                Triple("runFlow", 0, listOf("inputText", "tapOn")),
+                Triple("tapOn", 0, null),
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `command ids are JSON pointers by position`() {
+        val flow = """
+            appId: com.example
+            onFlowStart:
+              - tapOn: Start
+            onFlowComplete:
+              - tapOn: Done
+            ---
+            - repeat:
+                times: 2
+                commands:
+                  - tapOn: Next
+                  - tapOn: Back
+            - runFlow: login.yaml
+        """
+        val login = """
+            onFlowStart:
+              - tapOn: Open
+            ---
+            - tapOn: Login
+        """
+
+        val info = read(flow, files = mapOf("login.yaml" to login))
+
+        val written = listOf(
+            info.onFlowStart.getOrNull(0),
+            info.commands.getOrNull(0),
+            info.commands.getOrNull(0)?.subcommands?.getOrNull(1),
+            info.commands.getOrNull(1)?.subflow?.commands?.getOrNull(0),
+            info.commands.getOrNull(1)?.subflow?.onFlowStart?.getOrNull(0),
+            info.onFlowComplete.getOrNull(0),
+        )
+        assertThat(written.map { it?.id })
+            .containsExactly(
+                "/onFlowStart/0",
+                "/commands/0",
+                "/commands/0/subcommands/1",
+                "/commands/1/subflow/commands/0",
+                "/commands/1/subflow/onFlowStart/0",
+                "/onFlowComplete/0",
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `name falls back to the file name`() {
+        val unnamed = """
+            appId: com.example
+            ---
+            - tapOn: Login
+        """
+        val named = """
+            appId: com.example
+            name: Log in
+            ---
+            - tapOn: Login
+        """
+
+        assertThat(read(unnamed).name).isEqualTo("flow")
+        assertThat(read(named).name).isEqualTo("Log in")
+    }
+
+    @Test
+    fun `tags are reported as written`() {
+        val flow = """
+            appId: com.example
+            tags:
+              - smoke
+              - login
+            ---
+            - tapOn: Login
+        """
+
+        assertThat(read(flow).tags).containsExactly("smoke", "login").inOrder()
+    }
+
+    @Test
+    fun `a command reports its file and its first and last line`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: Login
+                timeout: 3000
+            - runFlow: sub.yaml
+        """
+        val sub = """
+            - tapOn: First
+            - assertVisible:
+                text: Welcome
+        """
+
+        val info = read(flow, files = mapOf("sub.yaml" to sub))
+
+        val inSubflow = info.commands.getOrNull(1)?.subflow?.commands.orEmpty()
+        assertThat((info.commands + inSubflow).map { Triple(it.file.fileName.toString(), it.startLine, it.endLine) })
+            .containsExactly(
+                Triple("flow.yaml", 3, 5),
+                Triple("flow.yaml", 6, 6),
+                Triple("sub.yaml", 1, 1),
+                Triple("sub.yaml", 2, 3),
+            )
+            .inOrder()
+    }
+
+    @Test
+    fun `files lists every file the flow depends on, its subflows' included`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: top.js
+            - runFlow: sub.yaml
+        """
+        val files = mapOf(
+            "top.js" to "output.top = 1",
+            "sub.yaml" to "- runScript: scripts/setup.js",
+            "scripts/setup.js" to "output.setup = 1",
+            "unused.yaml" to "- tapOn: Nobody",
+        )
+
+        val info = read(flow, files)
+
+        // Whether a flow is one of the files it depends on is not said anywhere, so the flow file is left out of the comparison.
+        val dependedOn = info.files.map { it.fileName.toString() }.filterNot { it == "flow.yaml" }
+        assertThat(dependedOn).containsExactly("top.js", "sub.yaml", "setup.js")
+    }
+
+    @Test
+    fun `a description as written keeps its script unevaluated`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{NAME}
+        """
+
+        assertThat(read(flow).commands.map { it.description }).containsExactly("inputText ${'$'}{NAME}")
+    }
+
+    @Test
+    fun `text is used in place of the file, and the path need not exist`() {
+        val onDisk = """
+            appId: com.example
+            ---
+            - inputText: from the file
+        """
+        val text = """
+            appId: com.example
+            ---
+            - tapOn: From the text
+            - assertVisible: Welcome
+        """
+
+        val unsaved = { given: FlowFile ->
+            FlowFile(given.workspaceRoot.resolve("unsaved.yaml"), given.workspaceRoot, text.trimIndent())
+        }
+
+        val info = read(onDisk, flowFile = unsaved)
+
+        assertThat(info.commands.map { it.name }).containsExactly("tapOn", "assertVisible").inOrder()
+        assertThat(info.commands.map { it.file.fileName.toString() }).containsExactly("unsaved.yaml", "unsaved.yaml")
+    }
+
+    @Test
+    fun `a reference in unsaved text resolves from its path`() {
+        val text = """
+            appId: com.example
+            ---
+            - runFlow: other.yaml
+        """
+        val files = mapOf(
+            "sub/other.yaml" to "- tapOn: Beside the text",
+            "other.yaml" to "- inputText: at the root",
+        )
+
+        val unsaved = { given: FlowFile ->
+            FlowFile(given.workspaceRoot.resolve("sub/unsaved.yaml"), given.workspaceRoot, text.trimIndent())
+        }
+
+        val info = read(text, files, flowFile = unsaved)
+
+        val subflow = info.commands.getOrNull(0)?.subflow
+        assertThat(subflow?.commands?.map { it.name }).containsExactly("tapOn")
+        val foundIn = subflow?.commands?.map { "${it.file.parent.fileName}/${it.file.fileName}" }
+        assertThat(foundIn).containsExactly("sub/other.yaml")
+    }
+
+    @Test
+    fun `appId is reported as written`() {
+        val flow = """
+            appId: ${'$'}{APP}
+            ---
+            - tapOn: Login
+        """
+
+        assertThat(read(flow).appId).isEqualTo("${'$'}{APP}")
+    }
+
+    @Test
+    fun `properties is empty`() {
+        val flow = """
+            appId: com.example
+            name: Log in
+            tags:
+              - smoke
+            ---
+            - tapOn: Login
+        """
+
+        val info = read(flow)
+
+        assertThat(info.name).isEqualTo("Log in")
+        assertThat(info.properties).isEmpty()
+    }
+
+    @Test
+    fun `readFlow gives the same ids each time`() {
+        val flow = """
+            appId: com.example
+            onFlowStart:
+              - tapOn: Start
+            ---
+            - retry:
+                maxRetries: 1
+                commands:
+                  - tapOn: Submit
+            - runFlow: login.yaml
+            - runFlow: login.yaml
+        """
+        val files = mapOf("login.yaml" to "- tapOn: Login")
+
+        val first = everyId(read(flow, files))
+        val second = everyId(read(flow, files))
+
+        assertThat(first)
+            .containsExactly(
+                "/onFlowStart/0",
+                "/commands/0",
+                "/commands/0/subcommands/0",
+                "/commands/1",
+                "/commands/1/subflow/commands/0",
+                "/commands/2",
+                "/commands/2/subflow/commands/0",
+            )
+            .inOrder()
+        assertThat(second).isEqualTo(first)
+    }
+
+    /** The id of every command of [flow], its subflows' included: each list in the order written, and a command before what is inside it. */
+    private fun everyId(flow: FlowInfo): List<String> = (flow.onFlowStart + flow.commands + flow.onFlowComplete).flatMap(::idsFrom)
+
+    private fun idsFrom(command: CommandInfo): List<String> =
+        listOf(command.id) + command.subcommands.flatMap(::idsFrom) + command.subflow?.let(::everyId).orEmpty()
+}
