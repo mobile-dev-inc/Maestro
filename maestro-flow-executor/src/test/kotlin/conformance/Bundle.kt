@@ -3,9 +3,11 @@ package maestro.flowexecutor.conformance
 import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import maestro.utils.artifacts.ArtifactEntry
 import maestro.utils.artifacts.ArtifactManifest
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 
 /** What the suite reads from disk: an execution's output directory and its workspace. */
 object Bundle {
@@ -49,5 +51,31 @@ object Bundle {
             paths.filter { it != root }.toList().associate { path ->
                 root.relativize(path).joinToString("/") to if (Files.isDirectory(path)) null else Files.readAllBytes(path).toList()
             }
+        }
+
+    /** Whether a manifest path points out of the folder it is relative to: it is absolute, or one of its segments is `..`. */
+    fun leavesItsFolder(relativePath: String): Boolean =
+        relativePath.startsWith("/") || Paths.get(relativePath).isAbsolute || relativePath.split('/', '\\').any { it == ".." }
+
+    /**
+     * Everything under [dir], at any depth, whose real path is not inside [dir]'s real path, as paths relative
+     * to it: a symbolic link to a file or a folder somewhere else, or a link that leads nowhere. Links are not
+     * followed, so what is behind a link to a folder is not looked at.
+     */
+    fun pathsThatLeave(dir: Path): Set<String> {
+        val realDir = dir.toRealPath()
+        return Files.walk(dir).use { paths ->
+            paths.filter { it != dir }
+                .filter { path -> runCatching { path.toRealPath() }.getOrNull()?.startsWith(realDir) != true }
+                .map { dir.relativize(it).joinToString("/") }
+                .toList()
+                .toSet()
+        }
+    }
+
+    /** The entry of [manifest] that lists the file at [relativePath]: its own entry, or the entry of a folder it is under. */
+    fun entryListing(manifest: ArtifactManifest, relativePath: String): ArtifactEntry? =
+        manifest.entries.firstOrNull { entry ->
+            if (entry.count == null) entry.relativePath == relativePath else relativePath.startsWith("${entry.relativePath}/")
         }
 }

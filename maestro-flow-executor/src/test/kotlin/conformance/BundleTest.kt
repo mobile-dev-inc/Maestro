@@ -82,6 +82,41 @@ class BundleTest {
         assertThat(Bundle.snapshot(dir)).isNotEqualTo(before)
     }
 
+    @Test
+    fun `a path leaves its folder when it is absolute or climbs`() {
+        assertThat(Bundle.leavesItsFolder("logs/maestro.log")).isFalse()
+        assertThat(Bundle.leavesItsFolder("logs/..hidden/a..b.txt")).isFalse()
+        assertThat(Bundle.leavesItsFolder("/tmp/maestro.log")).isTrue()
+        assertThat(Bundle.leavesItsFolder("../maestro.log")).isTrue()
+        assertThat(Bundle.leavesItsFolder("logs/../../maestro.log")).isTrue()
+        assertThat(Bundle.leavesItsFolder("logs\\..\\maestro.log")).isTrue()
+    }
+
+    @Test
+    fun `a link to somewhere else leaves the folder, and a link inside it does not`(@TempDir elsewhere: Path) {
+        write("logs/maestro.log")
+        Files.writeString(elsewhere.resolve("target.txt"), "target")
+        Files.createSymbolicLink(dir.resolve("inside.log"), dir.resolve("logs/maestro.log"))
+        assertThat(Bundle.pathsThatLeave(dir)).isEmpty()
+
+        Files.createSymbolicLink(dir.resolve("logs/file.txt"), elsewhere.resolve("target.txt"))
+        Files.createSymbolicLink(dir.resolve("folder"), elsewhere)
+        Files.createSymbolicLink(dir.resolve("nowhere"), elsewhere.resolve("missing"))
+        assertThat(Bundle.pathsThatLeave(dir)).containsExactly("logs/file.txt", "folder", "nowhere")
+    }
+
+    @Test
+    fun `a file is listed by its own entry or by the folder it is under`() {
+        val screenshots = ArtifactEntry(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, "screenshots", count = 1)
+        val log = ArtifactEntry(ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, "logs/maestro.log")
+        val manifest = ArtifactManifest(listOf(screenshots, log))
+
+        assertThat(Bundle.entryListing(manifest, "screenshots/step-001.png")).isEqualTo(screenshots)
+        assertThat(Bundle.entryListing(manifest, "logs/maestro.log")).isEqualTo(log)
+        assertThat(Bundle.entryListing(manifest, "screenshots")).isNull()
+        assertThat(Bundle.entryListing(manifest, "screenshots-2/a.png")).isNull()
+    }
+
     private fun write(relativePath: String) {
         val file = dir.resolve(relativePath)
         Files.createDirectories(file.parent)

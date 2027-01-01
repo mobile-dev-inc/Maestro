@@ -165,6 +165,17 @@ class ConformanceSuiteCatchesFaultsTest {
         // Nothing fails, and nothing should. One command may have several steps, so the failing command may have
         // a step of its own and a step for the attempt inside it, with the screenshot on the inner one.
         Fault.FailingCommandHasTwoSteps to emptySet(),
+        Fault.ListsAPathAboveTheOutputDirectory to setOf(LISTED),
+        Fault.ListsAnAbsolutePath to setOf(LISTED),
+        Fault.ListsALinkToOutside to setOf(LISTED),
+        Fault.ManifestIsALinkToOutside to setOf(LISTED),
+        Fault.FolderEntryIsALinkToOutside to setOf(LISTED),
+        Fault.LinksAnUnlistedFolder to setOf(LISTED),
+        Fault.AnnouncesAStepThatNeverStarted to setOf(ANNOUNCEMENT),
+        Fault.AnnouncesTheLogAsARecording to setOf(ANNOUNCEMENT),
+        // The screenshot test passes, as it must: the failed step has an ArtifactWritten of kind SCREENSHOT. What
+        // gives the fault away is that the file it names is listed as the log.
+        Fault.AnnouncesTheLogAsTheScreenshot to setOf(ANNOUNCEMENT),
         Fault.ReportsFailedStepAsPassed to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsWarned to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsCancelled to setOf(SCREENSHOT),
@@ -189,10 +200,11 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 21
+        const val RULE_TESTS = 22
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val ANNOUNCEMENT = "an announcement names a step that started and the kind of its entry"
         const val ANNOUNCED = "every listed file is announced once before FlowFinished"
         const val SCREENSHOT = "a failed step has a screenshot"
         const val LISTED = "every file in the output directory is listed and every listed file exists"

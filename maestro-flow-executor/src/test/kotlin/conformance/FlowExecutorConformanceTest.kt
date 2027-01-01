@@ -349,6 +349,14 @@ abstract class FlowExecutorConformanceTest<Device> {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
             // With no FlowFinished there is no manifest to read, and that rule's own tests say so.
             val manifest = execution.reported?.artifacts ?: continue
+            assertWithMessage(
+                "${execution.scenario}: the manifest paths that point out of the output directory. " +
+                    "A path is relative to it, and no segment is `..`",
+            ).that(manifest.entries.map { it.relativePath }.filter { Bundle.leavesItsFolder(it) }).isEmpty()
+            assertWithMessage(
+                "${execution.scenario}: what is in the output directory but is really somewhere else, such as a symbolic link to a " +
+                    "file or a folder outside it. ${Bundle.MANIFEST}, every listed file and every folder must be in the directory itself",
+            ).that(Bundle.pathsThatLeave(execution.outputDir)).isEmpty()
             for (entry in manifest.entries) {
                 val path = execution.outputDir.resolve(entry.relativePath)
                 val count = entry.count
@@ -388,6 +396,31 @@ abstract class FlowExecutorConformanceTest<Device> {
             // path the manifest does not list all fail here. A folder entry lists every file under its folder.
             assertWithMessage("${execution.scenario}: the paths announced by ArtifactWritten before FlowFinished, against the files the manifest lists")
                 .that(announced).containsExactlyElementsIn(Bundle.listedFiles(execution.outputDir, manifest))
+        }
+    }
+
+    @Test
+    fun `an announcement names a step that started and the kind of its entry`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            val announcements = execution.events.filterIsInstance<ArtifactWritten>()
+            // The step may start before or after the announcement, and it may have finished.
+            val started = execution.stepsStarted.map { it.stepId }.toSet()
+            assertWithMessage("${execution.scenario}: the step ids ArtifactWritten events carry that no StepStarted has. The steps that started are $started")
+                .that(announcements.mapNotNull { it.stepId }.filterNot { it in started }).isEmpty()
+
+            // With no FlowFinished there is no manifest to read, and that rule's own tests say so.
+            val manifest = execution.reported?.artifacts ?: continue
+            val wrongKinds = announcements.mapNotNull { announcement ->
+                // A path no entry lists is the announcement test's to report.
+                val entry = Bundle.entryListing(manifest, announcement.relativePath)
+                if (entry == null || entry.kind == announcement.kind) {
+                    null
+                } else {
+                    "${announcement.relativePath} is announced as ${announcement.kind} and listed as ${entry.kind}"
+                }
+            }
+            assertWithMessage("${execution.scenario}: the files whose ArtifactWritten carries another kind than the manifest entry that lists them")
+                .that(wrongKinds).isEmpty()
         }
     }
 

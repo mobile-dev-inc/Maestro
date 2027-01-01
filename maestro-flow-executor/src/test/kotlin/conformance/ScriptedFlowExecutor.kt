@@ -223,6 +223,33 @@ enum class Fault {
      */
     FailingCommandHasTwoSteps,
 
+    /** Lists and announces a file by a path that starts with `../`, which is a file beside the output directory. */
+    ListsAPathAboveTheOutputDirectory,
+
+    /** Lists and announces a file beside the output directory by its absolute path. */
+    ListsAnAbsolutePath,
+
+    /** Lists and announces `linked.txt`, a symbolic link in the output directory to a file beside it. */
+    ListsALinkToOutside,
+
+    /** Writes `manifest.json` beside the output directory and leaves a symbolic link to it in its place. */
+    ManifestIsALinkToOutside,
+
+    /** Lists `device-logs`, a symbolic link in the output directory to a folder beside it, as a folder of no files. */
+    FolderEntryIsALinkToOutside,
+
+    /** Leaves `linked-folder`, a symbolic link to a folder beside the output directory, in it and lists nothing for it. */
+    LinksAnUnlistedFolder,
+
+    /** Announces the log with the step id 999, which no step has. */
+    AnnouncesAStepThatNeverStarted,
+
+    /** Announces the log with the kind `SCREEN_RECORDING`, while its entry says `MAESTRO_LOG`. */
+    AnnouncesTheLogAsARecording,
+
+    /** Takes no screenshot for a failed step, and announces the log as that step's `SCREENSHOT` instead. */
+    AnnouncesTheLogAsTheScreenshot,
+
     /** Reports the step that failed as `Passed`, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsPassed,
 
@@ -448,6 +475,10 @@ private class ScriptRun(
     private var heldBack: StepFinished? = null
     private var screenshotCount = 0
     private var announcedLate: ArtifactWritten? = null
+    private var stepWithoutScreenshot: Int? = null
+
+    /** A folder beside the output directory, where the faults that leave it put their files. */
+    private val outsideDir: Path = outputDir.toAbsolutePath().let { it.resolveSibling("${it.fileName}-outside") }
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
@@ -493,15 +524,21 @@ private class ScriptRun(
 
     /** Sends a file's `ArtifactWritten`. The faults change whether, when and how often the log's one goes out. */
     private suspend fun announce(event: ArtifactWritten, afterCancel: Boolean) {
-        val isLog = event.kind == ArtifactKind.MAESTRO_LOG
-        when {
-            isLog && fault == Fault.DoesNotAnnounceTheLog -> Unit
-            isLog && fault == Fault.SendsEventAfterFlowFinished -> announcedLate = event
+        if (event.kind != ArtifactKind.MAESTRO_LOG) return emit(event, afterCancel)
+        val failedStep = stepWithoutScreenshot
+        when (fault) {
+            Fault.DoesNotAnnounceTheLog -> Unit
+            Fault.SendsEventAfterFlowFinished -> announcedLate = event
+            Fault.AnnouncesAStepThatNeverStarted -> emit(event.copy(stepId = NO_SUCH_STEP), afterCancel)
+            Fault.AnnouncesTheLogAsARecording -> emit(event.copy(kind = ArtifactKind.SCREEN_RECORDING), afterCancel)
+            Fault.AnnouncesTheLogAsTheScreenshot ->
+                emit(if (failedStep == null) event else event.copy(kind = ArtifactKind.SCREENSHOT, stepId = failedStep), afterCancel)
+            Fault.AnnouncesTheLogTwice -> repeat(2) { emit(event, afterCancel) }
+            Fault.AlsoAnnouncesAnAbsolutePath -> {
+                emit(event, afterCancel)
+                emit(event.copy(relativePath = outputDir.resolve(event.relativePath).toAbsolutePath().toString()), afterCancel)
+            }
             else -> emit(event, afterCancel)
-        }
-        if (isLog && fault == Fault.AnnouncesTheLogTwice) emit(event, afterCancel)
-        if (isLog && fault == Fault.AlsoAnnouncesAnAbsolutePath) {
-            emit(event.copy(relativePath = outputDir.resolve(event.relativePath).toAbsolutePath().toString()), afterCancel)
         }
     }
 
@@ -512,11 +549,7 @@ private class ScriptRun(
     suspend fun finish(failure: Failure?, sendFlowFinished: Boolean, afterCancel: Boolean = false): FlowExecutionResult {
         write(ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, BundleLayout.MAESTRO_LOG, stepId = null, afterCancel)
         breakTheBundle()
-        var manifest = collector.manifest()
-        if (fault == Fault.ListsAFileThatDoesNotExist) {
-            manifest = ArtifactManifest(manifest.entries + ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, MISSING_FILE))
-            emit(ArtifactWritten(flowId, stepId = null, kind = ArtifactKind.CRASH_REPORT, relativePath = MISSING_FILE), afterCancel)
-        }
+        val manifest = ArtifactManifest(collector.manifest().entries + entriesTheCollectorDoesNotHave(afterCancel))
         writeManifest(manifest, failure, afterCancel)
         val result = when {
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
@@ -539,10 +572,45 @@ private class ScriptRun(
         return result
     }
 
+    /** Writes a file beside the output directory, and returns where it is. */
+    private fun writeOutside(relativePath: String): Path {
+        val file = outsideDir.resolve(relativePath)
+        Files.createDirectories(file.parent)
+        return Files.writeString(file, "This file is not in the output directory\n")
+    }
+
+    /**
+     * The entries a fault adds to the manifest by hand, in the result and in the file alike. Each entry that is
+     * a single file is announced too, so that only what the entry says is wrong.
+     */
+    private suspend fun entriesTheCollectorDoesNotHave(afterCancel: Boolean): List<ArtifactEntry> {
+        val entry = when (fault) {
+            Fault.ListsAFileThatDoesNotExist -> ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, MISSING_FILE)
+            Fault.ListsAPathAboveTheOutputDirectory -> {
+                writeOutside("above.txt")
+                ArtifactEntry(ArtifactKind.DEVICE_LOG, ArtifactFormat.TXT, "../${outsideDir.fileName}/above.txt")
+            }
+            Fault.ListsAnAbsolutePath -> ArtifactEntry(ArtifactKind.DEVICE_LOG, ArtifactFormat.TXT, writeOutside("absolute.txt").toString())
+            Fault.ListsALinkToOutside -> {
+                Files.createSymbolicLink(outputDir.resolve("linked.txt"), writeOutside("target.txt"))
+                ArtifactEntry(ArtifactKind.DEVICE_LOG, ArtifactFormat.TXT, "linked.txt")
+            }
+            Fault.FolderEntryIsALinkToOutside -> {
+                Files.createSymbolicLink(outputDir.resolve("device-logs"), writeOutside("device-logs/a.txt").parent)
+                ArtifactEntry(ArtifactKind.DEVICE_LOG, ArtifactFormat.TXT, "device-logs", count = 0)
+            }
+            else -> return emptyList()
+        }
+        if (entry.count == null) emit(ArtifactWritten(flowId, stepId = null, entry.kind, entry.relativePath), afterCancel)
+        return listOf(entry)
+    }
+
     /** What the faults that write where they should not do, at the end of every execution. */
     private fun breakTheBundle() {
         when (fault) {
             Fault.WritesAnUnlistedFile -> Files.writeString(outputDir.resolve("stray.txt"), "Nothing lists this file\n")
+            Fault.LinksAnUnlistedFolder ->
+                Files.createSymbolicLink(outputDir.resolve("linked-folder"), writeOutside("unlisted/a.txt").parent)
             Fault.WritesIntoTheWorkspace -> Files.writeString(flowFile.workspaceRoot.resolve("execution.log"), "This is not an input\n")
             Fault.ChangesAWorkspaceFile -> Files.writeString(flowFile.path, "\n", StandardOpenOption.APPEND)
             else -> Unit
@@ -555,6 +623,10 @@ private class ScriptRun(
      */
     private suspend fun takeFailureScreenshot(stepId: Int) {
         if (fault == Fault.TakesNoFailureScreenshot) return
+        if (fault == Fault.AnnouncesTheLogAsTheScreenshot) {
+            stepWithoutScreenshot = stepId
+            return
+        }
         screenshotCount += 1
         val name = "step-${screenshotCount.toString().padStart(SCREENSHOT_DIGITS, '0')}${BundleLayout.SCREENSHOT_EXTENSION}"
         val path = "${BundleLayout.STEP_SCREENSHOTS_DIR}/$name"
@@ -580,6 +652,12 @@ private class ScriptRun(
         }
         if (skipped) return
         val written = if (fault == Fault.ManifestFileDiffersFromResult) ArtifactManifest(manifest.entries.dropLast(1)) else manifest
+        if (fault == Fault.ManifestIsALinkToOutside) {
+            Files.createDirectories(outsideDir)
+            ArtifactManifestWriter.write(outsideDir, written)
+            Files.createSymbolicLink(outputDir.resolve(BundleLayout.MANIFEST_JSON), outsideDir.resolve(BundleLayout.MANIFEST_JSON))
+            return
+        }
         ArtifactManifestWriter.write(outputDir, written)
     }
 
@@ -698,6 +776,7 @@ private class ScriptRun(
     private companion object {
         const val DESCENDING_FROM = 1000
         const val SCREENSHOT_DIGITS = 3
+        const val NO_SUCH_STEP = 999
         const val MISSING_FILE = "${BundleLayout.LOGS_DIR}/crash.txt"
     }
 
