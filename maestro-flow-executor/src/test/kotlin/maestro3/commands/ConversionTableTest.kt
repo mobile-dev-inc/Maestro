@@ -226,6 +226,38 @@ class ConversionTableTest {
         }
     }
 
+    @Test
+    fun `a number becomes text the way JavaScript prints it`() {
+        assertThat(TextType.from(Number(5.0))).isEqualTo(Parsed.Ok("5"))
+
+        val printed = mapOf(
+            // A whole number has no decimal point and no exponent: a phone number, an id, a one-time code.
+            12345678.0 to "12345678",
+            5551234567.0 to "5551234567",
+            9007199254740992.0 to "9007199254740992",
+            -5551234567.0 to "-5551234567",
+            -0.0 to "0",
+            // A fraction is the shortest text that reads back as the same number.
+            0.1 to "0.1",
+            1.5 to "1.5",
+            -2.25 to "-2.25",
+            0.0001 to "0.0001",
+            0.1 + 0.2 to "0.30000000000000004",
+            // Where JavaScript itself changes to an exponent, so does this: from 1e21 up, and below 1e-6.
+            1e20 to "100000000000000000000",
+            1e21 to "1e+21",
+            1.5e300 to "1.5e+300",
+            0.000001 to "0.000001",
+            0.0000001 to "1e-7",
+        )
+
+        printed.forEach { (number, text) ->
+            assertWithMessage("text from the number $number").that(TextType.from(Number(number))).isEqualTo(Parsed.Ok(text))
+            assertWithMessage("text that must not be blank from the number $number")
+                .that(NonBlankTextType.from(Number(number))).isEqualTo(Parsed.Ok(text))
+        }
+    }
+
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
         assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
