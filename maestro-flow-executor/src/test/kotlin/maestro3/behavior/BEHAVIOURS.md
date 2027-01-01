@@ -17,6 +17,8 @@ How to read the table:
   - `Spike call: <what was decided>`: a decision made for the spike where the three documents
     say nothing or leave the point open. It is a call, so it is open to correction, and the cell
     says what was decided so nobody reads it as a rule one of the documents states.
+    A cell that starts `Spike call, departing from <section>` is a call that goes against what
+    that section says, for the spike only.
 - **Test class** is the class's simple name. Every class is in a package under
   `maestro.flowexecutor.maestro3`.
 - **Case** is the exact name of one `@Test` function, in backticks. A cell that starts with
@@ -30,8 +32,15 @@ The contract's conformance suite (`Maestro3ConformanceTest`) and the architectur
 behaviour cases and are not listed.
 
 The spike builds the commands and keys the design's "The spike" table names. Anything else in the
-3.0 syntax (`assertNotVisible`, `clearState` on `launchApp`, `repeat` on `tapOn`, and so on) has
-no case of its own here: it is covered by the two "not built yet" load cases until it is built.
+3.0 syntax (`assertNotVisible`, `clearState` on `launchApp`, `repeat` on `tapOn`, a selector's
+relations such as `below` and `childOf`, its `index`, `enabled` and `selected`, and so on) has no
+case of its own here: it is covered by the two "not built yet" load cases until it is built.
+
+Two env orders, both on purpose. At the top level, the env given from outside wins over the
+flow's own `env` (`external env wins over the flow's env`). In a subflow it is the other way
+round: the file's own `env` is applied on top of the `env` its `runFlow` passes (`a subflow's own
+env is applied on top of runFlow's env`). The first is the design's rule for the starting scope.
+The second is a spike call that follows what 2.x's code does.
 
 | Rule | Where it comes from | Test class | Case |
 |---|---|---|---|
@@ -55,7 +64,6 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | Every field of a command is an `Expr`, holds `Expr`s, or is a file fixed when the flow loads | Design, Evaluator | CommandFieldsTest | `every field of a command is an Expr, holds Exprs, or is a file fixed at load` |
 | A command declares its keys, one for every `Expr` field it has | Design, Loader | CommandFieldsTest | `every Expr field of every command has a declared key` |
 | `assertVisible` has no `repeat` | Syntax doc, Elements and points | LoadTest | `assertVisible has no repeat` |
-| An element can take a `timeout`; a nested selector cannot | Syntax doc, Elements and points | LoadTest | `a nested selector takes no timeout` |
 | A point has no `timeout` | Syntax doc, Elements and points | LoadTest | `a point takes no timeout` |
 | A point written as `"50%,50%"` is an error that says to write `["50%", "50%"]` | Syntax doc, Types | LoadTest | `the string form of a point is rejected` |
 | A point written as `[50, 50]` is an error that says to write `"50%"` | Syntax doc, Types | LoadTest | `a point of bare numbers says to write a percent` |
@@ -73,7 +81,7 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | `extendedWaitUntil` is an error that says to use `assertVisible` with a `timeout` | Syntax doc, assertVisible, assertNotVisible, extendedWaitUntil, wait | LoadTest | `a removed command says what to use` |
 | A 3.0 command the spike has not built, such as `assertNotVisible` or `swipe`, is an error that says it is not built yet. It is never ignored | Spike call: a 3.0 command outside the design's "The spike" table is a load error that says "not built yet" | LoadTest | `a command the spike has not built says so` |
 | A command that is in no version of the syntax is an unknown command | Design, Loader | LoadTest | `a command nobody knows is unknown` |
-| A 3.0 key the spike has not built, such as `clearState` on `launchApp` or `repeat` on `tapOn`, is an error that says it is not built yet. It is never ignored | Spike call: a 3.0 key outside the design's "The spike" table is a load error that says "not built yet" | LoadTest | `a key the spike has not built says so` |
+| A 3.0 key the spike has not built is an error that says it is not built yet. It is never ignored. Examples: `clearState` on `launchApp`, `repeat` on `tapOn`, and on a selector the relations (`below`, `childOf` and the rest), `index`, `enabled` and `selected` | Spike call: a 3.0 key outside the design's "The spike" table is a load error that says "not built yet" | LoadTest | `a key the spike has not built says so` |
 | A file path is read when the flow loads, so it cannot be a script | Syntax doc, Types | LoadTest | `a file path cannot be a script` |
 | Each `${...}` is syntax-checked when the flow loads, so a JS typo is a load diagnostic | Design, Loader | LoadTest | `a JS typo is a load diagnostic` |
 | Every problem is reported in one pass, each with its file and line | Design, Loader | LoadTest | `every problem is reported in one pass, each with its file and line` |
@@ -90,7 +98,12 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | `appId` is required in a saved flow; unsaved text may leave it out | Design, Header and env | LoadTest | `a saved flow with no appId does not load, and unsaved text does` |
 | `appId` is the app the flow tests, so a file used only as a subflow needs none | Spike call: `appId` is the top-level flow's; a file used as a subflow needs none, and its own does not change the app under test | LoadTest | `a file used only as a subflow needs no appId` |
 | A bare string is an element by text, and a bare array is a point | Syntax doc, Shorthand | LoadTest | `shorthand, a string is an element by text and an array is a point` |
-| `label` is removed: it is an error that says to use `description` | Syntax doc, Elements and points | LoadTest | `label is removed and the error says to use description` |
+| A bare value is the command's main argument: the text for `inputText`, the app id for `launchApp`, the file for `runFlow` | Syntax doc, Shorthand | LoadTest | `shorthand, a bare value is the command's main argument` |
+| `repeat` and `retry` have no shorthand: a bare value is an error | Syntax doc, Shorthand | LoadTest | `repeat and retry have no shorthand` |
+| `repeat` with neither `times` nor `while` is an error | Syntax doc, Types | LoadTest | `repeat needs times or while` |
+| `runFlow` with neither a file nor `commands` is an error | Syntax doc, Types | LoadTest | `runFlow with neither a file nor commands is rejected` |
+| `runFlow` with both a file and `commands` is an error | Spike call: `runFlow` takes a file or inline `commands`, never both | LoadTest | `runFlow with a file and commands is rejected` |
+| `label` is removed: it is an error that says to use `description` | Spike call: `label` is rejected. The syntax doc lists it as removed, and its open decision D4 proposes keeping it as an alias | LoadTest | `label is removed and the error says to use description` |
 | `readFlow` gives `onFlowStart`, `commands` and `onFlowComplete`, with `subcommands` for `repeat`, `retry` and an inline `runFlow`, and `subflow` for a `runFlow` of a file | Contract, readFlow | ReadFlowTest | `readFlow gives the three lists, subcommands and subflow` |
 | A command id is a JSON Pointer built from the command's position | Contract, Command ids and step ids | ReadFlowTest | `command ids are JSON pointers by position` |
 | A flow with no `name` is named after its file, without the extension | Contract, readFlow | ReadFlowTest | `name falls back to the file name` |
@@ -125,6 +138,9 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | `StepStarted` carries the command's id, name, file and line, so a listener does not need `readFlow` | Contract, Events and listeners | StepsAndVerdictTest | `a step carries its command's id, file and line` |
 | An element a command acts on waits up to 5000 ms, and for the element to be stable, unless the flow says otherwise | Syntax doc, Elements and points | StepsAndVerdictTest | `an element waits up to 5000 ms and for stability by default` |
 | `stable: false` on an element reaches the step | Syntax doc, Elements and points | StepsAndVerdictTest | `stable false reaches the step` |
+| An element a command asserts has the same defaults: it waits up to 5000 ms, and for the element to be stable | Spike call: an asserted element defaults to `stable: true`. The syntax doc leaves this open (its decision D16) | StepsAndVerdictTest | `an asserted element waits up to 5000 ms and for stability by default` |
+| `text:` matches the shown text, the accessibility label or the placeholder | Syntax doc, Elements and points | StepsAndVerdictTest | `text matches the shown text, the accessibility label or the placeholder` |
+| `visibleText:`, `accessibilityLabel:` and `placeholder:` each match their own one of those, and nothing else | Syntax doc, Elements and points | StepsAndVerdictTest | `visibleText, accessibilityLabel and placeholder each match their own source only` |
 | `description` on a command is the step's description | Syntax doc, description, on every command | StepsAndVerdictTest | `a command's description key is the step's description` |
 | A step id starts at 0 and goes up by one with each step | Contract, Command ids and step ids | StepsAndVerdictTest | `step ids count up from zero` |
 | A throw nobody expected is an `InternalError` on the step, and the flow is `Errored` | Design, Failures | StepsAndVerdictTest | `an unexpected throw is an internal error and the flow is Errored` |
@@ -154,10 +170,10 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | A `launchApp` that names no app launches the flow's app | Design, Evaluator | LaunchAppTest | `launchApp with no app launches the flow's app` |
 | `launchApp` can name another app | Syntax doc, launchApp, clearState, clearKeychain, setPermissions | LaunchAppTest | `launchApp can name another app` |
 | Unsaved text that names no app takes it from the execution's options | Design, Header and env | LaunchAppTest | `a flow that names no app takes it from the options` |
-| A flow with no app in the text or the options is `FlowInvalid`, before any step | Design, Header and env | LaunchAppTest | `a flow with no app anywhere fails before the first step` |
-| An `appId` that evaluates to blank is `FlowInvalid`: a result, a manifest and `FlowFinished`, not a throw | Spike call: a blank app id is `FlowInvalid` | LaunchAppTest | `a blank app id is the flow's mistake, not a crash of the executor` |
+| A flow with no app in the text or the options is `FlowInvalid`, before any step. `FlowStarted` does not fire, as for a flow that does not load; `FlowFinished` does | Design, Header and env | LaunchAppTest | `a flow with no app anywhere fails before the first step` |
+| An `appId` that evaluates to blank is `FlowInvalid`: a result, a manifest and `FlowFinished`, not a throw. `FlowStarted` does not fire, as for a flow that does not load | Spike call: a blank app id is `FlowInvalid`, and an app id that cannot be evaluated is treated like a flow that does not load | LaunchAppTest | `a blank app id is the flow's mistake, not a crash of the executor` |
 | A launch that fails is an `ExpectationFailed`, which `optional` absorbs | 2.x, decided on purpose: a launch that fails, such as a wrong app id, is the flow's failure and not infrastructure | LaunchAppTest | `a failed launch is an expectation failure that optional absorbs` |
-| External env wins over the flow's `env` | Design, Scope and scripts | EnvTest | `external env wins over the flow's env` |
+| External env wins over the flow's `env`. In a subflow the order is the other way round, on purpose (see the note above the table) | Design, Scope and scripts | EnvTest | `external env wins over the flow's env` |
 | The flow's `env` is used when nothing external sets the key | Design, Scope and scripts | EnvTest | `the flow's env is used when nothing external sets it` |
 | A value in the flow's `env` is evaluated, and can read external env | 2.x, decided on purpose: a flow's `env` values are evaluated against the env given from outside | EnvTest | `the flow's env can read external env` |
 | `MAESTRO_FILENAME` is the flow file's name without its extension | 2.x, decided on purpose: `MAESTRO_FILENAME` is set for every flow | EnvTest | `MAESTRO_FILENAME is set` |
@@ -176,7 +192,7 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | A condition whose look could not read the screen is false, like an element that is not there: device-core's "unavailable" outcome is an `ExpectationFailed` | Spike call: a condition is false when its look is an `ExpectationFailed`, and fails its command on any other failure | RunFlowTest | `a condition whose look cannot read the screen is false` |
 | `runFlow` with `env` makes a child scope, which is gone when it returns | Design, Scope and scripts | RunFlowTest | `runFlow env is visible inside and gone after` |
 | `env` on a flow or on an inline `runFlow` is not a command: it adds no step, and the command ids after it are the same as without it | Contract, Command ids and step ids | RunFlowTest | `env adds no step and shifts no command id` |
-| In a subflow, the file's own header `env` is applied on top of `runFlow`'s `env`, and can read it | 2.x, decided on purpose: a subflow's own `env` is applied after the `env` its `runFlow` passes | RunFlowTest | `a subflow's own env is applied on top of runFlow's env` |
+| In a subflow, the file's own header `env` is applied on top of `runFlow`'s `env`, and can read it. This is the other way round from the top level, on purpose (see the note above the table) | Spike call: follows 2.x as read from its code, not run to confirm. The design leaves the order to the builder | RunFlowTest | `a subflow's own env is applied on top of runFlow's env` |
 | A `runFlow` step whose child failed is `Failed` with the child's failure, and the commands after it do not execute | Contract, Outcomes, failures and verdicts | RunFlowTest | `a failed step in a subflow fails the runFlow step with the child's failure` |
 | A subflow used twice gives two sets of command ids, one under each `runFlow` | Contract, Command ids and step ids | RunFlowTest | `a subflow used twice gives two sets of command ids` |
 | The app under test is the top-level flow's; a subflow's own `appId` does not change it | Spike call: `appId` is the top-level flow's; a file used as a subflow needs none, and its own does not change the app under test | RunFlowTest | `a subflow's own appId does not change the app under test` |
@@ -189,7 +205,7 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | `runScript` takes `when`; a false condition skips it and the script is not executed | Syntax doc, Conditions | RunScriptTest | `runScript with a false condition is skipped` |
 | The flow's `appId` is evaluated once, at flow start; a later change to what it read does not change the app | Design, Evaluator | RunScriptTest | `the flow's app id is evaluated once, at flow start` |
 | `maestro.platform` in a script is the device's platform | Design, Scope and scripts | RunScriptTest | `maestro platform is the device's platform` |
-| `maestro.copiedText` is there, and empty when nothing was copied | Design, Scope and scripts | RunScriptTest | `maestro copiedText is there and empty` |
+| `maestro.copiedText` is there, and is null until something is copied. Nothing in the spike copies | Spike call: `maestro.copiedText` is a member that is null until something is copied, where 2.x leaves it unset | RunScriptTest | `maestro copiedText is there and null until something is copied` |
 | `faker` is not built yet, and a script that uses it fails its step saying so | Spike call: `faker` and `relativePoint` are left out of the spike, and fail saying so | RunScriptTest | `faker is not built yet and says so` |
 | A file a script uploads resolves from the script's folder | Design, Scope and scripts | RunScriptTest | `a script's upload resolves from the script's folder` |
 | A file an inline `${...}` uploads resolves from the flow file's folder | Design, Scope and scripts | RunScriptTest | `an inline script's upload resolves from the flow's folder` |
@@ -246,7 +262,7 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | A crash decides the verdict over a step failure: the flow's failure is the `AppCrashed` | Design, Failures | CrashAndCancelTest | `a crash decides the verdict over a step failure` |
 | With no cancel and no crash, the first of two failures in lifecycle order decides the verdict | Design, Failures | CrashAndCancelTest | `the first of two failures decides the verdict` |
 | `takeScreenshot` writes its file into the bundle and announces it with its step's id, before `FlowFinished` | Design, Artifacts | ArtifactsTest | `takeScreenshot writes its file and announces it with the step id` |
-| A command gives a name, not a path. A name that lands outside the command's own folder fails the step, and nothing is written outside the output directory | Design, Files | ArtifactsTest | `a takeScreenshot name that leaves its folder fails the step` |
+| A command gives a name, not a path. A name that lands outside the command's own folder fails the step as `FlowInvalid`, `artifact_name_invalid`, and nothing is written outside the output directory | Design, Files | ArtifactsTest | `a takeScreenshot name that leaves its folder fails the step` |
 | No client can answer "continue": a failed `takeScreenshot` fails the flow unless it is `optional` | Design, Behaviour dropped or changed from 2.x | ArtifactsTest | `a failed takeScreenshot fails the flow unless it is optional` |
 | `manifest.json` is always written: after a pass, a failure, a cancel, and for a flow that does not load | Design, Artifacts | ArtifactsTest | `the manifest is written after a pass, a failure, a cancel and a flow that does not load` |
 | The result's `artifacts` is the manifest that was written | Design, Artifacts | ArtifactsTest | `the result's artifacts is the manifest on disk` |
@@ -255,15 +271,15 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | The workspace is read-only: an execution leaves it unchanged | Design, Files | ArtifactsTest | `the workspace is never written to` |
 | There is no step record: no `commands.json` is written, and nothing in its place | Design, Artifacts | ArtifactsTest | `no commands json is written` |
 | A flow that does not load gives `FlowFinished` with a `FlowInvalid` that carries the diagnostics, and no `FlowStarted` | Contract, execute | ArtifactsTest | `a flow that does not load sends FlowFinished and no FlowStarted` |
-| Every listed file is announced before `FlowFinished`, the Maestro log included | Contract, Events and listeners | ArtifactsTest | `the log is listed and announced before the manifest is written` |
+| Every listed file is announced before `FlowFinished`, the Maestro log included | Contract, Events and listeners | ArtifactsTest | `the log is listed and announced before FlowFinished` |
 | A failed step gets a screenshot and a hierarchy, each announced with the step's id | Contract, Events and listeners | ListenersTest | `a failed step gets a screenshot and a hierarchy` |
 | A warned step gets a screenshot | Contract, Events and listeners | ListenersTest | `a warned step gets a screenshot` |
-| The `runFlow`, `repeat` and `retry` steps around a failed step each get their own screenshot | Contract, Artifacts | ListenersTest | `the steps around a failed step get their own` |
+| The `runFlow`, `repeat` and `retry` steps around a failed step each get their own screenshot. This holds around a failed `runScript` too: the step around it touches the device, so it gets one, and the `runScript` step does not. That is meant | Contract, Artifacts | ListenersTest | `the steps around a failed step get their own` |
 | A cancelled step gets no screenshot, and none is tried | Contract, Events and listeners | ListenersTest | `a cancelled step gets none` |
 | Evidence capture does not try when the failure is `DeviceUnavailable` | Design, Listeners | ListenersTest | `no capture is tried when the device is unavailable` |
 | When a capture fails, the step's outcome is reported as it was and nothing is listed | Contract, Events and listeners | ListenersTest | `a capture that fails leaves the outcome reported and nothing listed` |
 | A shipped listener's device calls are capped: a capture that hangs is cut off and the verdict is unchanged | Design, Listeners | ListenersTest | `a capture that hangs is cut off` |
-| A step that never touches the device gets no screenshot: a failed `runScript` tries none | Contract, Events and listeners | ListenersTest | `a failed runScript step gets no screenshot` |
+| A step that never touches the device gets no screenshot: a failed `runScript` tries none for itself. A `runFlow`, `repeat` or `retry` step around it still gets its own. That is meant | Contract, Events and listeners | ListenersTest | `a failed runScript step gets no screenshot` |
 | With `screenshotEveryStep`, a screenshot is taken before every step, and one at the end | Design, Listeners | ListenersTest | `screenshotEveryStep captures before every step and at the end` |
 | A Maestro log is always written, for a flow that does not load too | Design, Artifacts | ListenersTest | `the Maestro log is always written` |
 | A listener that throws does not change the verdict, and the listeners after it still get the event | Contract, Events and listeners | ListenersTest | `a listener that throws does not change the verdict and later listeners still get the event` |
@@ -272,8 +288,8 @@ no case of its own here: it is covered by the two "not built yet" load cases unt
 | The executor builds one list: the shipped listeners the options choose, then the caller's. So a shipped listener has handled an event before any of the caller's sees it | Design, Listeners | ListenersTest | `the shipped listeners are called before the caller's` |
 | Structured evidence says which element was chosen, as plain data; a flag that could not be measured is null | Design, Evidence | ListenersTest | `step evidence reaches a listener that asks for it` |
 | The step trace is built from events: one JSON line per step, with the chosen element | Design, The spike | ListenersTest | `the step trace has one line per step, with the chosen element` |
-| The spike ships no flow recording. Asking for one is the caller's mistake: an `InternalError` before the first step, with a manifest and `FlowFinished` | Spike call: the spike ships no flow recording and no device log capture, and asking for either is an `InternalError` before the first step | OptionsTest | `recordScreen is not built and ends the execution before the first step` |
-| The spike ships no device log capture. Asking for it ends the execution the same way | Spike call: the spike ships no flow recording and no device log capture, and asking for either is an `InternalError` before the first step | OptionsTest | `captureDeviceLogs is not built and ends the execution before the first step` |
+| The spike ships no flow recording. Asking for one is the caller's mistake: an `InternalError` before the first step, with a manifest and `FlowFinished` | Spike call, departing from Contract, execute: the contract says both executors support every option; the spike ships no flow recording and no device log capture, and asking for either is an `InternalError` before the first step | OptionsTest | `recordScreen is not built and ends the execution before the first step` |
+| The spike ships no device log capture. Asking for it ends the execution the same way | Spike call, departing from Contract, execute: the contract says both executors support every option; the spike ships no flow recording and no device log capture, and asking for either is an `InternalError` before the first step | OptionsTest | `captureDeviceLogs is not built and ends the execution before the first step` |
 | A proxy URI the engine cannot use (no port, an unsupported scheme, a path) is an `InternalError` before the first step | Design, Scope and scripts | OptionsTest | `an unusable script proxy ends the execution before the first step` |
 | A proxy URI with an `http` scheme, a host and a port is accepted | Design, Scope and scripts | OptionsTest | `a usable proxy is accepted` |
 | A proxy URI with an `https` scheme, a host and a port is accepted | Design, Scope and scripts | OptionsTest | `an https proxy is accepted` |
