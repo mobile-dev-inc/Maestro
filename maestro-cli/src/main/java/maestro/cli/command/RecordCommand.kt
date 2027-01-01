@@ -39,6 +39,7 @@ import maestro.cli.util.WorkspaceRoot
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InvalidFlowException
+import maestro.flowrunner.InvalidFlowsException
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro2.Maestro2FlowExecutor
 import maestro.orchestra.WorkspaceConfig
@@ -154,7 +155,8 @@ class RecordCommand : Callable<Int> {
         val flowInfo = try {
             executor.readFlow(flow)
         } catch (e: InvalidFlowException) {
-            throw CliError(FlowLoadErrors.message(e, flow.workspaceRoot))
+            val asSuiteError = InvalidFlowsException(mapOf(flow to e.diagnostics))
+            throw CliError(FlowLoadErrors.messageForOneFile(asSuiteError, flowPath, flow.workspaceRoot))
         }
         val workspaceConfig = try {
             configFile?.let { YamlCommandReader.readWorkspaceConfig(it.toPath().toAbsolutePath()) } ?: WorkspaceConfig()

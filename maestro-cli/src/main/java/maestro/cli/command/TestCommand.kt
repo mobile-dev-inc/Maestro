@@ -90,6 +90,7 @@ import java.time.LocalDate
 import java.util.concurrent.Callable
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.isRegularFile
 import kotlin.io.path.notExists
 
 @CommandLine.Command(
@@ -309,7 +310,8 @@ class TestCommand : Callable<Int> {
             throw CliError("Invalid screen size format. Please use the format {Width}x{Height}, e.g. 1920x1080.")
         }
 
-        val flows = Flows(executorFor(apiKey ?: ApiKey.getToken()))
+        val showsSuite = flowFiles.isSingleFile.not() || format != ReportFormat.NOOP
+        val flows = Flows(executorFor(aiApiKey(showsSuite)))
         val plan = plan(flows.executor)
 
         // Update TestDebugReporter with the resolved test output directory
@@ -318,6 +320,7 @@ class TestCommand : Callable<Int> {
 
         val flowCount = plan.suite.otherFlows.size
         val platform = parent?.platform ?: "unknown"
+        val deviceCount = connectedDeviceCount(plan.suite)
 
         val result = try {
             runOnDevice(debugOutputPath, plan, flows)
@@ -328,7 +331,7 @@ class TestCommand : Callable<Int> {
                     error = e.message ?: "Unknown error occurred during workspace execution",
                     flowCount = flowCount,
                     platform = platform,
-                    deviceCount = 1,
+                    deviceCount = deviceCount,
                 ))
             } else {
                 Analytics.trackEvent(TestRunFailedEvent(
@@ -343,6 +346,28 @@ class TestCommand : Callable<Int> {
         Analytics.flush()
 
         return result
+    }
+
+    /**
+     * The key the AI commands (`assertWithAI` and the others) call their service with: the one given with
+     * `--api-key`, or else the one a login left. Without a key an AI command fails, or warns when optional,
+     * and makes no request.
+     *
+     * @param showsSuite whether the run is shown one line a flow: several flows, or one with a report format.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun aiApiKey(showsSuite: Boolean): String? = apiKey ?: ApiKey.getToken()
+
+    /**
+     * How many devices the run could have used, for the event that says a run of several flows failed: the
+     * device that was asked for when it is connected, and otherwise every connected device.
+     */
+    private fun connectedDeviceCount(suite: FlowSuite): Int {
+        val connected = listConnectedDevices(includesWebFlow(suite)).map { it.instanceId }.toSet()
+        val requested = (if (allFlowsAreWebFlow(suite)) "chromium" else deviceId ?: parent?.deviceId)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        return if (requested in connected) 1 else connected.size
     }
 
     private fun failOnRemovedOptions() {
@@ -387,7 +412,8 @@ class TestCommand : Callable<Int> {
         } catch (e: ValidationError) {
             throw CliError(e.message)
         } catch (e: FlowSuiteLoadException) {
-            throw CliError(FlowLoadErrors.message(e, root))
+            val oneFile = paths.singleOrNull()?.takeIf { it.isRegularFile() }
+            throw CliError(oneFile?.let { FlowLoadErrors.messageForOneFile(e, it, root) } ?: FlowLoadErrors.message(e, root))
         }
     }
 

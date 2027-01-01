@@ -134,6 +134,53 @@ private fun printVersion() {
     println(props["version"])
 }
 
+/**
+ * The command line as `maestro` runs it: how a command is executed, what is printed when one throws and
+ * the exit code that gives. Tests run commands through it, so they see what a user sees.
+ */
+internal fun maestroCommandLine(): CommandLine {
+    val commandLine = CommandLine(App())
+        .setUsageHelpWidth(160)
+        .setCaseInsensitiveEnumValuesAllowed(true)
+        .setExecutionStrategy { parseResult ->
+            // Tracked here, once picocli has parsed the arguments, so the event names the
+            // subcommand rather than whatever came first (e.g. a global option like --device).
+            trackCommandRun(commandRunName(parseResult))
+            DisableAnsiMixin.executionStrategy(parseResult)
+        }
+        .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
+
+            // make errors red
+            println()
+            cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
+                .errors(CommandLine.Help.Ansi.Style.fg_red)
+                .build()
+
+            cmd.err.println(
+                cmd.colorScheme.errorText(ex.message.orEmpty())
+            )
+
+            if (
+                ex !is CliError && ex !is MaestroException.UnsupportedJavaVersion
+                && ex !is MaestroException.MissingAppleTeamId && ex !is MaestroException.IOSDeviceDriverSetupException
+            ) {
+                cmd.err.println("\nThe stack trace was:")
+                cmd.err.println(ex.stackTraceToString())
+            }
+
+            1
+        }
+
+    // Runs whose arguments don't parse are tracked too, under the command they got as far as.
+    val parseErrorHandler = commandLine.parameterExceptionHandler
+    commandLine.setParameterExceptionHandler { ex, exArgs ->
+        trackCommandRun(commandRunName(ex.commandLine))
+        parseErrorHandler.handleParseException(ex, exArgs)
+    }
+
+    return commandLine
+}
+
 fun main(args: Array<String>) {
     // Must run before any other init: analytics notices, dependency banners, and
     // kotlin-logging's first-load message will otherwise land on the MCP JSON-RPC
@@ -160,44 +207,7 @@ fun main(args: Array<String>) {
         Dependencies.install()
         Updates.fetchUpdatesAsync()
 
-        val commandLine = CommandLine(App())
-            .setUsageHelpWidth(160)
-            .setCaseInsensitiveEnumValuesAllowed(true)
-            .setExecutionStrategy { parseResult ->
-                // Tracked here, once picocli has parsed the arguments, so the event names the
-                // subcommand rather than whatever came first (e.g. a global option like --device).
-                trackCommandRun(commandRunName(parseResult))
-                DisableAnsiMixin.executionStrategy(parseResult)
-            }
-            .setExecutionExceptionHandler { ex, cmd, cmdParseResult ->
-
-                // make errors red
-                println()
-                cmd.colorScheme = CommandLine.Help.ColorScheme.Builder()
-                    .errors(CommandLine.Help.Ansi.Style.fg_red)
-                    .build()
-
-                cmd.err.println(
-                    cmd.colorScheme.errorText(ex.message.orEmpty())
-                )
-
-                if (
-                    ex !is CliError && ex !is MaestroException.UnsupportedJavaVersion
-                    && ex !is MaestroException.MissingAppleTeamId && ex !is MaestroException.IOSDeviceDriverSetupException
-                ) {
-                    cmd.err.println("\nThe stack trace was:")
-                    cmd.err.println(ex.stackTraceToString())
-                }
-
-                1
-            }
-
-        // Runs whose arguments don't parse are tracked too, under the command they got as far as.
-        val parseErrorHandler = commandLine.parameterExceptionHandler
-        commandLine.setParameterExceptionHandler { ex, exArgs ->
-            trackCommandRun(commandRunName(ex.commandLine))
-            parseErrorHandler.handleParseException(ex, exArgs)
-        }
+        val commandLine = maestroCommandLine()
 
         val generateCompletionCommand = commandLine.subcommands["generate-completion"]
         generateCompletionCommand?.commandSpec?.usageMessage()?.hidden(true)

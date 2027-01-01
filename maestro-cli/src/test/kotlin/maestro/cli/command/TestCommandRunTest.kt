@@ -8,8 +8,7 @@ import io.mockk.mockkObject
 import io.mockk.runs
 import io.mockk.unmockkObject
 import maestro.cli.PretendingFlowExecutor
-import maestro.cli.CliError
-import maestro.cli.DisableAnsiMixin
+import maestro.cli.maestroCommandLine
 import maestro.cli.report.TestDebugReporter
 import maestro.cli.session.MaestroSessionManager.MaestroSession
 import maestro.cli.util.CiUtils
@@ -36,6 +35,8 @@ import picocli.CommandLine
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -48,7 +49,15 @@ import kotlin.time.Duration.Companion.seconds
  */
 class TestCommandRunTest {
 
-    private class Outcome(val exitCode: Int, val output: String, val thrown: Exception?)
+    /**
+     * @property output what the run printed on standard output.
+     * @property errors what it printed on standard error: the message of what was thrown, and a stack trace
+     * when that was not an error meant for the user.
+     */
+    private class Outcome(val exitCode: Int, val output: String, val errors: String) {
+        /** The error as the user reads it. */
+        val error: String get() = errors.trim()
+    }
 
     @TempDir
     lateinit var temp: Path
@@ -106,9 +115,17 @@ class TestCommandRunTest {
         return Files.writeString(file, content)
     }
 
-    private fun maestroTest(vararg args: String, runner: FlowSuiteRunner? = null): Outcome {
-        val command = TestCommand()
-        command.executorFor = { executor }
+    /**
+     * Runs `maestro test` with the command line `maestro` itself builds, so a command that throws is printed
+     * and turned into an exit code by the same code a user's run goes through.
+     */
+    private fun maestroTest(vararg args: String, runner: FlowSuiteRunner? = null, onApiKey: (String?) -> Unit = {}): Outcome {
+        val commandLine = maestroCommandLine()
+        val command = commandLine.subcommands.getValue("test").getCommand<TestCommand>()
+        command.executorFor = { apiKey ->
+            onApiKey(apiKey)
+            executor
+        }
         command.listConnectedDevices = { connectedDevices }
         command.withSession = { deviceId, _, _, block ->
             sessionsOpenedOn += deviceId
@@ -116,21 +133,16 @@ class TestCommandRunTest {
         }
         runner?.let { command.runner = it }
 
-        var thrown: Exception? = null
         val printed = ByteArrayOutputStream()
+        val errors = StringWriter()
+        commandLine.setErr(PrintWriter(errors, true))
         System.setOut(PrintStream(printed))
         val exitCode = try {
-            CommandLine(command)
-                .setExecutionStrategy(DisableAnsiMixin::executionStrategy)
-                .setExecutionExceptionHandler { exception, _, _ ->
-                    thrown = exception
-                    1
-                }
-                .execute("--no-ansi", *args)
+            commandLine.execute("test", "--no-ansi", *args)
         } finally {
             System.setOut(originalOut)
         }
-        return Outcome(exitCode, printed.toString(), thrown)
+        return Outcome(exitCode, printed.toString(), errors.toString())
     }
 
     private fun executedFlows() = executor.executed.map { it.first.path.fileName.toString() }
@@ -341,8 +353,8 @@ class TestCommandRunTest {
 
         // Then
         assertThat(outcome.exitCode).isEqualTo(1)
-        assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
-        assertThat(outcome.thrown).hasMessageThat().isEqualTo("Could not find flows needed for execution in order: missing")
+        assertThat(outcome.errors).doesNotContain("The stack trace was:")
+        assertThat(outcome.error).isEqualTo("Could not find flows needed for execution in order: missing")
         assertThat(executor.executed).isEmpty()
         assertThat(sessionsOpenedOn).isEmpty()
     }
@@ -359,10 +371,10 @@ class TestCommandRunTest {
 
         // Then
         assertThat(outcome.exitCode).isEqualTo(1)
-        assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
-        assertThat(outcome.thrown).hasMessageThat().contains("2 flows do not load")
-        assertThat(outcome.thrown).hasMessageThat().contains("broken.yaml")
-        assertThat(outcome.thrown).hasMessageThat().contains("also_broken.yaml")
+        assertThat(outcome.errors).doesNotContain("The stack trace was:")
+        assertThat(outcome.error).contains("2 flows do not load")
+        assertThat(outcome.error).contains("broken.yaml")
+        assertThat(outcome.error).contains("also_broken.yaml")
         assertThat(executor.executed).isEmpty()
         assertThat(sessionsOpenedOn).isEmpty()
     }
@@ -379,12 +391,54 @@ class TestCommandRunTest {
 
         // Then
         assertThat(outcome.exitCode).isEqualTo(1)
-        assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
-        assertThat(outcome.thrown).hasMessageThat().contains("${workspace.resolve("flows/checkout.yaml")}:3:3")
-        assertThat(outcome.thrown).hasMessageThat().contains("../shared/login.yaml")
-        assertThat(outcome.thrown).hasMessageThat()
+        assertThat(outcome.errors).doesNotContain("The stack trace was:")
+        assertThat(outcome.error).contains("${workspace.resolve("flows/checkout.yaml")}:3:3")
+        assertThat(outcome.error).contains("../shared/login.yaml")
+        assertThat(outcome.error)
             .endsWith("The workspace root is ${workspace.resolve("flows")}. A flow can only refer to files inside it.")
         assertThat(executor.executed).isEmpty()
+    }
+
+    @Test
+    fun `one flow file that does not load prints the problem and its place on one line`() {
+        // Given
+        val broken = flow("broken.yaml", commands = "- launchApp\n- notACommand: x\n")
+
+        // When
+        val outcome = maestroTest(broken.toString())
+
+        // Then
+        assertThat(outcome.exitCode).isEqualTo(1)
+        assertThat(outcome.error).isEqualTo("Invalid Command: notACommand at $broken:4:14")
+        assertThat(executor.executed).isEmpty()
+        assertThat(sessionsOpenedOn).isEmpty()
+    }
+
+    @Test
+    fun `one flow file with a report format that does not load prints the same line`() {
+        // Given
+        val broken = flow("broken.yaml", commands = "- launchApp\n- notACommand: x\n")
+
+        // When
+        val outcome = maestroTest("--format", "junit", "--output", temp.resolve("report.xml").toString(), broken.toString())
+
+        // Then
+        assertThat(outcome.exitCode).isEqualTo(1)
+        assertThat(outcome.error).isEqualTo("Invalid Command: notACommand at $broken:4:14")
+    }
+
+    @Test
+    fun `the key given with --api-key is the one the executor is made with`() {
+        // Given
+        val login = flow("login.yaml").toString()
+        val keys = mutableListOf<String?>()
+
+        // When
+        maestroTest("--api-key", "key-from-the-command-line", login) { keys += it }
+        maestroTest("--api-key", "key-from-the-command-line", "--format", "junit", "--output", temp.resolve("r.xml").toString(), login) { keys += it }
+
+        // Then
+        assertThat(keys).containsExactly("key-from-the-command-line", "key-from-the-command-line")
     }
 
     @Test
@@ -396,12 +450,12 @@ class TestCommandRunTest {
         val noTags = maestroTest("--include-tags", "nope", workspace.toString())
         val empty = maestroTest(workspace.resolve("empty").toString())
 
-        assertThat(missing.thrown).isInstanceOf(CliError::class.java)
-        assertThat(missing.thrown).hasMessageThat().isEqualTo("Flow path does not exist: ${workspace.resolve("nothere.yaml")}")
-        assertThat(noTags.thrown).isInstanceOf(CliError::class.java)
-        assertThat(noTags.thrown).hasMessageThat().startsWith("Include / Exclude tags did not match any Flows:")
-        assertThat(empty.thrown).isInstanceOf(CliError::class.java)
-        assertThat(empty.thrown).hasMessageThat().startsWith("Flow directories do not contain any Flow files:")
+        assertThat(missing.errors).doesNotContain("The stack trace was:")
+        assertThat(missing.error).isEqualTo("Flow path does not exist: ${workspace.resolve("nothere.yaml")}")
+        assertThat(noTags.errors).doesNotContain("The stack trace was:")
+        assertThat(noTags.error).startsWith("Include / Exclude tags did not match any Flows:")
+        assertThat(empty.errors).doesNotContain("The stack trace was:")
+        assertThat(empty.error).startsWith("Flow directories do not contain any Flow files:")
         assertThat(executor.executed).isEmpty()
     }
 
@@ -438,8 +492,8 @@ class TestCommandRunTest {
             val outcome = maestroTest(*args, login)
 
             assertThat(outcome.exitCode).isEqualTo(1)
-            assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
-            assertThat(outcome.thrown).hasMessageThat().isEqualTo("The $name option was removed in this version of Maestro.")
+            assertThat(outcome.errors).doesNotContain("The stack trace was:")
+            assertThat(outcome.error).isEqualTo("The $name option was removed in this version of Maestro.")
         }
         assertThat(executor.executed).isEmpty()
         assertThat(sessionsOpenedOn).isEmpty()
@@ -465,10 +519,10 @@ class TestCommandRunTest {
 
         // Then
         assertThat(outcome.exitCode).isEqualTo(1)
-        assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
-        assertThat(outcome.thrown).hasMessageThat()
+        assertThat(outcome.errors).doesNotContain("The stack trace was:")
+        assertThat(outcome.error)
             .isEqualTo("--device takes one device ID. Running on several devices at once was removed in this version of Maestro.")
-        assertThat(outcome.thrown!!.message!!.lines()).hasSize(1)
+        assertThat(outcome.error.lines()).hasSize(1)
         assertThat(executor.executed).isEmpty()
     }
 
@@ -487,8 +541,8 @@ class TestCommandRunTest {
         assertThat(connected.exitCode).isEqualTo(0)
         assertThat(sessionsOpenedOn).containsExactly("emulator-5556")
         assertThat(executor.executed.single().second.env).containsEntry("MAESTRO_DEVICE_UDID", "emulator-5556")
-        assertThat(notConnected.thrown).isInstanceOf(CliError::class.java)
-        assertThat(notConnected.thrown).hasMessageThat().isEqualTo("Device emulator-9999 was requested, but it is not connected.")
+        assertThat(notConnected.errors).doesNotContain("The stack trace was:")
+        assertThat(notConnected.error).isEqualTo("Device emulator-9999 was requested, but it is not connected.")
     }
 
     @Test
@@ -502,7 +556,7 @@ class TestCommandRunTest {
 
         // Then
         assertThat(outcome.exitCode).isEqualTo(1)
-        assertThat(outcome.thrown).isInstanceOf(CliError::class.java)
+        assertThat(outcome.errors).doesNotContain("The stack trace was:")
         assertThat(executor.executed).isEmpty()
     }
 
