@@ -97,17 +97,28 @@ internal class Events(
      * Sends one event to each listener. An event a listener causes while it handles another, such as the
      * announcement of a file it wrote, waits until that other has reached every listener and is sent then,
      * before this returns to whoever sent the first.
+     *
+     * An `Error` a listener throws keeps none of them back: every event that is waiting is still sent, and the
+     * first `Error` is thrown on once none is left. Whatever ends the sending, the next event is sent as any other.
      */
     private suspend fun toEach(method: String, call: suspend (FlowListener) -> Unit) = withContext(NonCancellable) {
         waiting += Sending(method, call)
-        if (!sending) {
-            sending = true
-            while (waiting.isNotEmpty()) toEach(waiting.removeFirst())
+        if (sending) return@withContext
+        sending = true
+        var error: Error? = null
+        try {
+            while (waiting.isNotEmpty()) {
+                val thrown = toEach(waiting.removeFirst())
+                error = error ?: thrown
+            }
+        } finally {
             sending = false
         }
+        error?.let { throw it }
     }
 
-    private suspend fun toEach(event: Sending) {
+    /** Sends [event] to each listener, and gives the first `Error` one of them threw, if any. */
+    private suspend fun toEach(event: Sending): Error? {
         var error: Error? = null
         listeners.forEach { listener ->
             @Suppress("TooGenericExceptionCaught") // Whatever a listener throws is the listener's, and changes nothing.
@@ -119,7 +130,7 @@ internal class Events(
                 error = error ?: thrown
             }
         }
-        error?.let { throw it }
+        return error
     }
 
     /** One event on its way to the listeners: the listener method it is sent to, and the call that sends it. */
