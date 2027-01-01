@@ -58,8 +58,11 @@ private const val DEVICE_UDID = "MAESTRO_DEVICE_UDID"
 /**
  * Decides what one request executes. It reaches no device and creates nothing.
  *
- * - The workspace root is the nearest folder that holds `config.yaml`, starting at the flow's own folder. When
- *   none does, it is the flow's own folder.
+ * - The workspace root is the nearest folder that holds `config.yaml`, starting at the flow's own folder. The
+ *   walk up goes no further than the first folder that holds a `.git` entry, which is still looked at, and it
+ *   never looks at the user's home directory or at a folder above it: a `config.yaml` there is some other
+ *   program's, and would make everything under it readable by the flow. When no folder looked at holds
+ *   `config.yaml`, the root is the flow's own folder.
  * - The output directory is `maestro3/<the flow file's name, without its extension>` under the request's output
  *   root. The executor needs a folder of its own, so one that holds anything is refused.
  * - The env is what `-e` gave. When a device was named, `MAESTRO_DEVICE_UDID` is its id, whatever `-e` said.
@@ -84,11 +87,14 @@ internal fun planMaestro3(request: Maestro3Request): Maestro3Plan {
     }
     val udid = request.udid?.takeIf { it.isNotBlank() }
     val env = if (udid == null) request.env else request.env + (DEVICE_UDID to udid)
-    return Maestro3Plan.Run(FlowFile(flow, workspaceRootOf(flow)), FlowOptions(env = env, outputDir = outputDir), platform, udid)
+    return Maestro3Plan.Run(FlowFile(flow, workspaceRootOf(flow, request.home.toAbsolutePath().normalize())), FlowOptions(env = env, outputDir = outputDir), platform, udid)
 }
 
-private fun workspaceRootOf(flow: Path): Path =
-    generateSequence(flow.parent) { it.parent }.firstOrNull { Files.isRegularFile(it.resolve("config.yaml")) } ?: flow.parent
+private fun workspaceRootOf(flow: Path, home: Path): Path =
+    generateSequence(flow.parent) { folder -> folder.parent.takeUnless { Files.exists(folder.resolve(".git")) } }
+        .takeWhile { !home.startsWith(it) }
+        .firstOrNull { Files.isRegularFile(it.resolve("config.yaml")) }
+        ?: flow.parent
 
 /**
  * Executes the plan on the device it names, and gives the exit code: 0 when the flow passed, 1 otherwise.
