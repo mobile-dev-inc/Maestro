@@ -45,7 +45,11 @@ internal class LoadedFlow(val flow: Flow, val subflows: Map<Path, Flow>, val war
 /**
  * The flow file a `runFlow` names.
  *
- * @property path the checked real path, which is a key of [LoadedFlow.subflows].
+ * The loader makes one in two steps. Decode makes it with [written] only, and until link has found and checked
+ * the file, [path] is the flow file the `runFlow` is written in and not the file it names. Only a flow that
+ * link has been through is loaded, so nothing outside the loader sees that.
+ *
+ * @property path in a loaded flow, the checked real path, which is a key of [LoadedFlow.subflows].
  * @property written the path as the flow writes it.
  */
 internal data class SubflowRef(val path: Path, val written: String)
@@ -53,9 +57,12 @@ internal data class SubflowRef(val path: Path, val written: String)
 /**
  * The script file a `runScript` names, read at load.
  *
- * @property path the checked real path.
+ * As with a [SubflowRef], decode makes it with [written] only. Until link has found, checked and read the
+ * file, [path] is the flow file the `runScript` is written in and [source] is empty.
+ *
+ * @property path in a loaded flow, the checked real path.
  * @property written the path as the flow writes it.
- * @property source the file's text.
+ * @property source in a loaded flow, the file's text.
  * @property mentioningFile the script file, as what a path its code writes is resolved from.
  */
 internal data class ScriptFile(val path: Path, val written: String, val source: String, val mentioningFile: MentioningFile)
