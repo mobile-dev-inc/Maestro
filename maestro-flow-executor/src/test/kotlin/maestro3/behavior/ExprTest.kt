@@ -1,0 +1,220 @@
+package maestro.flowexecutor.maestro3.behavior
+
+import com.google.common.truth.Truth.assertThat
+import dev.mobile.devicecore.prototype.api.AppId
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
+import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.ScriptFailed
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.maestro3.behavior.Ended.Failed
+import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.InputTextStep
+import maestro.flowexecutor.maestro3.commands.LaunchAppStep
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
+import maestro.flowexecutor.maestro3.commands.TapAtPointStep
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.commands.point
+import org.junit.jupiter.api.Test
+
+/** What a `${...}` in a value gives its field: the typed value, or a failure that says which key. */
+class ExprTest {
+
+    @Test
+    fun `a timeout from a script reaches the step as a number`() {
+        val flow = """
+            appId: com.example
+            ---
+            - assertVisible:
+                text: Done
+                timeout: ${'$'}{3 * 3000}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(AssertVisibleStep(element(text = "Done", timeoutMs = 9000)))
+    }
+
+    @Test
+    fun `an unset variable gives nothing, and a number field says so`() {
+        val flow = """
+            appId: com.example
+            ---
+            - assertVisible:
+                text: Done
+                timeout: ${'$'}{T}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        val finished = execution.events.filterIsInstance<StepFinished>()
+        assertThat(finished).hasSize(1)
+        assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to VALUE_INVALID)
+        assertThat(finished.single().failure).isInstanceOf(FlowInvalid::class.java)
+        assertThat(finished.single().failure?.message).contains("`timeout` takes a number, and \${T} gave nothing")
+        assertThat(device.steps).isEmpty()
+    }
+
+    @Test
+    fun `an unset variable can be defaulted`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{NAME || "guest"}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(InputTextStep("guest"))
+    }
+
+    @Test
+    fun `a missing property types nothing`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{output.nmae}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("inputText")
+        assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to VALUE_INVALID)
+        assertThat(device.steps).isEmpty()
+    }
+
+    @Test
+    fun `a script that throws is a script failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{missing.name}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        val finished = execution.events.filterIsInstance<StepFinished>()
+        assertThat(finished).hasSize(1)
+        assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to SCRIPT_THREW)
+        assertThat(finished.single().failure).isInstanceOf(ScriptFailed::class.java)
+        assertThat(device.steps).isEmpty()
+    }
+
+    @Test
+    fun `an evaluation failure starts the step as written and finishes it at once`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{missing.name}
+        """
+
+        val execution = execute(flow, FakeDevice())
+
+        val started = execution.events.filterIsInstance<StepStarted>()
+        assertThat(started).hasSize(1)
+        assertThat(started.single().description).isEqualTo("inputText \${missing.name}")
+        val next = execution.events.getOrNull(execution.events.indexOf(started.single()) + 1)
+        assertThat(next).isInstanceOf(StepFinished::class.java)
+        next as StepFinished
+        assertThat(next.stepId).isEqualTo(started.single().stepId)
+        assertThat(next.failure).isNotNull()
+    }
+
+    @Test
+    fun `a step's description has its values filled in`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: "user ${'$'}{N}"
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, env = mapOf("N" to "7"))
+
+        assertThat(execution.steps).containsExactly(StepSummary("""inputText "user 7"""", Passed))
+        assertThat(device.steps).containsExactly(InputTextStep("user 7"))
+    }
+
+    @Test
+    fun `a number is accepted where text is wanted`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{1 + 1}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(InputTextStep("2"))
+    }
+
+    @Test
+    fun `text that is a number is accepted where a number is wanted`() {
+        val flow = """
+            appId: com.example
+            ---
+            - assertVisible:
+                text: Done
+                timeout: ${'$'}{T}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, env = mapOf("T" to "9000"))
+
+        assertThat(device.steps).containsExactly(AssertVisibleStep(element(text = "Done", timeoutMs = 9000)))
+    }
+
+    @Test
+    fun `a point from a script`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                point: ${'$'}{["50%", "25%"]}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(TapAtPointStep(point(50.0, 25.0)))
+    }
+
+    @Test
+    fun `a selector key from a script`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                id: ${'$'}{ID}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, env = mapOf("ID" to "row"))
+
+        assertThat(device.steps).containsExactly(TapOnStep(element(id = "row")))
+    }
+
+    @Test
+    fun `FlowStarted carries the evaluated app id`() {
+        val flow = """
+            appId: ${'$'}{APP}
+            ---
+            - launchApp
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, env = mapOf("APP" to "com.x"))
+
+        assertThat(execution.events.filterIsInstance<FlowStarted>().map { it.appId }).containsExactly("com.x")
+        assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.x")))
+    }
+}
