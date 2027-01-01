@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.ScriptFailed
 import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -51,8 +52,12 @@ internal sealed interface FormField {
     /** A field that is text. */
     class Text(val value: String) : FormField
 
-    /** A field that is a file: the name to send it under, and what it holds. */
-    class Upload(val fileName: String, val bytes: ByteArray) : FormField
+    /**
+     * A field that is a file: the name to send it under, and what it holds.
+     *
+     * @property mediaType the content type to send it with. Null, or text that is not a media type, sends none.
+     */
+    class Upload(val fileName: String, val mediaType: String?, val bytes: ByteArray) : FormField
 }
 
 /**
@@ -129,7 +134,7 @@ internal class ScriptHttp(proxy: URI?) {
         form.forEach { (name, field) ->
             when (field) {
                 is FormField.Text -> body.addFormDataPart(name, field.value)
-                is FormField.Upload -> body.addFormDataPart(name, field.fileName, field.bytes.toRequestBody())
+                is FormField.Upload -> body.addFormDataPart(name, field.fileName, field.bytes.toRequestBody(field.mediaType?.toMediaTypeOrNull()))
             }
         }
         return body.build()

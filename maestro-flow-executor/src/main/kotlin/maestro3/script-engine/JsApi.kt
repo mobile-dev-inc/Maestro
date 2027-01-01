@@ -20,7 +20,8 @@ internal class ScriptApiFailure(val failure: ScriptFailed) : RuntimeException(fa
  * for `request` the `method`. It gives an object with `status`, `ok`, `body` and `headers`.
  *
  * A field of `multipartForm` is text, or a file to upload written `{filePath: "data.txt"}`. This does not open
- * the file: it sends what [readFile] gives for the path as the script writes it.
+ * the file: it sends what [readFile] gives for the path as the script writes it. A file can say what it is,
+ * `{filePath: "data.csv", mediaType: "text/csv"}`.
  *
  * @param readFile the bytes of a file to upload, or null when the script may not have it.
  */
@@ -65,7 +66,7 @@ internal class JsApi(private val http: ScriptHttp, private val readFile: (refere
         val bytes = readFile(path) ?: throw ScriptApiFailure(
             ScriptFailed(Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED, "`$path` cannot be uploaded: it is not a file in the workspace"),
         )
-        return FormField.Upload(fileName = path.substringAfterLast('/'), bytes)
+        return FormField.Upload(fileName = path.substringAfterLast('/'), mediaType = field.text("mediaType"), bytes)
     }
 
     /** The member [name] of these options, or null when there are no options or it is not set. */
