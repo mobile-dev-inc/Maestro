@@ -429,7 +429,7 @@ internal class GraalScripts(
          * a list: a script can write `output = {...}`, as in 2.x. When it is anything else, or gone, `output` is
          * the object made here. The copied text is read from the `maestro` made here, whatever the script made of
          * the global. `keep` throws when `output` is not written as an object: as something else, or as nothing,
-         * which has no first character to read.
+         * and says the same for both.
          */
         val SET_UP: Source = Source.newBuilder(
             JS,
@@ -459,7 +459,7 @@ internal class GraalScripts(
                     keep() {
                         const left = world.output
                         const text = stringify(typeof left === "object" && left !== null && !isList(left) ? left : output)
-                        if (text[0] !== "{") throw new TypeError("it is not written as an object")
+                        if (text === undefined || text[0] !== "{") throw new TypeError("it is not written as an object")
                         const copied = maestro.copiedText
                         return [text, typeof copied === "string" ? copied : null]
                     },
