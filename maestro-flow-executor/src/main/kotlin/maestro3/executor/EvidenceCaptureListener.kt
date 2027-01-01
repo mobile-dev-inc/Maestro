@@ -19,7 +19,7 @@ import maestro.utils.artifacts.ArtifactKind
 
 /**
  * The shipped listener that keeps what was on screen when a step went wrong: a screenshot and a hierarchy for
- * a step that failed, each a file of that step. When the device could not give them, nothing is kept, and the
+ * a step that failed or ended with a warning, each a file of that step. When the device could not give them, nothing is kept, and the
  * step's outcome is what it was either way.
  *
  * Nothing is captured for a step the caller cancelled, and nothing is asked of a device that is gone.
@@ -41,7 +41,8 @@ internal class EvidenceCaptureListener(
     override suspend fun onStepFinished(event: StepFinished) {
         val wentWrong = when (val outcome = event.outcome) {
             is StepOutcome.Failed -> onScreen(outcome.failure)
-            is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> false
+            is StepOutcome.Warned -> onScreen(outcome.failure)
+            is StepOutcome.Passed, is StepOutcome.Skipped -> false
         }
         if (wentWrong) withTimeoutOrNull(capMs) { capture() }?.let { keep(it, event.stepId, "step-${threeDigits(event.stepId)}") }
     }
