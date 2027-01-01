@@ -8,6 +8,7 @@ import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
@@ -46,6 +47,13 @@ internal class EvidenceCaptureListener(
     /** The steps that are open and never touch the device. */
     private val offTheDevice = mutableSetOf<Int>()
 
+    /** Whether the flow started. One that did not left no screen to keep at the end. */
+    private var flowStarted = false
+
+    override suspend fun onFlowStarted(event: FlowStarted) {
+        flowStarted = true
+    }
+
     override suspend fun onStepStarted(event: StepStarted) {
         if (event.name == RUN_SCRIPT) offTheDevice += event.stepId
         if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, event.stepId, "${stepName(event.stepId)}-before") }
@@ -62,12 +70,14 @@ internal class EvidenceCaptureListener(
     }
 
     /**
-     * Keeps a screenshot of the screen as the flow left it, when the caller asked for one of every step. Whoever
+     * Keeps a screenshot of the screen as the flow left it, when the caller asked for one of every step and the
+     * flow started: a flow that did not load, or had no app, asked nothing of the device and is asked nothing
+     * here. Whoever
      * ends the execution calls it, once, before the manifest is written: no event comes between the last step
      * and `FlowFinished`, which is too late for a file.
      */
     suspend fun captureAtTheEnd() {
-        if (everyStep) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
+        if (everyStep && flowStarted) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
     }
 
     /** What is on screen now, or null when the device was still being asked at the cap. */
