@@ -301,6 +301,51 @@ class ScriptValuesTest {
         assertThat(twice).isEqualTo(returned(ScriptValue.ListOf(listOf(one, one))))
     }
 
+    /**
+     * A list of any length costs a script nothing to make, and reading one item by item costs the engine its
+     * memory. In turn: the longest list JavaScript has, one item past the limit, and two lists that pass it
+     * together. A list of exactly the limit is read.
+     */
+    @Test
+    fun `a list of more items than the engine reads fails the script`() = inAnEngine { scripts ->
+        val tooLong = listOf(
+            "new Array(2 ** 32 - 1)",
+            "new Array($MOST_ITEMS + 1)",
+            "[new Array($MOST_ITEMS / 2), new Array($MOST_ITEMS / 2)]",
+        )
+
+        val atTheLimit = scripts.evaluate("new Array($MOST_ITEMS)", scope())
+        val outcomes = tooLong.associateWith { runCatching { scripts.evaluate(it, scope()) } }
+
+        assertThat(atTheLimit).isEqualTo(returned(ScriptValue.ListOf(List(MOST_ITEMS) { ScriptValue.Undefined })))
+        outcomes.forEach { (script, outcome) ->
+            assertWithMessage(script).that(outcome.exceptionOrNull()).isNull()
+            assertWithMessage(script).that(outcome.getOrNull()).isInstanceOf(ScriptOutcome.Threw::class.java)
+            val failure = (outcome.getOrNull() as ScriptOutcome.Threw).failure
+            assertWithMessage(script).that(failure.code).isEqualTo(SCRIPT_THREW)
+            assertWithMessage(script).that(failure.message).contains("list")
+        }
+    }
+
+    /** Reading a list inside a list goes one level down for each. A list nested exactly to the limit is read. */
+    @Test
+    fun `lists nested deeper than the engine reads fail the script`() = inAnEngine { scripts ->
+        val nested = "(() => { let list = []; for (let level = 1; level < %d; level++) list = [list]; return list })()"
+
+        val atTheLimit = scripts.evaluate(nested.format(DEEPEST_LIST), scope())
+        val tooDeep = runCatching { scripts.evaluate(nested.format(DEEPEST_LIST + 1), scope()) }
+        val farTooDeep = runCatching { scripts.evaluate(nested.format(FAR_TOO_DEEP), scope()) }
+
+        assertThat(atTheLimit).isInstanceOf(ScriptOutcome.Returned::class.java)
+        listOf(tooDeep, farTooDeep).forEach { outcome ->
+            assertThat(outcome.exceptionOrNull()).isNull()
+            assertThat(outcome.getOrNull()).isInstanceOf(ScriptOutcome.Threw::class.java)
+            val failure = (outcome.getOrNull() as ScriptOutcome.Threw).failure
+            assertThat(failure.code).isEqualTo(SCRIPT_THREW)
+            assertThat(failure.message).contains("list")
+        }
+    }
+
     /** `null` and `undefined` are two values, a whole BigInt is a number, and a list is read item by item. */
     @Test
     fun `a script's value is read by its own kind`() = inAnEngine { scripts ->
@@ -394,6 +439,15 @@ class ScriptValuesTest {
     private companion object {
         const val THIRTY = 30.0
         const val ONE_AND_A_HALF = 1.5
+
+        /** The most items the engine reads of a script's value, in all its lists together. */
+        const val MOST_ITEMS = 100_000
+
+        /** How many lists deep the engine reads: a list in a list is two. */
+        const val DEEPEST_LIST = 100
+
+        /** A depth that overflows the stack of an engine that reads a level with a call and has no limit. */
+        const val FAR_TOO_DEEP = 50_000
 
         /** A global the global object does not list among its members. */
         const val NOT_LISTED = "Object.defineProperty(globalThis, 'sticky', {value: 'x', enumerable: false, configurable: true})"
