@@ -34,7 +34,7 @@ import maestro.utils.artifacts.ArtifactKind
  * null when [capture] would, and when the device could not take one.
  * @param artifacts where the files go.
  * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
- * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
+ * with `captureFullArtifacts`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
  * own files and this one.
  * @param commandsThatNeverTouchTheDevice the names of the commands whose step never touches the device. Which
  * commands those are is a fact about commands, so the listener is told and keeps no command's name itself.

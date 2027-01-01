@@ -8,33 +8,14 @@ import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
-import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.OPTION_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_PROXY_UNUSABLE
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import org.junit.jupiter.api.Test
 import java.net.URI
 
-/** The options the spike does not build, and the proxy for a script's HTTP requests. */
+/** The proxy for a script's HTTP requests, and what an option that cannot be used ends with. */
 class OptionsTest {
-
-    @Test
-    fun `recordScreen is not built and ends the execution before the first step`() {
-        val device = FakeDevice()
-
-        val execution = execute(FLOW, device, options = { it.copy(recordScreen = true) })
-
-        assertEndedBeforeTheFirstStep(execution, device, OPTION_NOT_BUILT)
-    }
-
-    @Test
-    fun `captureDeviceLogs is not built and ends the execution before the first step`() {
-        val device = FakeDevice()
-
-        val execution = execute(FLOW, device, options = { it.copy(captureDeviceLogs = true) })
-
-        assertEndedBeforeTheFirstStep(execution, device, OPTION_NOT_BUILT)
-    }
 
     /**
      * In turn: a scheme the engine does not speak, no port, a path, and a user and password. The last is not on
@@ -98,10 +79,8 @@ class OptionsTest {
         assertThat(execution.manifest).isNotNull()
     }
 
-    /** The three options that end an execution, each as one change to the options. */
+    /** The options that end an execution, each as one change to the options. */
     private val refused: List<(FlowOptions) -> FlowOptions> = listOf(
-        { it.copy(recordScreen = true) },
-        { it.copy(captureDeviceLogs = true) },
         { it.copy(scriptHttpProxy = URI("http://proxy")) },
     )
 
@@ -132,17 +111,6 @@ class OptionsTest {
             assertThat(execution.failure).isInstanceOf(InternalError::class.java)
             assertThat(execution.verdict).isEqualTo(Verdict.Errored)
         }
-    }
-
-    @Test
-    fun `the failure of an option that is not built names the option`() {
-        val recording = execute(FLOW, options = { it.copy(recordScreen = true) })
-        val deviceLogs = execute(FLOW, options = { it.copy(captureDeviceLogs = true) })
-
-        assertThat(recording.failure?.message).contains("recordScreen")
-        assertThat(recording.failure?.message).doesNotContain("captureDeviceLogs")
-        assertThat(deviceLogs.failure?.message).contains("captureDeviceLogs")
-        assertThat(deviceLogs.failure?.message).doesNotContain("recordScreen")
     }
 
     @Test

@@ -151,7 +151,7 @@ internal class FlowExecution(
             capture,
             screenshot,
             ports.artifacts,
-            options.screenshotEveryStep,
+            options.captureFullArtifacts,
             COMMANDS_THAT_NEVER_TOUCH_THE_DEVICE,
         )
         events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
@@ -219,17 +219,12 @@ internal class FlowExecution(
         refusedOption()?.let { Failures(ofFlow = it) } ?: loadedAndExecuted(ports, caps, job)
 
     /**
-     * What is wrong with the options the caller gave, or null when the flow can be executed with them: an option
-     * that is not built, or a proxy for script HTTP that cannot be used. It is the caller's mistake and not the
-     * flow's, so it is asked before the flow is loaded: nothing of the flow is read, no `FlowStarted` is sent
-     * and nothing is asked of the device.
+     * What is wrong with the options the caller gave, or null when the flow can be executed with them: a proxy
+     * for script HTTP that cannot be used. It is the caller's mistake and not the flow's, so it is asked before
+     * the flow is loaded: nothing of the flow is read, no `FlowStarted` is sent and nothing is asked of the device.
      */
-    private fun refusedOption(): InternalError? = when {
-        options.recordScreen -> optionNotBuilt("recordScreen")
-        options.captureDeviceLogs -> optionNotBuilt("captureDeviceLogs")
-        else -> proxyProblem(options.scriptHttpProxy)?.let { problem ->
-            InternalError(Maestro3FailureCodes.SCRIPT_PROXY_UNUSABLE, "The option `scriptHttpProxy` cannot be used: $problem")
-        }
+    private fun refusedOption(): InternalError? = proxyProblem(options.scriptHttpProxy)?.let { problem ->
+        InternalError(Maestro3FailureCodes.SCRIPT_PROXY_UNUSABLE, "The option `scriptHttpProxy` cannot be used: $problem")
     }
 
     /**
@@ -304,10 +299,6 @@ internal class FlowExecution(
     /** The variables the executor sets: the flow file's name, without its extension. */
     private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
 }
-
-/** The failure of an execution whose caller set [option], which Maestro 3 has not built. */
-private fun optionNotBuilt(option: String): InternalError =
-    InternalError(Maestro3FailureCodes.OPTION_NOT_BUILT, "The option `$option` is not built yet in Maestro 3")
 
 /**
  * The log's line for a flow that does not load: how many problems there are, and where each is with its code,

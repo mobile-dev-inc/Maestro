@@ -349,7 +349,7 @@ class ListenersTest {
      * it reads no hierarchy that nothing would keep.
      */
     @Test
-    fun `screenshotEveryStep captures before every step and at the end`() {
+    fun `captureFullArtifacts captures before every step and at the end`() {
         val flow = """
             appId: com.example
             ---
@@ -358,7 +358,7 @@ class ListenersTest {
         """
         val device = FakeDevice()
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, device, options = { it.copy(captureFullArtifacts = true) })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
         assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
@@ -389,7 +389,7 @@ class ListenersTest {
             TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
         )
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, device, options = { it.copy(captureFullArtifacts = true) })
 
         val heard = execution.events.mapNotNull { event ->
             when (event) {
@@ -405,7 +405,7 @@ class ListenersTest {
 
     /** The option adds to what a failed step gets and takes nothing away: the step has both screenshots. */
     @Test
-    fun `with screenshotEveryStep a failed step has its screenshot from before and the one of its failure`() {
+    fun `with captureFullArtifacts a failed step has its screenshot from before and the one of its failure`() {
         val flow = """
             appId: com.example
             ---
@@ -415,7 +415,7 @@ class ListenersTest {
             TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
         )
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, device, options = { it.copy(captureFullArtifacts = true) })
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
         assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
@@ -431,14 +431,14 @@ class ListenersTest {
 
     /** The log is complete when it is written, so the screenshot at the end is written, and announced, before it. */
     @Test
-    fun `with screenshotEveryStep the screenshot at the end is announced before the Maestro log`() {
+    fun `with captureFullArtifacts the screenshot at the end is announced before the Maestro log`() {
         val flow = """
             appId: com.example
             ---
             - tapOn: A
         """
 
-        val execution = execute(flow, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, options = { it.copy(captureFullArtifacts = true) })
 
         assertThat(execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath })
             .containsExactly("screenshots/step-000-before.png", "screenshots/final.png", "logs/maestro.log").inOrder()
@@ -446,7 +446,7 @@ class ListenersTest {
 
     /** The cancel lands between two steps, so no step ends as cancelled: only the execution knows. */
     @Test
-    fun `with screenshotEveryStep a cancelled flow gets no screenshot at the end`() {
+    fun `with captureFullArtifacts a cancelled flow gets no screenshot at the end`() {
         val flow = """
             appId: com.example
             ---
@@ -455,7 +455,7 @@ class ListenersTest {
         """
         val device = FakeDevice()
 
-        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val everyStep = { options: FlowOptions -> options.copy(captureFullArtifacts = true) }
         val execution = execute(flow, device, options = everyStep, cancelAt = { it is StepFinished })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
@@ -487,7 +487,7 @@ class ListenersTest {
             ScreenCapture(PNG_1X1, "{}")
         }
 
-        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val everyStep = { options: FlowOptions -> options.copy(captureFullArtifacts = true) }
         val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
         val execution = execute(flow, device, options = everyStep, caps = caps, cancel = cancel)
 
@@ -561,7 +561,7 @@ class ListenersTest {
             awaitCancellation()
         }
 
-        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val everyStep = { options: FlowOptions -> options.copy(captureFullArtifacts = true) }
         val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
         val execution = execute(flow, device, options = everyStep, caps = caps, cancel = cancel)
 
@@ -622,7 +622,7 @@ class ListenersTest {
             ScreenCapture(PNG_1X1, "{}")
         }
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancel = cancel)
+        val execution = execute(flow, device, options = { it.copy(captureFullArtifacts = true) }, cancel = cancel)
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(device.captures).isEqualTo(2)
@@ -648,7 +648,7 @@ class ListenersTest {
             - tapOn: A
         """
         val reading = ReadingTheLog()
-        val everyStep = { options: FlowOptions -> reading.options(options).copy(screenshotEveryStep = true) }
+        val everyStep = { options: FlowOptions -> reading.options(options).copy(captureFullArtifacts = true) }
 
         val refusing = { ports: ExecutionPorts -> ports.copy(artifacts = RefusingTheFinalScreenshot(ports.artifacts)) }
         val execution = execute(flow, options = everyStep, listeners = listOf(reading), ports = refusing)
@@ -680,7 +680,7 @@ class ListenersTest {
             ScreenCapture(PNG_1X1, "{}")
         }
         val reading = ReadingTheLog()
-        val everyStep = { options: FlowOptions -> reading.options(options).copy(screenshotEveryStep = true) }
+        val everyStep = { options: FlowOptions -> reading.options(options).copy(captureFullArtifacts = true) }
 
         val execution = execute(flow, device, options = everyStep, listeners = listOf(reading))
 
@@ -697,7 +697,7 @@ class ListenersTest {
     }
 
     @Test
-    fun `with screenshotEveryStep a flow that does not start asks nothing of the device`() {
+    fun `with captureFullArtifacts a flow that does not start asks nothing of the device`() {
         val notLoading = """
             appId: com.example
             ---
@@ -705,7 +705,7 @@ class ListenersTest {
         """
         val device = FakeDevice()
 
-        val execution = execute(notLoading, device, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(notLoading, device, options = { it.copy(captureFullArtifacts = true) })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
         assertThat(execution.events.filterIsInstance<FlowStarted>()).isEmpty()
@@ -730,7 +730,7 @@ class ListenersTest {
             TapOnStep(element(text = "B")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
         )
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
+        val execution = execute(flow, device, options = { it.copy(captureFullArtifacts = true) })
 
         assertThat(execution.steps).containsExactly(
             StepSummary("""tapOn "A"""", Failed, DEVICE_UNAVAILABLE),

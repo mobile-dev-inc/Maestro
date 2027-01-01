@@ -98,6 +98,10 @@ class Maestro3Harness : ConformanceHarness<Device> {
             - explode
             """,
         )
+        ConformanceScenario.CarriesOnAfterAFailure,
+        ConformanceScenario.RetryPassesAtSecondAttempt,
+        ConformanceScenario.FailsInsideACommand,
+        -> throw NotImplementedError("The flow of $scenario is not written yet")
     }
 
     private fun single(commands: String) = ScenarioFlow(files = mapOf(MAIN to flowOf(commands)), main = MAIN)
