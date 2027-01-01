@@ -21,6 +21,7 @@ import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -32,6 +33,7 @@ import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.executor.ExecutionPorts
@@ -40,6 +42,7 @@ import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.ArtifactWrite
 import maestro.flowexecutor.maestro3.interpreter.Bounds
 import maestro.flowexecutor.maestro3.interpreter.Caps
+import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
 import maestro.flowexecutor.maestro3.interpreter.Point
 import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
@@ -50,7 +53,9 @@ import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -829,6 +834,35 @@ class ListenersTest {
         assertThat(cancelled).contains(CANCELLED)
     }
 
+    /**
+     * The clock is a port, and the log asks it for the time of every line. Here it throws once, the first time it
+     * is asked after the script engine is closed, which is for the log's last line: no step is open there, so
+     * the throw is the execution's failure, as any other there is, and the execution ends as every one does.
+     */
+    @Test
+    fun `a clock that throws for the Maestro log's last line is the execution's failure, and the manifest and FlowFinished still come`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val broken = AtomicBoolean(false)
+        val clock = Clock { if (broken.compareAndSet(true, false)) error("the clock is broken") else Instant.now() }
+
+        val breaking = { ports: ExecutionPorts -> ports.copy(scripts = BreakingOnClose(ports.scripts, broken), clock = clock) }
+        val execution = execute(flow, ports = breaking)
+
+        assertThat(execution.returned).isNotNull()
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.outputFiles).containsAtLeast("logs/maestro.log", "manifest.json")
+        assertThat(execution.manifest?.entries?.map { it.relativePath }).contains("logs/maestro.log")
+        assertThat(execution.events.last()).isEqualTo(execution.events.filterIsInstance<FlowFinished>().single())
+        assertThat(broken.get()).isFalse()
+    }
+
     /** "Always" is most use when the flow went wrong: the log is there after a failure and after a cancel. */
     @Test
     fun `the Maestro log is written after a failure and after a cancel`() {
@@ -1373,6 +1407,14 @@ class ListenersTest {
     private class RefusingTheFinalScreenshot(private val real: ArtifactSink) : ArtifactSink by real {
         override suspend fun write(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String, bytes: ByteArray): ArtifactWrite =
             if (name == "final") throw IOException("no space left on device") else real.write(stepId, kind, format, name, bytes)
+    }
+
+    /** The script engine it is given, which sets [broken] once it is closed: the flow and its hooks have ended by then. */
+    private class BreakingOnClose(private val real: Scripts, private val broken: AtomicBoolean) : Scripts by real {
+        override fun close() {
+            real.close()
+            broken.set(true)
+        }
     }
 
     private companion object {
