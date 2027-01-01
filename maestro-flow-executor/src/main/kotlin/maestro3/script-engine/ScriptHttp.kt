@@ -2,6 +2,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.ScriptFailed
+import okhttp3.Call
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -70,7 +71,11 @@ internal class ScriptHttpResponse(val status: Int, val ok: Boolean, val body: St
  */
 internal class ScriptHttp(proxy: URI?) {
 
-    private val client: OkHttpClient by lazy {
+    /** The request that has been sent and whose response is not all here yet. A script sends one at a time. */
+    @Volatile
+    private var waiting: Call? = null
+
+    private val client = lazy {
         OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .readTimeout(TIMEOUT)
@@ -89,8 +94,10 @@ internal class ScriptHttp(proxy: URI?) {
         val body = request.form?.let(::multipart) ?: request.body?.toRequestBody()
         val call = Request.Builder().url(request.url).method(request.method, body)
         request.headers.forEach { (name, value) -> call.addHeader(name, value) }
+        val sent = client.value.newCall(call.build())
+        waiting = sent
         try {
-            return client.newCall(call.build()).execute().use { response ->
+            return sent.execute().use { response ->
                 ScriptHttpResponse(
                     status = response.code,
                     ok = response.isSuccessful,
@@ -101,7 +108,20 @@ internal class ScriptHttp(proxy: URI?) {
         } catch (noResponse: IOException) {
             val message = "${request.method} ${request.url} got no response: ${noResponse.message}"
             throw ScriptApiFailure(ScriptFailed(FailureCodes.SCRIPT_HTTP_UNREACHABLE, message))
+        } finally {
+            waiting = null
         }
+    }
+
+    /** Ends the request that is waiting for its response or reading it. It fails as one that got no response. */
+    fun cancel() {
+        waiting?.cancel()
+    }
+
+    /** Ends the request that is waiting, and lets go of the connections that were kept open. */
+    fun close() {
+        cancel()
+        if (client.isInitialized()) client.value.connectionPool.evictAll()
     }
 
     private fun multipart(form: Map<String, FormField>): MultipartBody {

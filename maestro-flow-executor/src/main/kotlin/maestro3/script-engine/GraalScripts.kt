@@ -18,6 +18,7 @@ import org.graalvm.polyglot.io.IOAccess
 import org.graalvm.polyglot.proxy.ProxyExecutable
 import java.io.ByteArrayOutputStream
 import java.net.URI
+import java.time.Duration
 
 /**
  * The script port over GraalJS, sandboxed: a script reaches nothing of the host but the API it is given.
@@ -41,8 +42,9 @@ internal class GraalScripts(
 
     /** What `console.log` printed during the call that is executing. */
     private val printed = ByteArrayOutputStream()
-    private val http = lazy { ScriptHttp(proxy) }
+    private val http = ScriptHttp(proxy)
     private val started = lazy { start() }
+    private val calls = Calls()
 
     override fun syntaxError(source: String): String? = try {
         started.value.context.parse(JS, source)
@@ -55,28 +57,83 @@ internal class GraalScripts(
 
     override fun run(script: String, scope: ScriptScope): ScriptOutcome = call(script, scope)
 
-    override fun stop() = Unit
-
-    override fun close() {
-        if (started.isInitialized()) started.value.context.close(true)
+    /**
+     * It returns when the script has ended. A stop that comes after a call has begun and before the engine is
+     * executing its script is kept for that call, which ends as soon as it gets there. A stop when no call has
+     * begun does nothing.
+     */
+    override fun stop() = synchronized(calls) {
+        if (!calls.executing) return
+        calls.stopAsked = true
+        http.cancel()
+        // A script the engine has not entered yet is not waited for: the call sees that a stop was asked for.
+        if (started.isInitialized()) started.value.context.interrupt(Duration.ZERO)
     }
 
-    private fun call(source: String, scope: ScriptScope): ScriptOutcome {
-        val js = started.value
-        val globals = js.context.getBindings(JS)
-        printed.reset()
-        return try {
-            // A variable with the name of something the engine gives would take that thing away, so it is left out.
-            scope.env.filterKeys { it !in js.given }.forEach { (name, value) -> globals.putMember(name, value) }
-            globals.putMember("http", JsApi(http.value) { reference -> readFile(scope, reference) })
-            ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
-        } catch (thrown: PolyglotException) {
-            ScriptOutcome.Threw(failureOf(thrown), console())
-        } finally {
-            // The call's variables and any global the script made: no variable is there for the next call.
-            globals.memberKeys.filter { it !in js.given }.forEach { globals.removeMember(it) }
+    /** A script that is still executing is ended. */
+    override fun close() {
+        http.close()
+        synchronized(calls) {
+            if (started.isInitialized()) started.value.context.close(true)
         }
     }
+
+    /**
+     * A stop holds the lock of [calls] until the script has ended. So what is done holding it, before the script
+     * and after, is never what a stop interrupts, and the only thing a stop can reach is the script.
+     */
+    private fun call(source: String, scope: ScriptScope): ScriptOutcome {
+        synchronized(calls) {
+            calls.executing = true
+            calls.stopAsked = false
+        }
+        val js = started.value
+        synchronized(calls) {
+            printed.reset()
+            js.give(scope)
+        }
+        var gave: Value? = null
+        var threw: PolyglotException? = null
+        // Entered before the look at whether a stop was asked for: from here on a stop reaches the script.
+        js.context.enter()
+        try {
+            if (!calls.stopAsked) gave = js.evaluate.execute(source)
+        } catch (thrown: PolyglotException) {
+            threw = thrown
+        } finally {
+            js.context.leave()
+        }
+        return synchronized(calls) {
+            calls.executing = false
+            // Nothing is left to take back from an engine that was closed under the script.
+            if (threw?.isCancelled == true) return failed(FailureCodes.SCRIPT_THREW, "the script engine was closed")
+            try {
+                when {
+                    calls.stopAsked || threw?.isInterrupted == true -> failed(FailureCodes.SCRIPT_THREW, "the script was stopped")
+                    threw != null -> ScriptOutcome.Threw(failureOf(threw), console())
+                    else -> ScriptOutcome.Returned(js.scriptValue(checkNotNull(gave)), console())
+                }
+            } finally {
+                js.takeBack()
+            }
+        }
+    }
+
+    /** Puts in what a script has for one call: the scope's variables, and `http`, which reads files for that scope. */
+    private fun Started.give(scope: ScriptScope) {
+        val globals = context.getBindings(JS)
+        // A variable with the name of something the engine gives would take that thing away, so it is left out.
+        scope.env.filterKeys { it !in given }.forEach { (name, value) -> globals.putMember(name, value) }
+        globals.putMember("http", JsApi(http) { reference -> readFile(scope, reference) })
+    }
+
+    /** Takes out the call's variables and any global the script made: no variable is there for the next call. */
+    private fun Started.takeBack() {
+        val globals = context.getBindings(JS)
+        globals.memberKeys.filter { it !in given }.forEach { globals.removeMember(it) }
+    }
+
+    private fun failed(code: String, message: String) = ScriptOutcome.Threw(ScriptFailed(code, message), console())
 
     /** The failure a part of the API threw, or the one any thrown script gets. */
     private fun failureOf(thrown: PolyglotException): ScriptFailed {
@@ -84,7 +141,10 @@ internal class GraalScripts(
         return fromApi?.failure ?: ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw")
     }
 
-    private fun console(): List<String> = printed.toString(Charsets.UTF_8).removeSuffix("\n").lines().filter { it.isNotEmpty() }
+    private fun console(): List<String> {
+        val text = printed.toString(Charsets.UTF_8).removeSuffix("\n")
+        return if (text.isEmpty()) emptyList() else text.lines()
+    }
 
     /**
      * Starts GraalJS with nothing of the host allowed: no file or socket, no Java class, no thread, process or
@@ -126,6 +186,12 @@ internal class GraalScripts(
     }
 
     /**
+     * Whether a call is executing and whether it was asked to stop. A stop comes from another thread: both are
+     * written holding this object's lock, and [stopAsked] is also read without it, by the call that is executing.
+     */
+    private class Calls(var executing: Boolean = false, @Volatile var stopAsked: Boolean = false)
+
+    /**
      * A JavaScript engine that has started.
      *
      * @property evaluate the function that evaluates a script's text.
@@ -139,9 +205,14 @@ internal class GraalScripts(
             value.isBoolean -> ScriptValue.Bool(value.asBoolean())
             value.isNumber && value.fitsInDouble() -> ScriptValue.Number(value.asDouble())
             value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
-            value.hasArrayElements() -> ScriptValue.ListOf(List(value.arraySize.toInt()) { scriptValue(value.getArrayElement(it.toLong())) })
+            value.hasArrayElements() -> ScriptValue.ListOf(items(value))
             value.canExecute() -> ScriptValue.Other("a function")
             else -> ScriptValue.Other("an object")
+        }
+
+        private fun items(list: Value): List<ScriptValue> {
+            val count = list.arraySize.toInt()
+            return List(count) { index -> scriptValue(list.getArrayElement(index.toLong())) }
         }
     }
 
@@ -158,16 +229,16 @@ internal class GraalScripts(
          */
         val SET_UP = """
             (function (notBuilt, platform) {
-            for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
-                                "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
-                delete globalThis[name]
-            }
-            Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
-            globalThis.output = {}
-            globalThis.json = (text) => JSON.parse(text)
-            globalThis.maestro = { platform: platform, copiedText: null }
-            globalThis.faker = new Proxy({}, { get() { notBuilt("faker") } })
-            globalThis.relativePoint = () => notBuilt("relativePoint")
+                for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
+                                    "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
+                    delete globalThis[name]
+                }
+                Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
+                globalThis.output = {}
+                globalThis.json = (text) => JSON.parse(text)
+                globalThis.maestro = { platform: platform, copiedText: null }
+                globalThis.faker = new Proxy({}, { get() { notBuilt("faker") } })
+                globalThis.relativePoint = () => notBuilt("relativePoint")
             })
         """.trimIndent()
 

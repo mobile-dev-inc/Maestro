@@ -47,9 +47,9 @@ internal class JsApi(private val http: ScriptHttp, private val readFile: (refere
     fun request(url: String, options: Value? = null): ProxyObject = send(options.text("method") ?: "GET", url, options)
 
     private fun send(method: String, url: String, options: Value?): ProxyObject {
-        val headers = options.member("headers")?.let { given -> given.memberKeys.associateWith { given.getMember(it).asText() } }
-        val form = options.member("multipartForm")?.let { given -> given.memberKeys.associateWith { formField(given.getMember(it)) } }
-        val response = http.send(ScriptHttpRequest(method, url, headers.orEmpty(), body = options.text("body"), form))
+        val headers = options.member("headers")?.members { it.asText() }.orEmpty()
+        val form = options.member("multipartForm")?.members { formField(it) }
+        val response = http.send(ScriptHttpRequest(method, url, headers, body = options.text("body"), form))
         return ProxyObject.fromMap(
             mapOf(
                 "status" to response.status,
@@ -69,7 +69,11 @@ internal class JsApi(private val http: ScriptHttp, private val readFile: (refere
     }
 
     /** The member [name] of these options, or null when there are no options or it is not set. */
-    private fun Value?.member(name: String): Value? = this?.takeIf { it.hasMembers() }?.getMember(name)?.takeUnless { it.isNull }
+    private fun Value?.member(name: String): Value? =
+        this?.takeIf { it.hasMembers() }?.getMember(name)?.takeUnless { it.isNull }
+
+    /** The members of this object by name, each read with [read]. */
+    private fun <T> Value.members(read: (Value) -> T): Map<String, T> = memberKeys.associateWith { read(getMember(it)) }
 
     /** This value as text. Inside a call from a script, a string's `toString` gives the name of its class. */
     private fun Value.asText(): String = if (isString) asString() else toString()
