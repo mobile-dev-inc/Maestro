@@ -1,0 +1,94 @@
+package maestro.flowexecutor.maestro3.interpreter
+
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import maestro.flowexecutor.contract.ArtifactWritten
+import maestro.flowexecutor.contract.FlowExecutionResult
+import maestro.flowexecutor.contract.FlowFinished
+import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.utils.artifacts.ArtifactKind
+
+/**
+ * The one way anything reaches a listener. Every event of an execution is sent from here, to each listener in
+ * the order given, and each call is awaited before the next is made.
+ *
+ * A listener decides nothing: what one throws is written to the log and the event goes on to the next listener.
+ * An event that has started to be sent reaches every listener, also when the execution is cancelled meanwhile.
+ *
+ * @param flowId the id every event carries.
+ * @param clock the time each event is stamped with.
+ * @param log takes one line for the execution's log.
+ */
+internal class Events(
+    val flowId: String,
+    private val listeners: List<FlowListener>,
+    private val clock: Clock,
+    private val log: (String) -> Unit,
+) {
+
+    suspend fun flowStarted(name: String, tags: List<String>, appId: String?) {
+        val event = FlowStarted(flowId, name, tags, appId, clock.now())
+        toEach("onFlowStarted") { it.onFlowStarted(event) }
+    }
+
+    /** @param command the command this step is an occurrence of: the event carries its name, file and first line. */
+    suspend fun stepStarted(stepId: Int, parentStepId: Int?, commandId: String, command: FlowCommand, description: String) {
+        val event = StepStarted(
+            flowId = flowId,
+            stepId = stepId,
+            parentStepId = parentStepId,
+            commandId = commandId,
+            name = command.name,
+            description = description,
+            file = command.at.file,
+            startLine = command.at.startLine,
+            startedAt = clock.now(),
+        )
+        toEach("onStepStarted") { it.onStepStarted(event) }
+    }
+
+    /**
+     * A listener that takes evidence is given the step's, when there is any, just before its own `StepFinished`.
+     *
+     * @param console what the step's scripts printed, a line each.
+     */
+    suspend fun stepFinished(stepId: Int, outcome: StepOutcome, evidence: StepEvidence?, console: List<String>) {
+        val failure = when (outcome) {
+            is StepOutcome.Failed -> outcome.failure
+            is StepOutcome.Warned -> outcome.failure
+            is StepOutcome.Passed, is StepOutcome.Skipped -> null
+        }
+        val event = StepFinished(flowId, stepId, outcome, failure, console, clock.now())
+        toEach("onStepFinished") { listener ->
+            if (evidence != null && listener is StepEvidenceListener) listener.onStepEvidence(flowId, stepId, evidence)
+            listener.onStepFinished(event)
+        }
+    }
+
+    /** @param stepId the step the file belongs to, or null when it belongs to the whole flow. */
+    suspend fun artifactWritten(stepId: Int?, kind: ArtifactKind, relativePath: String) {
+        val event = ArtifactWritten(flowId, stepId, kind, relativePath)
+        toEach("onArtifactWritten") { it.onArtifactWritten(event) }
+    }
+
+    suspend fun flowFinished(result: FlowExecutionResult) {
+        val event = FlowFinished(flowId, result, clock.now())
+        toEach("onFlowFinished") { it.onFlowFinished(event) }
+    }
+
+    private suspend fun toEach(method: String, call: suspend (FlowListener) -> Unit) = withContext(NonCancellable) {
+        listeners.forEach { listener ->
+            @Suppress("TooGenericExceptionCaught") // Whatever a listener throws is the listener's, and changes nothing.
+            try {
+                call(listener)
+            } catch (thrown: Exception) {
+                log("A listener threw from $method, which changes nothing: $thrown")
+            }
+        }
+    }
+}

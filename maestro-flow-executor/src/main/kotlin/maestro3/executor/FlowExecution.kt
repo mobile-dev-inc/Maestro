@@ -3,38 +3,43 @@ package maestro.flowexecutor.maestro3.executor
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
+import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
-import maestro.flowexecutor.contract.InternalError
-import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.contract.id
+import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 import maestro.flowexecutor.maestro3.commands.Scripts
+import maestro.flowexecutor.maestro3.commands.withoutExtension
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.Caps
 import maestro.flowexecutor.maestro3.interpreter.Clock
+import maestro.flowexecutor.maestro3.interpreter.Events
+import maestro.flowexecutor.maestro3.interpreter.Interpreter
 import maestro.flowexecutor.maestro3.interpreter.StepDevice
+import maestro.flowexecutor.maestro3.interpreter.verdictOf
+import maestro.flowexecutor.maestro3.loader.LoadResult
+import maestro.flowexecutor.maestro3.loader.Loader
 import maestro.flowexecutor.maestro3.loader.WorkspaceFiles
 import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
-import maestro.utils.artifacts.ArtifactManifest
 
 /** The interpreter's four interfaces, for one execution. */
 internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts, val clock: Clock, val artifacts: ArtifactSink)
 
 /**
- * One execution of one flow on one device: it loads the flow, executes it through the interpreter, and always
- * ends with a result, a manifest and `FlowFinished`.
+ * One execution of one flow on one device: it loads the flow, executes it through the interpreter, and ends
+ * with a result, a manifest and `FlowFinished`.
  *
  * Its ports are built once, as [ports], the first time they are asked for. Building them opens no file,
- * starts no script engine and cannot throw: whatever can fail happens inside [execute], which turns it into a
- * result. There is one clock, the one in the ports [execute] is given: it stamps every event, and the
- * interpreter reads it.
+ * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
+ * one in the ports [execute] is given: it stamps every event and every line of the log.
  *
- * Not built yet: [execute] sends no event and ends `Errored` with "not built".
+ * Not built yet: the scripts in the flow are not checked when it loads, a throw where no step is open comes out
+ * of [execute], and a cancel is not reported.
  *
  * @param listeners the caller's listeners, in the order given.
  * @param clock the clock [ports] holds.
  * @param device the device the flow is executed on.
  */
-@Suppress("UnusedPrivateProperty") // Not built yet. The constructor is the class's final one.
 internal class FlowExecution(
     private val flowFile: FlowFile,
     private val options: FlowOptions,
@@ -42,6 +47,13 @@ internal class FlowExecution(
     clock: Clock,
     device: StepDevice,
 ) {
+    /** The clock of the ports [execute] was given. Until then it is the one this execution was made with. */
+    private var clock: Clock = clock
+
+    private val log = ExecutionLog { this.clock.now() }
+
+    /** The one way to the listeners, for the interpreter and for the artifact writer. */
+    private val events: Events by lazy { Events(flowFile.id, listeners, { this.clock.now() }, log::line) }
 
     /**
      * The ports of this execution: the device, the script engine, reading a script's uploads through the
@@ -55,16 +67,36 @@ internal class FlowExecution(
                 workspaceFiles.readBytes(scope.mentioningFile, reference)
             },
             clock = clock,
-            // Not built yet: a file is announced to nobody.
-            artifacts = ArtifactWriter(options.outputDir) { _, _, _ -> },
+            artifacts = ArtifactWriter(options.outputDir) { stepId, kind, relativePath ->
+                events.artifactWritten(stepId, kind, relativePath)
+            },
         )
     }
 
     /**
-     * Executes the flow through [ports]. It returns the result and throws only to pass on its caller's cancel,
-     * after `FlowFinished`.
+     * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
+     * with every problem found.
      */
-    @Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
-    suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult =
-        FlowExecutionResult(Verdict.Errored, InternalError(FailureCodes.INTERNAL_ERROR, "not built"), ArtifactManifest())
+    @Suppress("UnusedParameter") // Not built yet: nothing is capped until teardown is built.
+    suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
+        clock = ports.clock
+        return when (val loaded = Loader(ScriptSyntax { null }).load(flowFile)) {
+            is LoadResult.Loaded ->
+                Interpreter(ports.device, ports.artifacts, events).execute(loaded.flow, options, baseEnv())
+            is LoadResult.Invalid -> {
+                val failure = FlowInvalid(
+                    code = FailureCodes.FLOW_INVALID,
+                    message = "The flow does not load",
+                    detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
+                    diagnostics = loaded.diagnostics,
+                )
+                val result = FlowExecutionResult(verdictOf(failure), failure, ports.artifacts.finish())
+                events.flowFinished(result)
+                result
+            }
+        }
+    }
+
+    /** The variables the executor sets: the flow file's name, without its extension. */
+    private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
 }
