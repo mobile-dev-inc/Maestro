@@ -144,6 +144,19 @@ class ScriptValuesTest {
         assertThat(twice).isEqualTo(returned(ScriptValue.ListOf(listOf(one, one))))
     }
 
+    /** Reading a list's item can execute the script's own code: here the item is a getter, and it throws. */
+    @Test
+    fun `a list whose item throws when it is read fails the script`() = inAnEngine { scripts ->
+        val script = """var list = []; Object.defineProperty(list, 0, {get() { throw new Error("no item") }}); list"""
+
+        val outcome = scripts.evaluate(script, scope())
+
+        assertThat(outcome).isInstanceOf(ScriptOutcome.Threw::class.java)
+        val failure = (outcome as ScriptOutcome.Threw).failure
+        assertThat(failure.code).isEqualTo(SCRIPT_THREW)
+        assertThat(failure.message).contains("no item")
+    }
+
     @Test
     fun `faker says it is not built`() = inAnEngine { scripts ->
         val outcome = scripts.evaluate("faker.name().firstName()", scope())
