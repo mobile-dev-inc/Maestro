@@ -1,0 +1,217 @@
+package maestro.flowexecutor.maestro3.behavior
+
+import com.google.common.truth.Truth.assertThat
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.behavior.Ended.Failed
+import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.InputTextStep
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
+import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicInteger
+
+/** `repeat`: how many passes its body gets, when the loop ends, and what its step reports. */
+class RepeatTest {
+
+    @Test
+    fun `repeat times executes the body that many times, one step per pass`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 3
+                commands:
+                  - tapOn: Next
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat 3 times", Passed),
+            StepSummary("""tapOn "Next"""", Passed),
+            StepSummary("""tapOn "Next"""", Passed),
+            StepSummary("""tapOn "Next"""", Passed),
+        ).inOrder()
+        val started = execution.events.filterIsInstance<StepStarted>()
+        val repeat = started.first()
+        assertThat(repeat.commandId).isEqualTo("/commands/0")
+        assertThat(started.drop(1).map { it.commandId }).containsExactly(
+            "/commands/0/subcommands/0",
+            "/commands/0/subcommands/0",
+            "/commands/0/subcommands/0",
+        )
+        assertThat(started.drop(1).map { it.parentStepId }).containsExactly(repeat.stepId, repeat.stepId, repeat.stepId)
+        assertThat(device.steps).containsExactly(
+            TapOnStep(element(text = "Next")),
+            TapOnStep(element(text = "Next")),
+            TapOnStep(element(text = "Next")),
+        )
+    }
+
+    @Test
+    fun `repeat while stops when the condition turns false`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+        """
+        val look = AssertVisibleStep(element(text = "More", timeoutMs = 0, stable = false))
+        val tap = TapOnStep(element(text = "More"))
+        val looks = AtomicInteger()
+        val device = FakeDevice { step ->
+            if (step == look && looks.incrementAndGet() > 2) {
+                StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+            } else {
+                StepOutcome.Passed
+            }
+        }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat while", Passed),
+            StepSummary("""tapOn "More"""", Passed),
+            StepSummary("""tapOn "More"""", Passed),
+        ).inOrder()
+        assertThat(device.steps).containsExactly(look, tap, look, tap, look).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    @Test
+    fun `times and while together end the loop at whichever comes first`() {
+        val conditionEndsIt = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 5
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+        """
+        val countEndsIt = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 1
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+        """
+        val look = AssertVisibleStep(element(text = "More", timeoutMs = 0, stable = false))
+        val tap = TapOnStep(element(text = "More"))
+
+        // A device on which the look passes twice, then finds nothing.
+        fun moreShownTwice(): FakeDevice {
+            val looks = AtomicInteger()
+            return FakeDevice { step ->
+                if (step == look && looks.incrementAndGet() > 2) {
+                    StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+                } else {
+                    StepOutcome.Passed
+                }
+            }
+        }
+        val firstDevice = moreShownTwice()
+        val secondDevice = moreShownTwice()
+
+        val endedByCondition = execute(conditionEndsIt, firstDevice)
+        val endedByCount = execute(countEndsIt, secondDevice)
+
+        assertThat(firstDevice.steps.filter { it == tap }).hasSize(2)
+        val namesEndedByCondition = endedByCondition.events.filterIsInstance<StepStarted>().map { it.name }
+        assertThat(namesEndedByCondition).containsExactly("repeat", "tapOn", "tapOn").inOrder()
+        assertThat(endedByCondition.steps.map { it.outcome }).containsExactly(Passed, Passed, Passed)
+        assertThat(secondDevice.steps.filter { it == tap }).hasSize(1)
+        val namesEndedByCount = endedByCount.events.filterIsInstance<StepStarted>().map { it.name }
+        assertThat(namesEndedByCount).containsExactly("repeat", "tapOn").inOrder()
+        assertThat(endedByCount.steps.map { it.outcome }).containsExactly(Passed, Passed)
+    }
+
+    @Test
+    fun `a failure inside repeat fails the repeat step and stops`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 3
+                commands:
+                  - tapOn: Next
+        """
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "Next")) to StepOutcome.Failed(notFound))
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat 3 times", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "Next"""", Failed, ELEMENT_NOT_FOUND),
+        ).inOrder()
+        assertThat(execution.events.filterIsInstance<StepFinished>().map { it.failure }).containsExactly(notFound, notFound)
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "Next")))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `times is evaluated once on entry`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: start.js
+            - repeat:
+                times: ${'$'}{output.n}
+                commands:
+                  - runScript: inc.js
+            - inputText: ${'$'}{output.n}
+        """
+        val files = mapOf(
+            "start.js" to "output.n = 2",
+            "inc.js" to "output.n = output.n + 5",
+        )
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, files)
+
+        // Two passes, though the body had made `output.n` 7 by the end of the first.
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.commandId }).containsExactly(
+            "/commands/0",
+            "/commands/1",
+            "/commands/1/subcommands/0",
+            "/commands/1/subcommands/0",
+            "/commands/2",
+        ).inOrder()
+        assertThat(device.steps).containsExactly(InputTextStep("12"))
+    }
+
+    @Test
+    fun `repeat zero times passes and executes nothing`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 0
+                commands:
+                  - tapOn: Next
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("repeat")
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Passed)
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+}
