@@ -13,6 +13,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepEvidenceListener
  * gives `execute`.
  *
  * A line has the step's id as `stepIndex`, `backendId`, the command's name as `command.type`, and a `verdict`.
+ * A step that ended with a failure has it as `error`: its code as `type`, and its message.
  *
  * @param sink where the lines go. The caller opens it and closes it.
  */
@@ -36,6 +37,7 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
         line.put("backendId", BACKEND_ID)
         line.putObject("command").put("type", commandOf.remove(event.stepId))
         line.put("verdict", if (event.failure == null) "PASS" else "FAIL")
+        event.failure?.let { line.putObject("error").put("type", it.code).put("message", it.message) }
         sink.append(json.writeValueAsString(line)).append('\n')
     }
 
