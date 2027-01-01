@@ -33,7 +33,6 @@ import java.net.URI
  * @param readFile the bytes of a file a script uploads, by what the script was given and the path as the
  * script writes it, or null when the script may not have it. The engine opens no file and resolves no path.
  */
-@Suppress("UnusedPrivateProperty", "UnusedParameter") // Not built yet. The signatures are the final ones.
 internal class GraalScripts(
     proxy: URI?,
     private val platform: DevicePlatform?,
@@ -64,7 +63,7 @@ internal class GraalScripts(
         return try {
             // A variable with the name of something the engine gives would take that thing away, so it is left out.
             scope.env.filterKeys { it !in js.given }.forEach { (name, value) -> globals.putMember(name, value) }
-            globals.putMember("http", JsApi(http.value))
+            globals.putMember("http", JsApi(http.value) { reference -> readFile(scope, reference) })
             ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
         } catch (thrown: PolyglotException) {
             ScriptOutcome.Threw(failureOf(thrown), console())

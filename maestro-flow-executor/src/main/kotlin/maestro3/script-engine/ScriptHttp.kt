@@ -2,6 +2,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.ScriptFailed
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -25,8 +26,24 @@ internal fun proxyProblem(proxy: URI?): String? = null
  * One HTTP request of a script.
  *
  * @property body the text to send, or null for none.
+ * @property form the fields of a multipart form by name, to send in place of [body], or null for no form.
  */
-internal class ScriptHttpRequest(val method: String, val url: String, val headers: Map<String, String>, val body: String?)
+internal class ScriptHttpRequest(
+    val method: String,
+    val url: String,
+    val headers: Map<String, String>,
+    val body: String?,
+    val form: Map<String, FormField>?,
+)
+
+/** One field of a multipart form. */
+internal sealed interface FormField {
+    /** A field that is text. */
+    class Text(val value: String) : FormField
+
+    /** A field that is a file: the name to send it under, and what it holds. */
+    class Upload(val fileName: String, val bytes: ByteArray) : FormField
+}
 
 /**
  * The response to a script's HTTP request.
@@ -60,7 +77,8 @@ internal class ScriptHttp(proxy: URI?) {
      * @throws ScriptApiFailure when no response came.
      */
     fun send(request: ScriptHttpRequest): ScriptHttpResponse {
-        val call = Request.Builder().url(request.url).method(request.method, request.body?.toRequestBody())
+        val body = request.form?.let(::multipart) ?: request.body?.toRequestBody()
+        val call = Request.Builder().url(request.url).method(request.method, body)
         request.headers.forEach { (name, value) -> call.addHeader(name, value) }
         try {
             return client.newCall(call.build()).execute().use { response ->
@@ -75,6 +93,17 @@ internal class ScriptHttp(proxy: URI?) {
             val message = "${request.method} ${request.url} got no response: ${noResponse.message}"
             throw ScriptApiFailure(ScriptFailed(FailureCodes.SCRIPT_HTTP_UNREACHABLE, message))
         }
+    }
+
+    private fun multipart(form: Map<String, FormField>): MultipartBody {
+        val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+        form.forEach { (name, field) ->
+            when (field) {
+                is FormField.Text -> body.addFormDataPart(name, field.value)
+                is FormField.Upload -> body.addFormDataPart(name, field.fileName, field.bytes.toRequestBody())
+            }
+        }
+        return body.build()
     }
 
     private companion object {

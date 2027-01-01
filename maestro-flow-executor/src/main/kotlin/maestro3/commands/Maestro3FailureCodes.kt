@@ -35,6 +35,9 @@ internal object Maestro3FailureCodes {
     /** `ScriptFailed`: a script used a part of the 2.x JavaScript API that is not built yet. */
     const val SCRIPT_API_NOT_BUILT = "script_api_not_built"
 
+    /** `ScriptFailed`: a script asked to upload a file it may not have, such as one outside the workspace. */
+    const val SCRIPT_UPLOAD_REFUSED = "script_upload_refused"
+
     /** `DeviceUnavailable`: the connection to the device failed. */
     const val DEVICE_TRANSPORT_FAILED = "device_transport_failed"
 

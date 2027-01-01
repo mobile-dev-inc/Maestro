@@ -1,6 +1,7 @@
 package maestro.flowexecutor.maestro3.scriptengine
 
 import maestro.flowexecutor.contract.ScriptFailed
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import org.graalvm.polyglot.HostAccess
 import org.graalvm.polyglot.Value
 import org.graalvm.polyglot.proxy.ProxyObject
@@ -15,10 +16,15 @@ internal class ScriptApiFailure(val failure: ScriptFailed) : RuntimeException(fa
  * The `http` object a script is given. A script can call the methods marked [HostAccess.Export] and nothing
  * else of it.
  *
- * Each method takes an address and, optionally, an object of options: `headers`, `body`, and for `request`
- * the `method`. It gives an object with `status`, `ok`, `body` and `headers`.
+ * Each method takes an address and, optionally, an object of options: `headers`, `body`, `multipartForm`, and
+ * for `request` the `method`. It gives an object with `status`, `ok`, `body` and `headers`.
+ *
+ * A field of `multipartForm` is text, or a file to upload written `{filePath: "data.txt"}`. This does not open
+ * the file: it sends what [readFile] gives for the path as the script writes it.
+ *
+ * @param readFile the bytes of a file to upload, or null when the script may not have it.
  */
-internal class JsApi(private val http: ScriptHttp) {
+internal class JsApi(private val http: ScriptHttp, private val readFile: (reference: String) -> ByteArray?) {
 
     @HostAccess.Export
     @JvmOverloads
@@ -42,7 +48,8 @@ internal class JsApi(private val http: ScriptHttp) {
 
     private fun send(method: String, url: String, options: Value?): ProxyObject {
         val headers = options.member("headers")?.let { given -> given.memberKeys.associateWith { given.getMember(it).asText() } }
-        val response = http.send(ScriptHttpRequest(method, url, headers.orEmpty(), body = options.text("body")))
+        val form = options.member("multipartForm")?.let { given -> given.memberKeys.associateWith { formField(given.getMember(it)) } }
+        val response = http.send(ScriptHttpRequest(method, url, headers.orEmpty(), body = options.text("body"), form))
         return ProxyObject.fromMap(
             mapOf(
                 "status" to response.status,
@@ -51,6 +58,14 @@ internal class JsApi(private val http: ScriptHttp) {
                 "headers" to ProxyObject.fromMap(response.headers),
             ),
         )
+    }
+
+    private fun formField(field: Value): FormField {
+        val path = field.member("filePath")?.asText() ?: return FormField.Text(field.asText())
+        val bytes = readFile(path) ?: throw ScriptApiFailure(
+            ScriptFailed(Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED, "`$path` cannot be uploaded: it is not a file in the workspace"),
+        )
+        return FormField.Upload(fileName = path.substringAfterLast('/'), bytes)
     }
 
     /** The member [name] of these options, or null when there are no options or it is not set. */
