@@ -14,6 +14,10 @@ import org.junit.jupiter.api.assertThrows
 /**
  * What a selector's keys, an element's wait and a point's percentages are in device-core's own types. Every
  * expected value is written with device-core's constructors, never with the functions under test.
+ *
+ * The order of the parts of an `AnyOf` or an `All` carries no meaning: device-core ranks nothing by it. It is
+ * fixed here only because two lists are equal when their order is, and the fake device finds a step's answer
+ * by equality.
  */
 class ElementsTest {
 
@@ -52,6 +56,24 @@ class ElementsTest {
                 listOf(
                     Selector.Text("Save", Match.PATTERN, ignoreCase = true, source = TextSource.TEXT),
                     Selector.Text("Save changes", Match.PATTERN, ignoreCase = true, source = TextSource.LABEL),
+                    Selector.Id("save", Match.PATTERN, ignoreCase = true),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `text beside another key is the three sources, together with that key`() {
+        assertThat(selector(text = "Save", id = "save")).isEqualTo(
+            Selector.All(
+                listOf(
+                    Selector.AnyOf(
+                        listOf(
+                            Selector.Text("Save", Match.PATTERN, ignoreCase = true, source = TextSource.TEXT),
+                            Selector.Text("Save", Match.PATTERN, ignoreCase = true, source = TextSource.LABEL),
+                            Selector.Text("Save", Match.PATTERN, ignoreCase = true, source = TextSource.PLACEHOLDER),
+                        ),
+                    ),
                     Selector.Id("save", Match.PATTERN, ignoreCase = true),
                 ),
             ),
