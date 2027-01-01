@@ -48,7 +48,7 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `retry` and `runScript` each fail as "not built".
+ * Not built yet: `retry` executes its commands once and no more, and `runScript` fails as "not built".
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -158,7 +158,13 @@ internal class StepExecutor(
                     repeat(command, commandId, repeat.times, scope, stepId)
                 }
             }
-            is RetryCommand, is RunScriptCommand ->
+            is RetryCommand -> {
+                val evaluate = { evaluator.retry(command, scope) }
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { false }) { stepId, _ ->
+                    Ended(executeList(command.commands, { CommandIds.subcommand(commandId, it) }, scope, stepId))
+                }
+            }
+            is RunScriptCommand ->
                 reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }, { false }) { _, _ ->
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }

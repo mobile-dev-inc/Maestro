@@ -65,6 +65,15 @@ internal class EvaluatedRunFlow(
 internal class EvaluatedRepeat(val times: Int?, val description: String, val optional: Boolean)
 
 /**
+ * One occurrence of a `retry`, with every value evaluated.
+ *
+ * @property maxRetries how many more attempts there may be after the first.
+ * @property description the command described with its values filled in.
+ * @property optional whether a failed expectation this occurrence ends with becomes a warning.
+ */
+internal class EvaluatedRetry(val maxRetries: Int, val description: String, val optional: Boolean)
+
+/**
  * Turns the fields of a command, as written, into values. It is the only code that reads an [Expr]. It knows
  * nothing of the device, of control flow or of files.
  *
@@ -105,6 +114,14 @@ internal class Evaluator(private val scripts: Scripts) {
         val times = command.times?.let { written -> values.of(written, "times") { return it } }
         val optional = values.common(command) { return it }
         return Evaluated.Ok(EvaluatedRepeat(times, describe(command, values), optional), values.printed)
+    }
+
+    /** The values of one occurrence of [command] in [scope]. */
+    fun retry(command: RetryCommand, scope: Scope): Evaluated<EvaluatedRetry> {
+        val values = Values(scope)
+        val maxRetries = values.of(command.maxRetries, "maxRetries") { return it }
+        val optional = values.common(command) { return it }
+        return Evaluated.Ok(EvaluatedRetry(maxRetries, describe(command, values), optional), values.printed)
     }
 
     /** [condition] with its values as they are in [scope] now. */
