@@ -23,6 +23,9 @@ import kotlin.streams.toList
  * from the contract's suite. A class is found among the compiled test classes, so a new one is read without
  * being listed anywhere.
  *
+ * A class with a test in it that is inside another class, a `@Nested` one for instance, fails both cases: a
+ * row could not name it, and skipping it would leave its tests out of the catalogue without a word.
+ *
  * A row names a class by its simple name and a case by the function's name. A row whose case starts with
  * `generated:` stands for the cases a `@TestFactory` of its class makes: the words after the row's last
  * `<placeholder>` are how each of those cases' names ends. So `<command>.<key> accepts ${...}` covers
@@ -129,7 +132,7 @@ class CatalogueTest {
         val compiled = Paths.get(CatalogueTest::class.java.protectionDomain.codeSource.location.toURI())
         val names = Files.walk(compiled.resolve(PACKAGE_FOLDER)).use { paths ->
             paths.map { compiled.relativize(it).invariantSeparatorsPathString }
-                .filter { it.endsWith(CLASS_FILE) && '$' !in it }
+                .filter { it.endsWith(CLASS_FILE) }
                 .map { it.removeSuffix(CLASS_FILE).replace('/', '.') }
                 .toList()
         }
@@ -138,6 +141,11 @@ class CatalogueTest {
         val found = candidates.filter { type ->
             testMethods(type, Test::class.java).isNotEmpty() || testMethods(type, TestFactory::class.java).isNotEmpty()
         }
+        val nested = found.filter { it.enclosingClass != null }.map { it.name }
+        assertWithMessage(
+            "The test classes inside another class. A row names a class by its simple name, so a test has to be in " +
+                "a class of its own, at the top of a file",
+        ).that(nested).isEmpty()
         val sameName = found.groupBy { it.simpleName }.filterValues { it.size > 1 }.keys
         assertWithMessage("The test classes that share a simple name. A row names a class by it").that(sameName).isEmpty()
         return found
