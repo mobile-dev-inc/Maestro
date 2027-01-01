@@ -9,6 +9,7 @@ import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
 import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.Engine
 import org.graalvm.polyglot.EnvironmentAccess
 import org.graalvm.polyglot.HostAccess
 import org.graalvm.polyglot.PolyglotAccess
@@ -91,7 +92,7 @@ internal class GraalScripts(
         calls.requests?.cancel()
         http.close()
         synchronized(calls) {
-            if (started.isInitialized()) started.value.context.close(true)
+            if (started.isInitialized()) started.value.engine.close(true)
         }
     }
 
@@ -201,7 +202,11 @@ internal class GraalScripts(
      * Java's top packages.
      */
     private fun start(): Started {
+        // The engine is built here and not left to the context, which would build one that reads the JVM's
+        // `polyglot.*` system properties as options.
+        val engine = Engine.newBuilder(JS).useSystemProperties(false).option("engine.WarnInterpreterOnly", "false").build()
         val context = Context.newBuilder(JS)
+            .engine(engine)
             .allowHostAccess(HostAccess.newBuilder().allowAccessAnnotatedBy(HostAccess.Export::class.java).build())
             .allowHostClassLoading(false)
             .allowIO(IOAccess.NONE)
@@ -211,7 +216,6 @@ internal class GraalScripts(
             .allowEnvironmentAccess(EnvironmentAccess.NONE)
             .allowPolyglotAccess(PolyglotAccess.NONE)
             .allowExperimentalOptions(false)
-            .option("engine.WarnInterpreterOnly", "false")
             .option("js.strict", "true")
             .out(printed)
             .err(printed)
@@ -222,6 +226,7 @@ internal class GraalScripts(
         }
         context.eval(JS, SET_UP).execute(notBuilt, platformName())
         return Started(
+            engine = engine,
             context = context,
             evaluate = context.eval(JS, EVALUATE),
             isUndefined = context.eval(JS, "(value) => value === undefined"),
@@ -256,7 +261,13 @@ internal class GraalScripts(
      * @property given the names of the globals that last as long as the engine: what a script is given, and
      * every global JavaScript itself has, whether or not it is listed among the global object's members.
      */
-    private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value, val given: Set<String>) {
+    private class Started(
+        val engine: Engine,
+        val context: Context,
+        val evaluate: Value,
+        private val isUndefined: Value,
+        val given: Set<String>,
+    ) {
 
         /**
          * What [value] is, by its own kind. Nothing is coerced. Null when it is a list that contains itself,
