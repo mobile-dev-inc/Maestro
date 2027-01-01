@@ -20,6 +20,7 @@ import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_STILL_VISIBLE
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCREEN_UNREADABLE
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.TapOnStep
@@ -140,6 +141,7 @@ class RunFlowTest {
         ).inOrder()
     }
 
+    /** Both branches: the element is gone and the commands execute, then it is still there and they do not. */
     @Test
     fun `a notVisible condition asks for absence`() {
         val flow = """
@@ -151,14 +153,18 @@ class RunFlowTest {
                 commands:
                   - tapOn: Continue
         """
-        val device = FakeDevice()
+        val look = AssertNotVisibleStep(selector(text = "Offer").absent(0))
+        val gone = FakeDevice()
+        val stillThere = FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
 
-        execute(flow, device)
+        execute(flow, gone)
+        val skipped = execute(flow, stillThere)
 
-        assertThat(device.steps).containsExactly(
-            AssertNotVisibleStep(selector(text = "Offer").absent(0)),
-            TapOnStep(element(text = "Continue")),
-        ).inOrder()
+        assertThat(gone.steps).containsExactly(look, TapOnStep(element(text = "Continue"))).inOrder()
+        assertThat(stillThere.steps).containsExactly(look)
+        assertThat(skipped.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("runFlow")
+        assertThat(skipped.steps.map { it.outcome }).containsExactly(Skipped)
+        assertThat(skipped.verdict).isEqualTo(Verdict.Passed)
     }
 
     @Test
@@ -174,14 +180,17 @@ class RunFlowTest {
                 commands:
                   - tapOn: Continue
         """
-        val device = FakeDevice()
+        val look = AssertNotVisibleStep(selector(text = "Offer").absent(2000))
+        val gone = FakeDevice()
+        val stillThere = FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
 
-        execute(flow, device)
+        execute(flow, gone)
+        val skipped = execute(flow, stillThere)
 
-        assertThat(device.steps).containsExactly(
-            AssertNotVisibleStep(selector(text = "Offer").absent(2000)),
-            TapOnStep(element(text = "Continue")),
-        ).inOrder()
+        assertThat(gone.steps).containsExactly(look, TapOnStep(element(text = "Continue"))).inOrder()
+        assertThat(stillThere.steps).containsExactly(look)
+        assertThat(skipped.steps.map { it.outcome }).containsExactly(Skipped)
+        assertThat(skipped.verdict).isEqualTo(Verdict.Passed)
     }
 
     @Test

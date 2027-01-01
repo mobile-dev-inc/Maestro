@@ -200,8 +200,8 @@ The second is a spike call that follows what 2.x's code does.
 | A `runFlow` whose `when` is false is `Skipped`, and nothing inside it executes | Syntax doc, Conditions | RunFlowTest | `runFlow whose condition is false is skipped` |
 | A `visible` condition looks once: no wait, no stability | Syntax doc, Conditions | RunFlowTest | `a visible condition looks once` |
 | A `visible` condition with a `timeout` waits up to that long | Syntax doc, Conditions | RunFlowTest | `a visible condition with a timeout waits that long` |
-| A `notVisible` condition asks whether the element is absent | Syntax doc, Conditions | RunFlowTest | `a notVisible condition asks for absence` |
-| A `notVisible` condition with a `timeout` waits up to that long for the element to go away | Syntax doc, Conditions | RunFlowTest | `a notVisible condition with a timeout waits that long for absence` |
+| A `notVisible` condition asks whether the element is absent: its commands execute when it is, and the `runFlow` is `Skipped` when the element is still there | Syntax doc, Conditions | RunFlowTest | `a notVisible condition asks for absence` |
+| A `notVisible` condition with a `timeout` waits up to that long for the element to go away, and is false when it has not | Syntax doc, Conditions | RunFlowTest | `a notVisible condition with a timeout waits that long for absence` |
 | A `true` condition is a boolean `Expr` like any other | Design, Evaluator | RunFlowTest | `a true condition takes a boolean` |
 | A `true` condition that gets undefined fails the command; it does not quietly mean false | Syntax doc, Types | RunFlowTest | `a true condition fails on undefined` |
 | A condition is part of its command, not a step of its own | Spike call: a condition is part of its command and gets no step of its own | RunFlowTest | `a condition is not a step` |
