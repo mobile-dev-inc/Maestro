@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertWithMessage
 import kotlinx.coroutines.CancellationException
 import maestro.DeviceUnreachableException
 import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepOutcome
@@ -16,7 +17,8 @@ import java.nio.file.Path
 
 /**
  * Two things `Orchestra` does not report as a failed command: a command it abandons without reporting a
- * finish, after which it still executes the `onFlowComplete` hooks, and an `env` that does not evaluate.
+ * finish, after which it still executes the `onFlowComplete` hooks, and an `env` that does not evaluate. The
+ * tests named "known limit" pin what happens today where that is not what a caller would want.
  */
 class Maestro2AbandonedStepsAndEnvTest {
 
@@ -219,6 +221,121 @@ class Maestro2AbandonedStepsAndEnvTest {
         assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
         assertThat(ran.commandIds).containsExactly("/commands/0", "/commands/1", "/commands/1/subcommands/0").inOrder()
         assertThat(ran.stepsFinished.map { it.outcome }.toSet()).containsExactly(StepOutcome.Passed)
+    }
+
+    /** A subflow that loses the device in its one command, and whose complete hook then fails an assertion. */
+    private fun writeSubflowThatLosesTheDeviceAndFailsItsHook() = workspace.write(
+        "lost.yaml",
+        """
+        appId: ${FakeDevices.APP_ID}
+        onFlowComplete:
+          - assertVisible: Not on the screen
+        ---
+        - openLink: $GONE
+        """,
+    )
+
+    /**
+     * Pins a limit, not what anyone wants. `Orchestra` still executes a subflow's complete hook after the
+     * device went away inside it, and when the hook fails it reports the hook's failure for the `runFlow` in
+     * place of the lost device. An optional `runFlow` is then only warned, and the flow goes on and can pass.
+     */
+    @Test
+    fun `known limit - a lost device inside an optional runFlow is hidden when the subflow's complete hook fails, and the flow passes`() {
+        writeSubflowThatLosesTheDeviceAndFailsItsHook()
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - runFlow:
+                file: lost.yaml
+                optional: true
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow, deviceThatThrows(abandoning.getValue("the device went away")))
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Passed)
+        assertThat(ran.result?.failure).isNull()
+        val hookFailure = ran.failure("/commands/0/subflow/onFlowComplete/0")
+        assertThat(hookFailure).isInstanceOf(ExpectationFailed::class.java)
+        assertThat(ran.outcome("/commands/0")).isEqualTo(StepOutcome.Warned(hookFailure))
+        // The step that lost the device was never reported as finished, so it ends when the runFlow does, with no failure of its own.
+        val abandoned = ran.failure("/commands/0/subflow/commands/0")
+        assertThat(abandoned).isInstanceOf(InternalError::class.java)
+        assertThat(abandoned.code).isEqualTo("internal_error")
+        assertThat(ran.outcome("/commands/1")).isEqualTo(StepOutcome.Passed)
+        val failures = ran.stepsFinished.mapNotNull { it.failure }
+        assertThat(failures.filterIsInstance<DeviceUnavailable>()).isEmpty()
+    }
+
+    /** Pins a limit as the test above does: inside a `retry`, the attempt that lost the device is made again. */
+    @Test
+    fun `known limit - a lost device inside a retry is retried when the subflow's complete hook fails`() {
+        writeSubflowThatLosesTheDeviceAndFailsItsHook()
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - retry:
+                maxRetries: 1
+                commands:
+                  - runFlow: lost.yaml
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow, deviceThatThrows(abandoning.getValue("the device went away")))
+
+        // Two attempts, each of which lost the device. The flow fails with the hook's failure, not as Errored.
+        assertThat(ran.steps("/commands/0/subcommands/0")).hasSize(2)
+        assertThat(ran.steps("/commands/0/subcommands/0/subflow/commands/0")).hasSize(2)
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Failed)
+        assertThat(ran.result?.failure).isInstanceOf(ExpectationFailed::class.java)
+        assertThat(ran.stepsFinished.mapNotNull { it.failure }.filterIsInstance<DeviceUnavailable>()).isEmpty()
+    }
+
+    /**
+     * Pins a limit. The app id is an expression, and the `env` fails before `Orchestra` evaluates it, so the
+     * executor never learns which app the flow names. It reports none. The text as written is not an app id,
+     * and the app id option is not what this flow would have used.
+     */
+    @Test
+    fun `known limit - FlowStarted names no app when the flow's app id is an expression and its env does not evaluate`() {
+        val flow = workspace.flow(
+            """
+            appId: ${'$'}{APP}
+            env:
+              BROKEN: ${'$'}{notDefined.anywhere}
+            ---
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow) {
+            it.copy(env = mapOf("APP" to FakeDevices.APP_ID), appId = "com.example.other")
+        }
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Failed)
+        assertThat(ran.result?.failure).isInstanceOf(ScriptFailed::class.java)
+        assertThat(ran.flowStarted.single().appId).isNull()
+    }
+
+    @Test
+    fun `an options env value with an expression that does not evaluate fails the flow as a script failure`() {
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            ---
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+
+        val ran = Executions.execute(workspace, flow) { it.copy(env = mapOf("BROKEN" to "\${notDefined.anywhere}")) }
+
+        assertThat(ran.result?.verdict).isEqualTo(Verdict.Failed)
+        assertThat(ran.result?.failure).isInstanceOf(ScriptFailed::class.java)
+        assertThat(ran.commandIds).isEmpty()
     }
 
     private companion object {
