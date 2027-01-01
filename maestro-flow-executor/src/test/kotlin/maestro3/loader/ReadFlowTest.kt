@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.contract.CommandInfo
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInfo
+import maestro.flowexecutor.maestro3.behavior.load
 import maestro.flowexecutor.maestro3.behavior.read
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
@@ -346,6 +347,28 @@ class ReadFlowTest {
         val reached = info.commands.single().subflow?.commands?.single()?.subflow?.commands.orEmpty()
         assertThat(reached.map { it.name }).containsExactly("tapOn")
         assertThat(reached.map { "${it.file.parent.fileName}/${it.file.fileName}" }).containsExactly("shared/helper.yaml")
+    }
+
+    @Test
+    fun `a flow file that is a link resolves its references from the link's target, and is reported by the path it was given`() {
+        val files = mapOf(
+            "shared/login.yaml" to "appId: com.example\n---\n- runFlow: helper.yaml",
+            "shared/helper.yaml" to "- tapOn: Beside the target",
+            "helper.yaml" to "- inputText: beside the link",
+            "shared/broken.yaml" to "appId: com.example\n---\n- tapOn: {}",
+        )
+        val links = mapOf("linked.yaml" to Path.of("shared/login.yaml"), "broken.yaml" to Path.of("shared/broken.yaml"))
+        val given = { name: String -> { flowFile: FlowFile -> FlowFile(flowFile.workspaceRoot.resolve(name), flowFile.workspaceRoot) } }
+
+        val info = read("- tapOn: Not the flow", files, links, flowFile = given("linked.yaml"))
+        val problems = load("- tapOn: Not the flow", files, links, flowFile = given("broken.yaml"))
+
+        val reached = info.commands.single().subflow?.commands.orEmpty()
+        assertThat(reached.map { it.name }).containsExactly("tapOn")
+        assertThat(reached.map { "${it.file.parent.fileName}/${it.file.fileName}" }).containsExactly("shared/helper.yaml")
+        assertThat(info.name).isEqualTo("linked")
+        assertThat(info.commands.single().file.fileName.toString()).isEqualTo("linked.yaml")
+        assertThat(problems.map { it.file.fileName.toString() }).containsExactly("broken.yaml")
     }
 
     @Test
