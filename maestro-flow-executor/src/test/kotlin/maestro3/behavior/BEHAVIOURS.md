@@ -65,6 +65,7 @@ The second is a spike call that follows what 2.x's code does.
 | `visibleText:`, `accessibilityLabel:` and `placeholder:` are each a pattern, ignoring case, over their own source | Syntax doc, Elements and points, for the sources. Spike call: every text key and `id` is a pattern, ignoring case, which is what 2.x does. The syntax doc does not restate it | ElementsTest | `visibleText, accessibilityLabel and placeholder are each a pattern over their own source` |
 | `id:` is a pattern, ignoring case | Spike call: every text key and `id` is a pattern, ignoring case, which is what 2.x does. The syntax doc does not restate it | ElementsTest | `id is a pattern, ignoring case` |
 | Several selector keys all have to match, and they are one flat list in device-core's selector | Syntax doc, Elements and points | ElementsTest | `several keys have to match together, as one flat list` |
+| `text:` beside another key is its three sources, any one of which may match, together with that key | Syntax doc, Elements and points | ElementsTest | `text beside another key is the three sources, together with that key` |
 | A selector with no key cannot be built | Syntax doc, Elements and points | ElementsTest | `a selector with no key is refused` |
 | An element waits for its selector to be still, up to 5000 ms unless it is given another wait | Syntax doc, Elements and points | ElementsTest | `an element waits up to 5000 ms for its selector to be still, unless told otherwise` |
 | An element that need not be stable waits for its selector to be visible | Syntax doc, Elements and points | ElementsTest | `an element that need not be stable waits for its selector to be visible` |
@@ -217,9 +218,11 @@ The second is a spike call that follows what 2.x's code does.
 | `faker` is not built yet, and a script that uses it fails its step saying so | Spike call: `faker` and `relativePoint` are left out of the spike, and fail saying so | RunScriptTest | `faker is not built yet and says so` |
 | A file a script uploads resolves from the script's folder | Design, Scope and scripts | RunScriptTest | `a script's upload resolves from the script's folder` |
 | A file an inline `${...}` uploads resolves from the flow file's folder | Design, Scope and scripts | RunScriptTest | `an inline script's upload resolves from the flow's folder` |
+| A file an inline `${...}` uploads inside a subflow resolves from the subflow file's folder, not from the folder of the flow that runs it | Design, Scope and scripts | RunScriptTest | `an inline script's upload inside a subflow resolves from the subflow's folder` |
 | An upload through a link that points outside the workspace fails the step as `ScriptFailed`, and nothing is sent | Design, Scope and scripts | RunScriptTest | `an upload through a link that points outside the workspace fails the script` |
 | `repeat` gets one step, and its body gives one step per pass, all with the same command id | Contract, Events and listeners | RepeatTest | `repeat times executes the body that many times, one step per pass` |
 | `repeat` with `while` stops when the condition turns false, and passes | Syntax doc, Conditions | RepeatTest | `repeat while stops when the condition turns false` |
+| `repeat` with both `times` and `while` ends at whichever comes first: the count is reached or the condition turns false | Spike call: both keys combine, which is what 2.x does. The syntax doc does not say | RepeatTest | `times and while together end the loop at whichever comes first` |
 | A failed step inside `repeat` fails the `repeat` step with the same failure, and the loop stops | Contract, Outcomes, failures and verdicts | RepeatTest | `a failure inside repeat fails the repeat step and stops` |
 | `times` is evaluated once, when the loop starts; the body cannot change it | 2.x, decided on purpose: `times` is read once, before the first pass | RepeatTest | `times is evaluated once on entry` |
 | `repeat` zero times passes and executes nothing: an empty list is `Passed` | Design, Interpreter | RepeatTest | `repeat zero times passes and executes nothing` |
@@ -343,6 +346,7 @@ The second is a spike call that follows what 2.x's code does.
 | A screenshot step gives the picture back as bytes; the adapter writes no file | Design, Device adapter | DeviceCoreAdapterTest | `a screenshot comes back as bytes` |
 | Capturing the screen for a listener never throws; what could not be captured is left out | Design, Listeners | DeviceCoreAdapterTest | `captureScreen never throws` |
 | The crash check gives an `AppCrashed`, with the platform's report as its detail | Design, Device adapter | DeviceCoreAdapterTest | `crash reports an AppCrashed with the platform's report as detail` |
+| A crash check that could not be made, because device-core threw, gives null: it is not a crash, and the step keeps its own outcome | Spike call: a check that fails is not evidence of a crash. The design does not say | DeviceCoreAdapterTest | `a crash check that could not be made gives null` |
 | Evidence carries the chosen element's bounds, the tap point and the flags; a flag device-core could not measure is null | Design, Evidence | DeviceCoreAdapterTest | `evidence carries the bounds, the tap point and the flags` |
 | Evidence for an element that was not found says why | Design, Evidence | DeviceCoreAdapterTest | `an absent element says why` |
 | Evidence is absent for a step that has no element, such as typing or a launch | Design, Evidence | DeviceCoreAdapterTest | `a step with no element gives no evidence` |

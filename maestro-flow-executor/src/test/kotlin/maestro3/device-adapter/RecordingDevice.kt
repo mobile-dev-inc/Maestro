@@ -48,7 +48,7 @@ class RecordingDevice : Device {
     val calls: List<String>
         get() = recorded.toList()
 
-    /** What a tap on an element answers. Like the two below, it can throw, or suspend until it is cancelled. */
+    /** What a tap on an element answers. Like every answer below, it can throw, or suspend until it is cancelled. */
     var tapAnswers: suspend (SelectorWithState<PresentState>) -> ActionEvidence = { acted(it.toString()) }
 
     /** What a wait answers. */
@@ -57,20 +57,26 @@ class RecordingDevice : Device {
     /** What typing a text answers. */
     var typeAnswers: suspend (String) -> ActionEvidence = { acted("keyboard") }
 
-    /** What `launchApp` throws, or null when the app launches. */
-    var launchThrows: Throwable? = null
+    /** What a tap at a point answers. */
+    var pointTapAnswers: suspend (ScreenPoint) -> ActionEvidence = { acted(it.toString()) }
 
-    /** What `crashOrNull` gives. */
-    var crash: Crash? = null
+    /** What `launchApp` does. */
+    var launchAnswers: suspend (AppId) -> Unit = {}
 
-    /** What `screen.screenshot()` throws, or null when it gives a PNG of one pixel. */
-    var screenshotThrows: Throwable? = null
+    /** What `crashOrNull` answers. */
+    var crashAnswers: suspend (AppId) -> Crash? = { null }
+
+    /** What `screen.screenshot()` answers. */
+    var screenshotAnswers: suspend () -> Screenshot = { Screenshot(PNG_1X1, ImageFormat.PNG, widthPx = 1, heightPx = 1) }
+
+    /** What `screen.elements()` answers. */
+    var elementsAnswers: suspend () -> ScreenRead = { ScreenRead.Elements(emptyList()) }
 
     override val screen: Screen = RecordingScreen()
 
     override suspend fun launchApp(appId: AppId, options: LaunchOptions.() -> Unit) {
         recorded += "launchApp(${appId.value})"
-        launchThrows?.let { throw it }
+        launchAnswers(appId)
     }
 
     override suspend fun openLink(url: String) {
@@ -83,7 +89,7 @@ class RecordingDevice : Device {
 
     override suspend fun crashOrNull(appId: AppId): Crash? {
         recorded += "crashOrNull(${appId.value})"
-        return crash
+        return crashAnswers(appId)
     }
 
     private inner class RecordingScreen : Screen {
@@ -101,7 +107,7 @@ class RecordingDevice : Device {
 
         override suspend fun tap(at: ScreenPoint): ActionEvidence {
             recorded += "screen.tap($at)"
-            return acted(at.toString())
+            return pointTapAnswers(at)
         }
 
         override suspend fun waitFor(target: SelectorWithState<State>): StateEvidence {
@@ -116,13 +122,12 @@ class RecordingDevice : Device {
 
         override suspend fun screenshot(): Screenshot {
             recorded += "screen.screenshot()"
-            screenshotThrows?.let { throw it }
-            return Screenshot(PNG_1X1, ImageFormat.PNG, widthPx = 1, heightPx = 1)
+            return screenshotAnswers()
         }
 
         override suspend fun elements(): ScreenRead {
             recorded += "screen.elements()"
-            return ScreenRead.Elements(emptyList())
+            return elementsAnswers()
         }
     }
 
