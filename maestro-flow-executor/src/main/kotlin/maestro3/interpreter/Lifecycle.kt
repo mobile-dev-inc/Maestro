@@ -2,8 +2,11 @@
 
 package maestro.flowexecutor.maestro3.interpreter
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds
@@ -20,6 +23,7 @@ import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.commands.Evaluated
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.flowName
 
@@ -27,7 +31,7 @@ import maestro.flowexecutor.maestro3.commands.flowName
  * Executes a loaded flow from its first event to its last: the starting scope, `FlowStarted`, the commands,
  * what is stopped and checked after them, the manifest and `FlowFinished`.
  *
- * Not built yet: the caps on what comes after the commands, and a cancel.
+ * Not built yet: a cancel.
  */
 internal class Interpreter(
     private val device: StepDevice,
@@ -47,6 +51,8 @@ internal class Interpreter(
      * report and carries the first failure of a step as the failure it explains, and else the one a step ran
      * into. With no crash it is the first failure in the order things happened.
      *
+     * Each of the two is cut off at its cap, which is a failure that comes after those of the steps.
+     *
      * @param baseEnv the variables the executor sets.
      * @return the result `FlowFinished` carried.
      */
@@ -64,17 +70,32 @@ internal class Interpreter(
                 }
             }
         }
-        device.stopOpen()
-        val found = when (scope) {
-            is Evaluated.Bad -> null
-            is Evaluated.Ok -> device.crash(scope.value.appId)
+        val stopCutOff = cutOffUnless(capped(caps.stopOpenMs) { device.stopOpen() }, "Stopping what the flow left open", caps.stopOpenMs)
+        val check = when (scope) {
+            is Evaluated.Bad -> CrashCheck(found = null)
+            is Evaluated.Ok -> capped(caps.crashCheckMs) { CrashCheck(device.crash(scope.value.appId)) }
         }
-        val failure = found?.copy(stepFailure = ofSteps) ?: steps.crashed ?: ofSteps
+        val checkCutOff = cutOffUnless(check, "The check for a crash of the app", caps.crashCheckMs)
+        val failure = check?.found?.copy(stepFailure = ofSteps) ?: steps.crashed ?: ofSteps ?: stopCutOff ?: checkCutOff
         val result = FlowExecutionResult(verdictOf(failure), failure, artifacts.finish())
         events.flowFinished(result)
         return result
     }
 }
+
+/** What the check for a crash came to, when it was not cut off. */
+private class CrashCheck(val found: AppCrashed?)
+
+/**
+ * What [stage] gives, or null when it was still going after [capMs] and was cut off there. The caller's cancel
+ * does not end a stage of teardown, and does not take its cap off: only the cap ends it.
+ */
+internal suspend fun <T : Any> capped(capMs: Long, stage: suspend () -> T): T? =
+    withContext(NonCancellable) { withTimeoutOrNull(capMs) { stage() } }
+
+/** The failure a stage cut off at its cap is, or null when [done] says it ended by itself. */
+internal fun cutOffUnless(done: Any?, stage: String, capMs: Long): InternalError? =
+    if (done == null) InternalError(Maestro3FailureCodes.TEARDOWN_TIMED_OUT, "$stage was cut off at its cap of $capMs ms") else null
 
 /** The verdict [failure] decides, by the contract's table. No failure is a pass. */
 internal fun verdictOf(failure: Failure?): Verdict = when (failure) {
