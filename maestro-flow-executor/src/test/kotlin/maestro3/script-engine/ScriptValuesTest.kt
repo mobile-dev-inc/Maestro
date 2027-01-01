@@ -9,10 +9,12 @@ import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 
 /**
  * The script engine's JS API, called on the engine itself: the variables a script is given, `output`,
- * `console.log`, and the parts of 2.x's API that are not built. `http` and `json` are in [HttpApiTest].
+ * the `console`, and the parts of 2.x's API that are not built. `http` and `json` are in [HttpApiTest].
  *
  * What a script's result becomes in a field, a syntax error, a stop and a close are not here: they are the
  * engine's internals, and the cases that pin them execute a flow (`ExprTest`, `LoadTest`, `CrashAndCancelTest`).
@@ -99,6 +101,29 @@ class ScriptValuesTest {
         assertThat(printed).isInstanceOf(ScriptOutcome.Returned::class.java)
         assertThat(printed.console).containsExactly("one", "two").inOrder()
         assertThat(next).isEqualTo(returned(ScriptValue.Number(2.0)))
+    }
+
+    /**
+     * The process's stderr is swapped for the length of the case, from before the engine starts, so anything the
+     * engine writes to it is seen here whenever the engine takes the stream.
+     */
+    @Test
+    fun `console error and console warn are returned with the call, not written to stderr`() {
+        val processStderr = System.err
+        val stderr = ByteArrayOutputStream()
+        System.setErr(PrintStream(stderr, true))
+
+        val printed = try {
+            GraalScripts(proxy = null, platform = null) { _, _ -> null }.use { scripts ->
+                scripts.run("""console.error("an error"); console.warn("a warning"); console.log("a log")""", scope())
+            }
+        } finally {
+            System.setErr(processStderr)
+        }
+
+        assertThat(printed).isInstanceOf(ScriptOutcome.Returned::class.java)
+        assertThat(printed.console).containsExactly("an error", "a warning", "a log").inOrder()
+        assertThat(stderr.toString(Charsets.UTF_8)).isEmpty()
     }
 
     @Test
