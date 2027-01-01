@@ -54,6 +54,9 @@ import java.nio.file.Path
 /** What selects every command of a list. */
 private val EVERY_COMMAND: (FlowCommand) -> Boolean = { true }
 
+/** Why a `repeat` was skipped. It is one sentence for a count of zero and for a condition that did not hold, and repeats no value. */
+private const val REPEAT_MADE_NO_PASS = "the repeat made no pass"
+
 /**
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
@@ -262,43 +265,48 @@ internal class StepExecutor(
     /**
      * The passes of a `repeat`, each a step for every command inside it, under [stepId]. The loop ends when
      * [times] passes are done or when the `while` condition does not hold, whichever comes first, and it ends
-     * at a pass that failed, with that failure.
+     * at a pass that failed, with that failure. A `repeat` that made no pass, for either reason, is skipped: the
+     * contract has a command whose condition does not hold finish `Skipped`, which is what Maestro 2 does.
      *
      * @param times how many passes at most, as it was when the loop started, or null for no count.
      */
     private suspend fun repeat(command: RepeatCommand, commandId: String, times: Int?, scope: Scope, stepId: Int): Ended {
         val printed = mutableListOf<String>()
         var passes = 0
-        var ended: StepOutcome? = null
+        var ended: PassEnded? = null
         while (ended == null && (times == null || passes < times)) {
             ended = pass(command, commandId, scope, stepId, printed)
-            passes++
+            if (ended == null) passes++
         }
-        return Ended(ended ?: StepOutcome.Passed, console = printed)
+        val outcome = when (ended) {
+            is PassEnded.Failed -> ended.outcome
+            is PassEnded.ConditionDidNotHold, null -> if (passes == 0) StepOutcome.Skipped(REPEAT_MADE_NO_PASS) else StepOutcome.Passed
+        }
+        return Ended(outcome, console = printed)
     }
 
     /**
      * One pass of a `repeat`: its `while` condition, evaluated and asked now, and then its commands.
      *
      * @param printed what the condition's scripts print is added to it.
-     * @return how the loop ended, or null when it goes on.
+     * @return how the loop ended, or null when the pass was made and the loop goes on.
      */
-    private suspend fun pass(command: RepeatCommand, commandId: String, scope: Scope, stepId: Int, printed: MutableList<String>): StepOutcome? {
+    private suspend fun pass(command: RepeatCommand, commandId: String, scope: Scope, stepId: Int, printed: MutableList<String>): PassEnded? {
         val condition = command.whileCondition?.let { written ->
             val evaluated = scriptCall(scripts) { evaluator.condition(written, scope) }
             printed += evaluated.console
             when (evaluated) {
                 is Evaluated.Ok -> evaluated.value
-                is Evaluated.Bad -> return StepOutcome.Failed(evaluated.failure)
+                is Evaluated.Bad -> return PassEnded.Failed(StepOutcome.Failed(evaluated.failure))
             }
         }
         return when (val asked = ask(condition)) {
-            is Asked.CouldNotTell -> StepOutcome.Failed(asked.failure)
-            is Asked.DoesNotHold -> StepOutcome.Passed
+            is Asked.CouldNotTell -> PassEnded.Failed(StepOutcome.Failed(asked.failure))
+            is Asked.DoesNotHold -> PassEnded.ConditionDidNotHold
             is Asked.Holds -> {
                 val idOf = { index: Int -> CommandIds.subcommand(commandId, index) }
                 when (val outcome = executeList(command.commands, idOf, scope, stepId)) {
-                    is StepOutcome.Failed -> outcome
+                    is StepOutcome.Failed -> PassEnded.Failed(outcome)
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null
                 }
             }
@@ -465,6 +473,15 @@ internal class StepExecutor(
 
         /** A look failed in a way that is not an answer. */
         class CouldNotTell(val failure: Failure) : Asked
+    }
+
+    /** How a pass of a `repeat` ended the loop. */
+    private sealed interface PassEnded {
+        /** The `while` condition did not hold, so the pass was not made. */
+        data object ConditionDidNotHold : PassEnded
+
+        /** The condition could not be evaluated or asked, or a step of the pass failed. */
+        class Failed(val outcome: StepOutcome.Failed) : PassEnded
     }
 
     /**
