@@ -368,7 +368,8 @@ internal class StepExecutor(
      * Once the caller has cancelled, no step starts: a command whose values were still being evaluated, or were
      * not yet, fails as cancelled and sends nothing. A step that is open when the cancel lands ends `Failed` with
      * a `Cancelled` failure whatever its body came to, since a call that was interrupted can come back as done or
-     * as failed in some other way.
+     * as failed in some other way. A cancel that lands while the listeners hear that the step started ends the
+     * step the same way, and [body] is not done: nothing is asked of the device for a step after the cancel.
      *
      * @param evaluate the command's values. It is where the step's scripts are evaluated, so it is called
      * through [scriptCall].
@@ -394,8 +395,11 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                val ended =
+                val ended = if (cancelled) {
+                    Ended(StepOutcome.Failed(cancelledByCaller()))
+                } else {
                     unlessItThrows("`${command.name}`", { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
+                }
                 val outcome = if (cancelled) StepOutcome.Failed(cancelledByCaller()) else applyOptional(ended.outcome, optional(evaluated.value))
                 Ended(outcome, ended.evidence, ended.console)
             }
