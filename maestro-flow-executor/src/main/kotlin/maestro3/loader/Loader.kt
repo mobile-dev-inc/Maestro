@@ -33,7 +33,9 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             Resolved.Outside -> null
         }
         val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
-        val decoded = text?.let { decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath), needsAppId = flowFile.text == null) }
+        val decoded = text?.let {
+            decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath), needsAppId = flowFile.text == null)
+        }
             ?: Decoded(null, listOf(Diagnostic(FailureCodes.FLOW_INVALID, notRead(found), flowFile.path, 1, null)))
 
         val linking = Linking(files) { written, file ->

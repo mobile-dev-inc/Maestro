@@ -239,7 +239,9 @@ private fun scalar(node: ScalarNode): ScriptValue? = when (node.tag) {
     Tag.NULL -> ScriptValue.Null.takeIf { node.value in NULLS }
     Tag.BOOL -> BOOLEANS[node.value]?.let { ScriptValue.Bool(it) }
     Tag.INT, Tag.FLOAT ->
-        node.value.toDoubleOrNull()?.let { ScriptValue.Number(it) } ?: ScriptValue.Text(node.value).takeIf { node.value in NOT_FINITE }
+        node.value.toDoubleOrNull()?.let {
+            ScriptValue.Number(it)
+        } ?: ScriptValue.Text(node.value).takeIf { node.value in NOT_FINITE }
     else -> null
 }
 

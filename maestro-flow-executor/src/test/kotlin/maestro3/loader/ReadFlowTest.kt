@@ -358,7 +358,7 @@ class ReadFlowTest {
             "shared/broken.yaml" to "appId: com.example\n---\n- tapOn: {}",
         )
         val links = mapOf("linked.yaml" to Path.of("shared/login.yaml"), "broken.yaml" to Path.of("shared/broken.yaml"))
-        val given = { name: String -> { flowFile: FlowFile -> FlowFile(flowFile.workspaceRoot.resolve(name), flowFile.workspaceRoot) } }
+        fun given(name: String): (FlowFile) -> FlowFile = { FlowFile(it.workspaceRoot.resolve(name), it.workspaceRoot) }
 
         val info = read("- tapOn: Not the flow", files, links, flowFile = given("linked.yaml"))
         val problems = load("- tapOn: Not the flow", files, links, flowFile = given("broken.yaml"))
