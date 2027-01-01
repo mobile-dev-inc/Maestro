@@ -24,6 +24,17 @@ The same test class holds the rules that cut across folders. Two of them a chang
 
 Everything here is `internal` except `Maestro3FlowExecutor`, `Clock`, `DevicePlatform` and the factory function `stepTraceListener`.
 
+## Running the tests
+
+device-core is not published, so every Gradle command for this module needs the init script `maestro-flow-executor/devicecore.init.gradle.kts`, passed with `-I` from the repository root:
+
+```bash
+./gradlew -I maestro-flow-executor/devicecore.init.gradle.kts :maestro-flow-executor:test
+./gradlew -I maestro-flow-executor/devicecore.init.gradle.kts :maestro-flow-executor:detekt
+```
+
+Without the init script the module does not resolve.
+
 ## Where does this go?
 
 Every change of behaviour starts with its row in `src/test/kotlin/maestro3/behavior/BEHAVIOURS.md` and its failing case. `CatalogueTest` fails on a test with no row and on a row with no test.
