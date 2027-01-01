@@ -382,6 +382,9 @@ class HttpApiTest {
 
             assertThat(refused).isInstanceOf(ScriptOutcome.Threw::class.java)
             assertThat((refused as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_UPLOAD_REFUSED)
+            // The engine is told only that the script may not have the file. Why is the read function's to know.
+            assertThat(refused.failure.message).contains("refused.txt")
+            assertThat(refused.failure.message).doesNotContain("workspace")
             assertThat(server.requestCount).isEqualTo(1)
         }
     }
