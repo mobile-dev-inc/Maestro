@@ -250,6 +250,12 @@ enum class Fault {
     /** Takes no screenshot for a failed step, and announces the log as that step's `SCREENSHOT` instead. */
     AnnouncesTheLogAsTheScreenshot,
 
+    /** Goes on to execute the commands after the one that failed, and still reports the flow as failed. */
+    ContinuesAfterFailure,
+
+    /** Gives the result of a flow that failed at a step the verdict `Failed` and no failure. */
+    FailedResultHasNoFailure,
+
     /** Reports the step that was running when the flow was cancelled as `Passed`. */
     CancelledStepReportsPassed,
 
@@ -580,6 +586,8 @@ private class ScriptRun(
                 failure = InternalError(code = FailureCodes.INTERNAL_ERROR, message = "A listener threw"),
                 artifacts = manifest,
             )
+            fault == Fault.FailedResultHasNoFailure && failure is ExpectationFailed ->
+                FlowExecutionResult(verdict = Verdict.Failed, failure = null, artifacts = manifest)
             else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, artifacts = manifest)
         }
         if (sendFlowFinished) {
@@ -694,6 +702,7 @@ private class ScriptRun(
 
     /** Executes commands in order and stops at the first failure, which it returns. */
     suspend fun runAll(commands: List<ScriptCommand>, parentStepId: Int?): Failure? {
+        var first: Failure? = null
         for ((index, command) in commands.withIndex()) {
             coroutineContext.ensureActive()
             val reportedId = when (fault) {
@@ -701,9 +710,11 @@ private class ScriptRun(
                 Fault.PermutesCommandIds -> commands[(index + 1) % commands.size].id
                 else -> command.id
             }
-            runStep(command, reportedId, parentStepId)?.let { return it }
+            val failure = runStep(command, reportedId, parentStepId)
+            if (failure != null && fault != Fault.ContinuesAfterFailure) return failure
+            first = first ?: failure
         }
-        return null
+        return first
     }
 
     private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {

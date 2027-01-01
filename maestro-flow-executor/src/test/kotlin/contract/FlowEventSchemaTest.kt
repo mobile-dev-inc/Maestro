@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.time.Instant
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
+import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
 
@@ -51,6 +52,25 @@ class FlowEventSchemaTest {
         }
 
         assertWithMessage("An event may hold only contract types, the artifact manifest types and plain values").that(notPlain).isEmpty()
+    }
+
+    /**
+     * The golden file renders a class from its primary constructor. A property declared in a class's body, or
+     * a computed one, would be part of what a client sees and not of the golden file, so there are none. An
+     * interface's properties are abstract, and each class that implements it takes them in its constructor.
+     */
+    @Test
+    fun `a schema class has no property outside its primary constructor`() {
+        val outside = schemaClasses().filterNot { it.java.isEnum }.flatMap { type ->
+            val extra = if (type.java.isInterface) {
+                type.declaredMemberProperties.filterNot { it.isAbstract }.map { it.name }
+            } else {
+                type.memberProperties.map { it.name } - fieldsOf(type).map { it.first }.toSet()
+            }
+            extra.map { "${type.simpleName}.$it" }
+        }
+
+        assertWithMessage("Properties of schema classes that are not primary constructor parameters").that(outside).isEmpty()
     }
 
     @Test

@@ -13,8 +13,9 @@ import kotlin.io.path.readLines
  * them apart. These tests do.
  *
  * Each import rule names a folder under `src/main/kotlin` and what its files may import. A rule for a new
- * package is one more test that calls [assertImportsOnly]. Two more tests keep those rules honest: every
- * file's package matches its folder, and there are no Java files.
+ * package is one more test that calls [assertImportsOnly]. Three more tests keep those rules honest: every
+ * file's package matches its folder, every Kotlin file is under `src/main/kotlin`, and there are no Java
+ * files.
  *
  * `maestro-utils` is the module both executors may import. The contract takes one package of it, the
  * artifact manifest's, because `Orchestra` uses the manifest types and can't depend on the module that
@@ -48,6 +49,18 @@ class ImportRulesTest {
         }
 
         assertWithMessage("Files whose package is not $ROOT_PACKAGE plus their folder").that(misplaced).isEmpty()
+    }
+
+    /**
+     * The rules read `src/main/kotlin`. Gradle also compiles a Kotlin file it finds in another source folder,
+     * such as `src/main/java`, and such a file would escape all of them.
+     */
+    @Test
+    fun `every main Kotlin file is under the folder the rules read`() {
+        val main = MAIN_SOURCES.parent
+        val elsewhere = kotlinFilesIn(main).filterNot { it.startsWith(MAIN_SOURCES) }.map { main.relativize(it).toString() }
+
+        assertWithMessage("Kotlin files under $main that are not under $MAIN_SOURCES").that(elsewhere).isEmpty()
     }
 
     /** The rules read Kotlin files only, so a Java file would escape all of them. */
@@ -86,9 +99,11 @@ class ImportRulesTest {
         return Files.walk(folder).use { paths -> paths.filter { it.extension == extension }.sorted().toList() }
     }
 
-    /** The names a file imports, without the `import` keyword or an alias. */
+    /** The names a file imports, without the `import` keyword or an alias. A line may hold several, with `;` between them. */
     private fun importsOf(file: Path): List<String> =
-        file.readLines().mapNotNull { line -> IMPORT.matchEntire(line.trim())?.groupValues?.get(1) }
+        file.readLines().flatMap {
+            it.split(';')
+        }.mapNotNull { statement -> IMPORT.matchEntire(statement.trim())?.groupValues?.get(1) }
 
     /** The package a file declares, or null if it declares none. */
     private fun packageOf(file: Path): String? =

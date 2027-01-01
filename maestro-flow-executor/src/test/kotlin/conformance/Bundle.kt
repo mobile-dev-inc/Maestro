@@ -8,6 +8,7 @@ import maestro.utils.artifacts.ArtifactManifest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.security.MessageDigest
 
 /** What the suite reads from disk: an execution's output directory and its workspace. */
 object Bundle {
@@ -43,15 +44,22 @@ object Bundle {
 
     /**
      * Every file and directory under [root], at any depth, by its path relative to it with `/` between
-     * segments: a file with its bytes, a directory with null. Two snapshots are equal when nothing was added,
-     * removed or changed.
+     * segments: a file as its size and a hash of its bytes, a directory as the word. Two snapshots are equal
+     * when nothing was added, removed or changed, and a difference reads as paths and sizes, not as bytes.
      */
-    fun snapshot(root: Path): Map<String, List<Byte>?> =
+    fun snapshot(root: Path): Map<String, String> =
         Files.walk(root).use { paths ->
             paths.filter { it != root }.toList().associate { path ->
-                root.relativize(path).joinToString("/") to if (Files.isDirectory(path)) null else Files.readAllBytes(path).toList()
+                root.relativize(path).joinToString("/") to if (Files.isDirectory(path)) "directory" else describe(Files.readAllBytes(path))
             }
         }
+
+    private fun describe(bytes: ByteArray): String {
+        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        return "file, ${bytes.size} bytes, sha256 ${hash.take(HASH_CHARACTERS)}"
+    }
+
+    private const val HASH_CHARACTERS = 16
 
     /** Whether a manifest path points out of the folder it is relative to: it is absolute, or one of its segments is `..`. */
     fun leavesItsFolder(relativePath: String): Boolean =

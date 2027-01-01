@@ -15,7 +15,7 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 
 **The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`), itself, and `maestro.utils.artifacts`.** That package of `maestro-utils` holds the artifact manifest types. The contract takes them from there because `Orchestra` uses them and can't depend on the module that wraps it. `maestro-utils` is the module both executors may import, and this one package is all of it the contract may. Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
 
-Two more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. And the main sources hold no Java file, which the rules would not read.
+Three more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. Every Kotlin file is under `src/main/kotlin`, because Gradle would also compile one in `src/main/java`, where the rules do not read. And the main sources hold no Java file. The rules read `import` lines, several to a line included. A name written out in full in the code, with no import, is not seen.
 
 ## The contract
 
@@ -34,13 +34,13 @@ The KDoc on each type says what an executor must do with it. `FlowFile.id` is an
 
 ## The event schema
 
-The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. The four manifest types (`ArtifactManifest`, `ArtifactEntry`, `ArtifactKind`, `ArtifactFormat`) are pinned too, though they live in `maestro-utils`. So adding an `ArtifactKind` changes the golden file, on purpose: the backend has to support a kind before an executor writes it. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`. It stays 1 until version 1 has been released. After that it is increased with every such change. The build does not check that: the test's failure message says so, and the version is the first line of the golden file, so a reviewer sees whether it moved.
+The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. The four manifest types (`ArtifactManifest`, `ArtifactEntry`, `ArtifactKind`, `ArtifactFormat`) are pinned too, though they live in `maestro-utils`. So adding an `ArtifactKind` changes the golden file, on purpose: the backend has to support a kind before an executor writes it. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The golden file renders a class from its primary constructor, so another test there requires that a schema class has no property anywhere else. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`. It stays 1 until version 1 has been released. After that it is increased with every such change. The build does not check that: the test's failure message says so, and the version is the first line of the golden file, so a reviewer sees whether it moved.
 
 ## The conformance suite
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks fourteen rules of the contract, and only these:
+The suite checks sixteen rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -56,8 +56,10 @@ The suite checks fourteen rules of the contract, and only these:
 12. A failed step has its screenshot.
 13. An announcement is true to the manifest.
 14. A cancel ends the steps.
+15. A failure stops the commands after it.
+16. A failed flow says why.
 
-The contract has more rules than these fourteen. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these sixteen. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
 The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It also compares the workspace before and after. It asserts only on the events the executor sends, the results it returns, what `readFlow` says, what is in that directory and whether the workspace changed. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
@@ -110,6 +112,8 @@ The suite's listener suspends before it records each event, as a listener that w
 | An announcement is true to the manifest | `an announcement names a step that started and the kind of its entry` | In every scenario, a step id on an `ArtifactWritten` is the id of a step that started, before or after the announcement. The event's kind is the kind of the manifest entry that lists its file |
 | A cancel ends the steps | `a step that is open when the flow is cancelled finishes as cancelled` | In `WaitsUntilCancelled`, every step that started has a `StepFinished`, and each step that was open when the suite cancelled finishes `Failed` with a `Cancelled` failure |
 | | `no step starts after a cancel` | In `WaitsUntilCancelled`, no `StepStarted` arrives after the suite cancelled |
+| A failure stops the commands after it | `a failure stops the commands after it` | In `SecondStepFails`, after the first step that finishes `Failed`, no step of another command in the flow's commands starts. Another step of the failed command may, and so may a hook's |
+| A failed flow says why | `a failed flow carries the failure that decided it` | In `SecondStepFails`, the result `FlowFinished` carries has the verdict `Failed` and a failure |
 
 Two things follow from how these are checked:
 
@@ -146,6 +150,36 @@ An executor has to cover these in its own tests:
 - `lines` and the other options.
 - `readFlow` beyond command ids, files and lines: names, tags, the list of files, warnings.
 
+### Writing a bundle that passes
+
+The caller creates the output directory. The executor writes every file through `ArtifactCollector` and ends with `ArtifactManifestWriter`, both in `maestro.utils.artifacts`, so the manifest lists exactly what was written. `ScriptedFlowExecutor` does this, in short:
+
+```kotlin
+val collector = ArtifactCollector(options.outputDir)
+
+// For each file: allocate it, write it, then announce it.
+val path = "${BundleLayout.STEP_SCREENSHOTS_DIR}/step-001${BundleLayout.SCREENSHOT_EXTENSION}"
+collector.allocate(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, path).writeBytes(screenshot)
+listener.onArtifactWritten(ArtifactWritten(flowId, stepId, ArtifactKind.SCREENSHOT, path))
+
+// At the end, also after a cancel and for a flow that does not load: the manifest, then FlowFinished.
+val manifest = collector.manifest()
+ArtifactManifestWriter.write(options.outputDir, manifest)
+listener.onFlowFinished(FlowFinished(flowId, FlowExecutionResult(verdict, failure, manifest), Instant.now()))
+```
+
+After a cancel, send these events from where the cancel cannot interrupt them (`withContext(NonCancellable)`).
+
+To read `manifest.json` with Jackson, use the Kotlin module and allow unknown properties, because the file starts with `$schema`. Nothing else needs configuring: `Bundle.readManifest` in the suite does it.
+
+### Open questions
+
+The contract does not say these yet, and the suite checks none of them:
+
+- What an executor does when a listener throws a `CancellationException`. The contract says a listener that throws is logged and changes nothing. It does not say whether a cancellation thrown by a listener is one of those or a cancel of the execution.
+- The fields of `StepFinished.evidence`. The event has no such field yet.
+- What an executor does with a `scriptHttpProxy` it cannot use.
+
 ### How the suite itself is tested
 
 `ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Two versions are not broken, and no test may fail for them: one gives a loop a step per pass, and one gives the failing command two steps, with the screenshot on the inner one. The contract allows both.
@@ -158,7 +192,9 @@ Every test has been seen failing for at least one broken version. Not every asse
 - `execute rethrows a cancellation`: an exception that is not a `CancellationException`.
 - `a subflow used twice gives two sets of command ids`: a count of subflow uses other than two, a use with no command ids, and steps reported for the first use only.
 - The loop and subflow parent tests: a count of loops or subflow uses other than expected.
-- `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist.
+- `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist, and a link that leads nowhere.
+- `the manifest is written and is the result's artifacts`: a `manifest.json` that changes after `FlowFinished`.
+- `a failure stops the commands after it`: a failed step with no `StepStarted`.
 - `a failed step has a screenshot`: a screenshot announced with another kind.
 - `the workspace is unchanged`: a file that is deleted, and a directory that appears. `BundleTest` covers the directory in the snapshot itself.
 - The 30-second limits, and a scenario flow whose main file is missing.

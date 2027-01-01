@@ -179,6 +179,8 @@ class ConformanceSuiteCatchesFaultsTest {
         // The screenshot test passes, as it must: the failed step has an ArtifactWritten of kind SCREENSHOT. What
         // gives the fault away is that the file it names is listed as the log.
         Fault.AnnouncesTheLogAsTheScreenshot to setOf(ANNOUNCEMENT),
+        Fault.ContinuesAfterFailure to setOf(STOPS_AFTER_FAILURE),
+        Fault.FailedResultHasNoFailure to setOf(FAILED_FLOW),
         Fault.CancelledStepReportsPassed to setOf(CANCELLED_STEP),
         Fault.StartsStepsAfterCancel to setOf(NO_STEP_AFTER_CANCEL),
         Fault.WritesManifestAfterFlowFinished to setOf(MANIFEST),
@@ -224,10 +226,12 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 24
+        const val RULE_TESTS = 26
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val STOPS_AFTER_FAILURE = "a failure stops the commands after it"
+        const val FAILED_FLOW = "a failed flow carries the failure that decided it"
         const val CANCELLED_STEP = "a step that is open when the flow is cancelled finishes as cancelled"
         const val NO_STEP_AFTER_CANCEL = "no step starts after a cancel"
         const val ANNOUNCEMENT = "an announcement names a step that started and the kind of its entry"

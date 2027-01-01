@@ -80,6 +80,10 @@ class BundleTest {
         Files.delete(dir.resolve("empty"))
         Files.writeString(dir.resolve("flow.yaml"), "flow.yaml\n")
         assertThat(Bundle.snapshot(dir)).isNotEqualTo(before)
+        // The same size, other bytes.
+        Files.writeString(dir.resolve("flow.yaml"), "flow.yamm")
+        assertThat(Bundle.snapshot(dir)).isNotEqualTo(before)
+        assertThat(before).containsExactly("flow.yaml", "file, 9 bytes, sha256 ee5fcbb6115b46f7")
     }
 
     @Test

@@ -384,7 +384,7 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `the workspace is unchanged`() {
         for (execution in ConformanceScenario.entries.map { execute(it) }) {
-            assertWithMessage("${execution.scenario}: the workspace after the execution, against the workspace before it")
+            assertWithMessage("${execution.scenario}: the workspace after the execution, against the workspace before it, each file by its size and a hash")
                 .that(execution.workspaceAfter).isEqualTo(execution.workspaceBefore)
         }
     }
@@ -459,6 +459,40 @@ abstract class FlowExecutorConformanceTest<Device> {
             "$scenario: the steps with an ArtifactWritten of kind SCREENSHOT. " +
                 "At least one of the failed steps of the second command, $failedSteps, must be among them",
         ).that(stepsWithScreenshot.intersect(failedSteps.toSet())).isNotEmpty()
+    }
+
+    @Test
+    fun `a failure stops the commands after it`() {
+        val execution = execute(ConformanceScenario.SecondStepFails)
+
+        val failedAt = execution.events.indexOfFirst { event ->
+            val failure = ((event as? StepFinished)?.outcome as? StepOutcome.Failed)?.failure
+            failure != null && failure !is Cancelled
+        }
+        // With no failed step there is nothing to read this from, and the screenshot test says so.
+        if (failedAt < 0) return
+        val failedStep = (execution.events[failedAt] as StepFinished).stepId
+        val failedCommand = execution.stepsStarted.firstOrNull { it.stepId == failedStep }?.commandId ?: return
+        // A hook may still execute after a failure. Another step of the failed command may start too.
+        val startedAfter = execution.events.drop(failedAt + 1).filterIsInstance<StepStarted>().filter { step ->
+            val inTheCommands = step.commandId.startsWith("/${CommandIds.FlowList.Commands.field}/")
+            inTheCommands && step.commandId != failedCommand && !step.commandId.startsWith("$failedCommand/")
+        }
+        assertWithMessage(
+            "${execution.scenario}: the steps of other commands that started after step $failedStep ($failedCommand) failed. " +
+                "Nothing absorbs the failure, so the commands after it must not execute",
+        ).that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+    }
+
+    @Test
+    fun `a failed flow carries the failure that decided it`() {
+        val execution = execute(ConformanceScenario.SecondStepFails)
+
+        // With no FlowFinished there is no result to read, and that rule's own tests say so.
+        val reported = execution.reported ?: return
+        assertWithMessage("${execution.scenario}: the verdict of the result FlowFinished carries").that(reported.verdict).isEqualTo(Verdict.Failed)
+        assertWithMessage("${execution.scenario}: the failure of the result FlowFinished carries. A flow that failed says why")
+            .that(reported.failure).isNotNull()
     }
 
     @Test
@@ -555,8 +589,8 @@ abstract class FlowExecutorConformanceTest<Device> {
         val events: List<FlowEvent>,
         val result: FlowExecutionResult?,
         val thrown: Throwable?,
-        val workspaceBefore: Map<String, List<Byte>?>,
-        val workspaceAfter: Map<String, List<Byte>?>,
+        val workspaceBefore: Map<String, String>,
+        val workspaceAfter: Map<String, String>,
         val manifestWhenFlowFinished: ByteArray?,
         val eventsBeforeCancel: Int?,
     ) {
