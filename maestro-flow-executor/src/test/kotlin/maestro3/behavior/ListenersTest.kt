@@ -785,9 +785,13 @@ class ListenersTest {
         assertThat(log.filter { it.contains("explode") || it.contains("implode") }).isEmpty()
     }
 
-    /** The last line of every log, whatever came before it: a flow that passed, failed, did not load or was cancelled. */
+    /**
+     * The last line of every log, whatever came before it: a flow that passed, failed, did not load or was
+     * cancelled. It says how the flow ended and not how the execution did: the artifacts are finished after the
+     * log is written, and the line stays true when that fails.
+     */
     @Test
-    fun `the Maestro log ends with how the execution ended, with the verdict and the failure's type and code`() {
+    fun `the Maestro log ends with how the flow ended, with the verdict and the failure's type and code`() {
         val flow = """
             appId: com.example
             ---
@@ -812,7 +816,7 @@ class ListenersTest {
         val notLoaded = maestroLogOf(notLoading).lastOrNull { it.isNotBlank() }.orEmpty()
         val cancelled = maestroLogOf(flow, cancelling, cancel = cancel).lastOrNull { it.isNotBlank() }.orEmpty()
 
-        listOf(passed, failed, notLoaded, cancelled).forEach { assertThat(it).ignoringCase().contains("execution ended") }
+        listOf(passed, failed, notLoaded, cancelled).forEach { assertThat(it).ignoringCase().contains("flow ended") }
         assertThat(passed).contains("Passed")
         assertThat(failed).contains("Failed")
         assertThat(failed).contains("ExpectationFailed")
