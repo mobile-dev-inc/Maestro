@@ -7,6 +7,11 @@ import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.Scripts
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -48,6 +53,56 @@ class StopAndCloseTest {
         assertStopped(outcome)
     }
 
+    @Test
+    fun `a stop ends a request to a server that never answers`() = withSilentServer { server ->
+        inAnEngine { scripts ->
+            val outcome = onAnotherThread { scripts.evaluate("http.get(URL).status", scope(server)) }
+            assertWithMessage("the request arrived").that(server.takeRequest(WAIT_SECONDS, TimeUnit.SECONDS)).isNotNull()
+
+            val stop = onAnotherThread { scripts.stop() }
+
+            assertWithMessage("stop returned").that(ends(stop)).isTrue()
+            assertStopped(outcome)
+        }
+    }
+
+    @Test
+    fun `a close ends a request to a server that never answers`() = withSilentServer { server ->
+        val scripts = engine()
+        val outcome = onAnotherThread { scripts.evaluate("http.get(URL).status", scope(server)) }
+        assertWithMessage("the request arrived").that(server.takeRequest(WAIT_SECONDS, TimeUnit.SECONDS)).isNotNull()
+
+        val close = onAnotherThread { scripts.close() }
+
+        assertWithMessage("close returned").that(ends(close)).isTrue()
+        assertStopped(outcome)
+    }
+
+    /**
+     * The stop comes while the engine is still putting the request together: it is reading the file to upload,
+     * and the read function does not return until the stop has reached it or has had two seconds to. The request
+     * is then to a server that never answers, so only the stop can end it.
+     */
+    @Test
+    fun `a stop that comes before a request is sent ends that request too`() = withSilentServer { server ->
+        val scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
+            started.countDown()
+            runCatching { CountDownLatch(1).await(STOP_REACHES_SECONDS, TimeUnit.SECONDS) }
+            "what the file holds".toByteArray()
+        }
+        try {
+            val outcome = onAnotherThread { scripts.evaluate(UPLOAD, scope(server)) }
+            awaitStarted()
+
+            val stop = onAnotherThread { scripts.stop() }
+
+            assertWithMessage("stop returned").that(ends(stop)).isTrue()
+            assertStopped(outcome)
+        } finally {
+            onAnotherThread { scripts.close() }
+        }
+    }
+
     /** The evaluation ended, as a script that failed and gave no value. */
     private fun assertStopped(outcome: CompletableFuture<ScriptOutcome>) {
         assertWithMessage("the evaluation ended").that(ends(outcome)).isTrue()
@@ -83,7 +138,19 @@ class StopAndCloseTest {
         null
     }
 
-    private fun scope() = ScriptScope(env = emptyMap(), mentioningFile = object : MentioningFile {})
+    /** A server that takes a request and never answers it. */
+    private fun withSilentServer(use: (MockWebServer) -> Unit) = MockWebServer().use { server ->
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+        }
+        use(server)
+    }
+
+    /** A scope whose variable `URL` is [server]'s address, or one no server has. */
+    private fun scope(server: MockWebServer? = null) = ScriptScope(
+        env = mapOf("URL" to (server?.url("/things")?.toString() ?: "http://flows.invalid/things")),
+        mentioningFile = object : MentioningFile {},
+    )
 
     private companion object {
         /** How long a case waits for something that should take no time. */
@@ -91,6 +158,12 @@ class StopAndCloseTest {
 
         /** Script text that says the script has started. The upload is refused, which the script ignores. */
         const val SAY_STARTED = """try { http.post("http://flows.invalid", {multipartForm: {f: {filePath: "started"}}}) } catch (refused) {}"""
+
+        /** How long a read function waits for a stop to reach it before it goes on without one. */
+        const val STOP_REACHES_SECONDS = 2L
+
+        /** A script that uploads a file to the address in `URL`. */
+        const val UPLOAD = """http.post(URL, {multipartForm: {data: {filePath: "data.txt"}}}).status"""
 
         /** A list whose first item is read by the script's own code, which never returns. */
         const val NEVER_READ = """var list = []; Object.defineProperty(list, 0, {get() { $SAY_STARTED; while (true) {} }}); list"""
