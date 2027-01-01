@@ -228,6 +228,17 @@ class ScriptValuesTest {
         assertThat(next).isEqualTo(returned(ScriptValue.Number(2.0)))
     }
 
+    @Test
+    fun `an empty line a script prints is a line`() = inAnEngine { scripts ->
+        val alone = scripts.run("""console.log("")""", scope())
+        val among = scripts.run("""console.log("one"); console.log(""); console.log("")""", scope())
+        val nothing = scripts.run("1 + 1", scope())
+
+        assertThat(alone.console).containsExactly("")
+        assertThat(among.console).containsExactly("one", "", "").inOrder()
+        assertThat(nothing.console).isEmpty()
+    }
+
     /**
      * The process's stderr is swapped for the length of the case, from before the engine starts, so anything the
      * engine writes to it is seen here whenever the engine takes the stream.
