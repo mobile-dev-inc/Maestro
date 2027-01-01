@@ -46,6 +46,28 @@ class ArtifactsTest {
         assertThat(execution.events.indexOf(announced)).isLessThan(execution.events.lastIndex)
     }
 
+    @Test
+    fun `a takeScreenshot name used again gets a numbered file, and each file is announced once`() {
+        val flow = """
+            appId: com.example
+            ---
+            - takeScreenshot: home
+            - takeScreenshot: home
+            - takeScreenshot: home
+        """
+
+        val execution = execute(flow)
+
+        assertThat(execution.outputFiles).containsAtLeast("takeScreenshot/home.png", "takeScreenshot/home-2.png", "takeScreenshot/home-3.png")
+        val screenshots = execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.TAKE_SCREENSHOT }
+        assertThat(screenshots).containsExactly(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.TAKE_SCREENSHOT, "takeScreenshot/home.png"),
+            ArtifactWritten("flow.yaml", 1, ArtifactKind.TAKE_SCREENSHOT, "takeScreenshot/home-2.png"),
+            ArtifactWritten("flow.yaml", 2, ArtifactKind.TAKE_SCREENSHOT, "takeScreenshot/home-3.png"),
+        ).inOrder()
+        assertThat(execution.manifest!!.entries.single { it.kind == ArtifactKind.TAKE_SCREENSHOT }.count).isEqualTo(3)
+    }
+
     /**
      * `../x` leaves the command's folder and stays in the output directory. `../../x` would leave the output
      * directory too, and land where `outsideOutput` sees it. Neither may be written.
