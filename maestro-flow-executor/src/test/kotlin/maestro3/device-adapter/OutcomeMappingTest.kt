@@ -147,6 +147,51 @@ class OutcomeMappingTest {
         assertFailure(TAP, ExpectationFailed::class, ELEMENT_BLOCKED)
     }
 
+    /** device-core answers `Blocked` to typing when no field has focus, and types nothing. No element was looked for. */
+    @Test
+    fun `typing with no field in focus is ExpectationFailed, and says the text was not typed`() {
+        device.typeAnswers = {
+            RecordingDevice.acted("keyboard").copy(outcome = Outcome.Blocked("no field holds keyboard focus"))
+        }
+
+        val failure = failureOf(InputTextStep("hello"))
+
+        assertThat(failure).isInstanceOf(ExpectationFailed::class.java)
+        assertThat(failure.code).isEqualTo(ELEMENT_BLOCKED)
+        assertThat(failure.message.lowercase()).contains("not typed")
+        assertThat(failure.message).contains("no field holds keyboard focus")
+        assertThat(failure.message.lowercase()).doesNotContain("was found")
+    }
+
+    /** device-core answers `Blocked` to a tap at a point when no window of the app is in front, and taps nothing. */
+    @Test
+    fun `a tap at a point with no app in front is ExpectationFailed, and says the point was not tapped`() {
+        device.pointTapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Blocked("no window of the app is in the foreground"))
+        }
+
+        val failure = failureOf(TapAtPointStep(point(xPercent = 50.0, yPercent = 25.0)))
+
+        assertThat(failure).isInstanceOf(ExpectationFailed::class.java)
+        assertThat(failure.code).isEqualTo(ELEMENT_BLOCKED)
+        assertThat(failure.message.lowercase()).contains("not tapped")
+        assertThat(failure.message).contains("no window of the app is in the foreground")
+        assertThat(failure.message.lowercase()).doesNotContain("was found")
+    }
+
+    /** The words are for a tap on an element only: it looked for one, and device-core says what was in its way. */
+    @Test
+    fun `a blocked element's message says it was found, and what device-core says blocked it`() {
+        device.tapAnswers = {
+            RecordingDevice.acted(it.toString()).copy(outcome = Outcome.Blocked("another element is in front of it"))
+        }
+
+        val failure = failureOf(TAP)
+
+        assertThat(failure.message.lowercase()).contains("was found")
+        assertThat(failure.message).contains("another element is in front of it")
+    }
+
     @Test
     fun `a screen that cannot be read or injected into is ExpectationFailed, screen unreadable`() {
         device.tapAnswers = {

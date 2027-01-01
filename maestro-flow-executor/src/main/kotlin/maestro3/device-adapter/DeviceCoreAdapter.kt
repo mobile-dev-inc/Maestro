@@ -62,8 +62,9 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
         when (step) {
             is TapOnStep ->
                 device.screen.tap(step.element).let { Performed(outcomeOf(it), stepEvidence(it, pixelsFor(it.actedOn))) }
-            is TapAtPointStep -> Performed(outcomeOf(device.screen.tap(step.point)))
-            is InputTextStep -> Performed(outcomeOf(device.screen.keyboard.type(step.text)))
+            is TapAtPointStep -> Performed(outcomeOf(device.screen.tap(step.point), blocked = "The point was not tapped"))
+            is InputTextStep ->
+                Performed(outcomeOf(device.screen.keyboard.type(step.text), blocked = "The text was not typed"))
             is LaunchAppStep -> {
                 device.launchApp(step.appId)
                 Performed(StepOutcome.Passed)

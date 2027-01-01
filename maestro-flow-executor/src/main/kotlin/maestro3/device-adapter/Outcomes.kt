@@ -14,8 +14,16 @@ import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 
-/** What an act's answer from device-core means for its step. */
-internal fun outcomeOf(action: ActionEvidence): StepOutcome =
+/**
+ * What an act's answer from device-core means for its step.
+ *
+ * @param blocked what to say of an act device-core answers as blocked, before what device-core says of it. An
+ * act that names no element, such as typing, looked for none, and says so in its own words.
+ */
+internal fun outcomeOf(
+    action: ActionEvidence,
+    blocked: String = "${action.target} was found and could not be acted on",
+): StepOutcome =
     when (val outcome = action.outcome) {
         is Outcome.Acted -> StepOutcome.Passed
         is Outcome.Absent -> expectationFailed(
@@ -24,7 +32,7 @@ internal fun outcomeOf(action: ActionEvidence): StepOutcome =
         )
         is Outcome.Blocked -> expectationFailed(
             Maestro3FailureCodes.ELEMENT_BLOCKED,
-            "${action.target} was found and could not be acted on" + outcome.detail?.let { ": $it" }.orEmpty(),
+            blocked + outcome.detail?.let { ": $it" }.orEmpty(),
         )
         is Outcome.Unavailable -> expectationFailed(
             Maestro3FailureCodes.SCREEN_UNREADABLE,
