@@ -1,5 +1,6 @@
 package maestro.cli.util
 
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
@@ -20,6 +21,11 @@ object WorkspaceRoot {
      *   [workingDirectory] when the file is inside it, and otherwise the file's own folder.
      * - For several paths, the same steps are followed from the folder that contains them all.
      *
+     * Whether a path is inside the working directory is decided by where both really are, so a link on the
+     * way to either does not matter: on macOS `/tmp/flows` is inside a working directory the system reports
+     * as `/private/tmp`. The root is still returned the way [paths] spell it, because a flow's id and its
+     * place in the workspace are read from how its path is written.
+     *
      * @param paths the files and folders to run. At least one.
      */
     fun of(paths: List<Path>, workingDirectory: Path = WorkingDirectory.baseDir.toPath()): Path {
@@ -29,10 +35,26 @@ object WorkspaceRoot {
         val folder = absolute
             .map { if (it.isDirectory()) it else it.parent ?: it }
             .reduce(::commonFolder)
-        val cwd = workingDirectory.toAbsolutePath().normalize()
-        return generateSequence(folder) { it.parent }.firstOrNull(::hasConfig)
-            ?: cwd.takeIf { folder.startsWith(it) }
+        val above = generateSequence(folder) { it.parent }
+        return above.firstOrNull(::hasConfig)
+            ?: workingDirectoryAsSpelledIn(above, workingDirectory)
             ?: folder
+    }
+
+    /**
+     * The folder among [folders] that is the working directory, whatever links its spelling goes through.
+     * Null when none is, which is the case for a folder outside the working directory, and also for one
+     * that is only inside it through a link.
+     */
+    private fun workingDirectoryAsSpelledIn(folders: Sequence<Path>, workingDirectory: Path): Path? {
+        val cwd = realPathOf(workingDirectory) ?: return null
+        return folders.firstOrNull { realPathOf(it) == cwd }
+    }
+
+    private fun realPathOf(path: Path): Path? = try {
+        path.toRealPath()
+    } catch (missing: IOException) {
+        null
     }
 
     /**

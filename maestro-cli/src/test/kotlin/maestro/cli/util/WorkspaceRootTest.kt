@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.Paths
 
 class WorkspaceRootTest {
 
@@ -92,10 +93,76 @@ class WorkspaceRootTest {
     }
 
     @Test
-    fun `a relative path is read from where the process runs, and dots are taken out`() {
+    fun `dots are taken out of a path`() {
         val flows = folder("project/flows")
 
         assertThat(WorkspaceRoot.of(listOf(flows.resolve("../flows/.")), cwd)).isEqualTo(flows)
+    }
+
+    @Test
+    fun `a relative path is read from where the process runs`() {
+        // The process runs in the module's folder, which holds this file and no config.
+        val relative = Paths.get("src/test/kotlin/maestro/cli/util/WorkspaceRootTest.kt")
+        val processDirectory = Paths.get("").toAbsolutePath()
+
+        assertThat(WorkspaceRoot.of(listOf(relative), processDirectory)).isEqualTo(processDirectory)
+    }
+
+    @Test
+    fun `a file reached through a link to the working directory has the working directory as root, spelled as the file is`() {
+        // Given: the working directory is known by where it really is, and the file is named through a link to it.
+        val flow = file("project/flows/login/flow.yaml")
+        val link = Files.createSymbolicLink(temp.resolve("link-to-project"), cwd)
+        val throughLink = link.resolve("flows/login/flow.yaml")
+
+        // When
+        val root = WorkspaceRoot.of(listOf(throughLink), cwd.toRealPath())
+
+        // Then
+        assertThat(root).isEqualTo(link)
+        assertThat(throughLink.startsWith(root)).isTrue()
+        assertThat(Files.isSameFile(root, cwd)).isTrue()
+        assertThat(Files.isSameFile(throughLink, flow)).isTrue()
+    }
+
+    @Test
+    fun `a working directory spelled through a link is still the root of a file spelled by where it really is`() {
+        val flow = file("project/flows/login/flow.yaml").toRealPath()
+        val link = Files.createSymbolicLink(temp.resolve("link-to-project"), cwd)
+
+        assertThat(WorkspaceRoot.of(listOf(flow), link)).isEqualTo(cwd.toRealPath())
+    }
+
+    @Test
+    fun `several files reached through a link have the working directory as root`() {
+        file("project/a/login.yaml")
+        file("project/b/checkout.yaml")
+        val link = Files.createSymbolicLink(temp.resolve("link-to-project"), cwd)
+
+        val root = WorkspaceRoot.of(listOf(link.resolve("a/login.yaml"), link.resolve("b/checkout.yaml")), cwd.toRealPath())
+
+        assertThat(root).isEqualTo(link)
+    }
+
+    @Test
+    fun `a folder that is only inside the working directory through a link is its own root`() {
+        // Given: a folder elsewhere that a link inside the working directory points to.
+        val flow = file("elsewhere/flows/flow.yaml")
+        Files.createSymbolicLink(cwd.resolve("linked-flows"), flow.parent)
+
+        // When the file is named by where it really is
+        val root = WorkspaceRoot.of(listOf(flow), cwd)
+
+        // Then
+        assertThat(root).isEqualTo(flow.parent)
+    }
+
+    @Test
+    fun `a file named through a link inside the working directory has the working directory as root`() {
+        val flow = file("elsewhere/flows/flow.yaml")
+        val link = Files.createSymbolicLink(cwd.resolve("linked-flows"), flow.parent)
+
+        assertThat(WorkspaceRoot.of(listOf(link.resolve("flow.yaml")), cwd)).isEqualTo(cwd)
     }
 
     @Test
