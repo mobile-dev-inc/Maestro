@@ -37,6 +37,12 @@ class Maestro3FlowExecutorTest {
         assertThat(executed.stamps).containsExactly(noon, noon, noon, noon)
     }
 
+    /**
+     * The stamps are held between two readings of the system's time, one on each side of the call. Both bounds
+     * are inclusive and read on the clock the executor reads, so a slow machine does not fail it. A default clock
+     * that gives any fixed time does, whichever side of now it is on. The case leans on one thing: the system's
+     * time is not set back while it executes.
+     */
     @Test
     fun `an executor given no clock stamps events with the time it is`() {
         val before = Instant.now()
@@ -44,6 +50,7 @@ class Maestro3FlowExecutorTest {
         val executed = executeOn(RecordingDevice(), Maestro3FlowExecutor(), ONE_TAP)
 
         val after = Instant.now()
+        assertThat(executed.verdict).isEqualTo(Verdict.Passed)
         assertThat(executed.stamps).hasSize(ONE_TAP_EVENTS)
         assertThat(executed.stamps.filter { it < before || it > after }).isEmpty()
     }
