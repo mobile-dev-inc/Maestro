@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
@@ -161,10 +162,12 @@ class RunToolTest {
 
     @Test
     fun `handle returns error result when args are invalid`() {
-        val result = RunTool.handle(
-            CallToolRequest(CallToolRequestParams(name = "run", arguments = buildArgs { put("yaml", "- tapOn: x") })),
-            McpMaestroSessionManager(),
-        )
+        val result = runBlocking {
+            RunTool.handle(
+                CallToolRequest(CallToolRequestParams(name = "run", arguments = buildArgs { put("yaml", "- tapOn: x") })),
+                McpMaestroSessionManager(),
+            )
+        }
 
         assertThat(result.isError).isTrue()
         val text = (result.content.single() as TextContent).text

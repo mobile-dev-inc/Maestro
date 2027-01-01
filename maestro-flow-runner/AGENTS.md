@@ -1,6 +1,6 @@
 # maestro-flow-runner
 
-The flow suite runner. It finds a workspace's flows, selects and orders them into a suite, and runs the suite one flow after another through a `FlowExecutor` (the contract in `maestro-flow-executor`). Nothing uses the module yet.
+The flow suite runner. It finds a workspace's flows, selects and orders them into a suite, and runs the suite one flow after another through a `FlowExecutor` (the contract in `maestro-flow-executor`). `maestro test` and the MCP server's `run` tool in `maestro-cli` run their flows with it.
 
 ```kotlin
 val workspace = Workspace(root)

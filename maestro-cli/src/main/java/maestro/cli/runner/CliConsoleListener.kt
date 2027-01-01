@@ -1,35 +1,30 @@
 package maestro.cli.runner
 
-import maestro.orchestra.MaestroCommand
-import maestro.orchestra.debug.CommandOutcome
-import maestro.orchestra.debug.OrchestraListener
+import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
 import org.slf4j.LoggerFactory
 
-/** Console-output listener for `maestro test`: one log line per command lifecycle event. */
-class CliConsoleListener(private val shardPrefix: String = "") : OrchestraListener {
+/** Writes one log line when a command starts and one when it ends, so `maestro.log` shows how far a flow got. */
+class CliConsoleListener : FlowListener {
 
     private val logger = LoggerFactory.getLogger(CliConsoleListener::class.java)
+    private val descriptions = HashMap<Pair<String, Int>, String>()
 
-    override fun onCommandStart(cmd: MaestroCommand, sequenceNumber: Int, depth: Int) {
-        logger.info("${shardPrefix}${cmd.description()} RUNNING")
+    override suspend fun onStepStarted(event: StepStarted) {
+        descriptions[event.flowId to event.stepId] = event.description
+        logger.info("${event.description} RUNNING")
     }
 
-    override fun onCommandFinished(
-        cmd: MaestroCommand,
-        outcome: CommandOutcome,
-        startedAt: Long,
-        finishedAt: Long,
-    ) {
-        val word = when (outcome) {
-            is CommandOutcome.Completed -> "COMPLETED"
-            is CommandOutcome.Failed -> "FAILED"
-            is CommandOutcome.Skipped -> "SKIPPED"
-            is CommandOutcome.Warned -> "WARNED"
+    override suspend fun onStepFinished(event: StepFinished) {
+        val description = descriptions.remove(event.flowId to event.stepId) ?: return
+        val word = when (event.outcome) {
+            is StepOutcome.Passed -> "COMPLETED"
+            is StepOutcome.Failed -> "FAILED"
+            is StepOutcome.Skipped -> "SKIPPED"
+            is StepOutcome.Warned -> "WARNED"
         }
-        logger.info("${shardPrefix}${cmd.description()} $word")
-    }
-
-    override fun onCommandReset(cmd: MaestroCommand) {
-        logger.info("${shardPrefix}${cmd.description()} PENDING")
+        logger.info("$description $word")
     }
 }

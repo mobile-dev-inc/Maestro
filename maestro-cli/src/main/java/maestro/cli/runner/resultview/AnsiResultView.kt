@@ -21,21 +21,13 @@ package maestro.cli.runner.resultview
 
 import maestro.device.Device
 import maestro.device.Platform
-import maestro.cli.runner.CommandState
 import maestro.orchestra.debug.CommandStatus
 import maestro.device.DeviceSpec
-import maestro.orchestra.AssertWithAICommand
-import maestro.orchestra.ElementSelector
-import maestro.orchestra.LaunchAppCommand
-import maestro.orchestra.MaestroCommand
-import maestro.orchestra.TapOnElementCommand
-import maestro.orchestra.TapOnPointV2Command
 import maestro.utils.Insight
 import maestro.utils.chunkStringByWordCount
 import org.jline.jansi.Ansi
 
 class AnsiResultView(
-    private val prompt: String? = null,
     private val printCommandLogs: Boolean = true,
     private val useEmojis: Boolean = true,
     private val frameRecorder: FrameRecorder? = null,
@@ -87,26 +79,16 @@ class AnsiResultView(
             render(" ║\n")
             renderCommands(state.onFlowCompleteCommands)
         }
-        renderPrompt()
-    }
-
-    private fun Ansi.renderPrompt() {
-        prompt?.let {
-            render(" ║\n")
-            render(" ║  $prompt\n")
-        }
     }
 
     private fun Ansi.renderCommands(
-        commands: List<CommandState>,
+        commands: List<CommandRow>,
         indent: Int = 0,
     ) {
-        commands
-            .filter { it.command.asCommand()?.visible() ?: true }
-            .forEach { renderCommand(it, indent) }
+        commands.forEach { renderCommand(it, indent) }
     }
 
-    private fun Ansi.renderCommand(commandState: CommandState, indent: Int) {
+    private fun Ansi.renderCommand(commandState: CommandRow, indent: Int) {
         val statusSymbol = status(commandState.status)
 
         fgDefault()
@@ -114,7 +96,7 @@ class AnsiResultView(
         render(statusSymbol)
         render(" ".repeat(2))
 
-        renderCommandDescriptionSafely(commandState.command.description())
+        renderCommandDescriptionSafely(commandState.description)
 
         if (commandState.status == CommandStatus.SKIPPED) {
             render(" (skipped)")
@@ -181,7 +163,7 @@ class AnsiResultView(
         }
     }
 
-    private fun Ansi.printLogMessages(indent: Int, commandState: CommandState) {
+    private fun Ansi.printLogMessages(indent: Int, commandState: CommandRow) {
         renderLineStart(indent + 1)
         render("   ")   // Space that a status symbol would normally occupy
         render("@|yellow Log messages:|@\n")
@@ -280,7 +262,7 @@ class AnsiResultView(
 
 // Helper launcher to play around with presentation
 fun main() {
-    val view = AnsiResultView("> Press [ENTER] to restart the Flow\n")
+    val view = AnsiResultView()
 
     view.setState(
         UiState.Running(
@@ -292,25 +274,11 @@ fun main() {
                 platform = Platform.ANDROID,
                 deviceType = Device.DeviceType.EMULATOR
             ),
-            onFlowStartCommands = listOf(),
-            onFlowCompleteCommands = listOf(),
             commands = listOf(
-                CommandState(
-                    command = MaestroCommand(launchAppCommand = LaunchAppCommand("com.example.example")),
-                    status = CommandStatus.COMPLETED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(
-                        assertWithAICommand = AssertWithAICommand(
-                            assertion = "There are no bananas visible",
-                            optional = true
-                        ),
-                    ),
+                CommandRow(status = CommandStatus.COMPLETED, description = "Launch app \"com.example.example\""),
+                CommandRow(
                     status = CommandStatus.WARNED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
+                    description = "Assert with AI: There are no bananas visible",
                     insight = Insight(
                         message = """
                         |Assertion is false: There are no bananas visible
@@ -319,45 +287,12 @@ fun main() {
                         level = Insight.Level.WARNING,
                     ),
                 ),
-                CommandState(
-                    command = MaestroCommand(
-                        tapOnElement = TapOnElementCommand(
-                            selector = ElementSelector("id", "login")
-                        ),
-                    ),
-                    status = CommandStatus.SKIPPED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(
-                        tapOnElement = TapOnElementCommand(
-                            selector = ElementSelector("id", "login"),
-                            label = "Use JS value: \${output.some_var}",
-                        ),
-                    ),
-                    status = CommandStatus.RUNNING,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
-                    status = CommandStatus.PENDING,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
+                CommandRow(status = CommandStatus.SKIPPED, description = "Tap on id: login"),
+                CommandRow(status = CommandStatus.RUNNING, description = "Use JS value: \${output.some_var}"),
+                CommandRow(status = CommandStatus.PENDING, description = "Tap on point (50%, 25%)"),
+                CommandRow(
                     status = CommandStatus.FAILED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
-                    insight = Insight("This is insight message", Insight.Level.NONE),
-                ),
-                CommandState(
-                    command = MaestroCommand(tapOnPointV2Command = TapOnPointV2Command(point = "50%, 25%")),
-                    status = CommandStatus.FAILED,
-                    subOnStartCommands = listOf(),
-                    subOnCompleteCommands = listOf(),
+                    description = "Tap on point (50%, 25%)",
                     insight = Insight("This is an error message", Insight.Level.INFO),
                 ),
             )

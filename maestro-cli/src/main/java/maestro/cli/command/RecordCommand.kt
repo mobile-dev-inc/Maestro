@@ -30,14 +30,27 @@ import maestro.cli.analytics.RecordStartedEvent
 import maestro.cli.graphics.LocalVideoRenderer
 import maestro.cli.graphics.SkiaFrameRenderer
 import maestro.cli.report.TestDebugReporter
-import maestro.cli.runner.TestRunner
+import maestro.cli.runner.CliConsoleListener
+import maestro.cli.runner.StepViewListener
+import maestro.cli.session.asSessionPlan
+import maestro.cli.util.FlowEnv
+import maestro.cli.util.FlowLoadErrors
+import maestro.cli.util.WorkspaceRoot
+import maestro.flowexecutor.contract.FlowFile
+import maestro.flowexecutor.contract.FlowOptions
+import maestro.flowexecutor.contract.InvalidFlowException
+import maestro.flowrunner.InvalidFlowsException
+import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro2.Maestro2FlowExecutor
+import maestro.orchestra.WorkspaceConfig
+import maestro.orchestra.error.ValidationError
+import maestro.orchestra.yaml.YamlCommandReader
 import maestro.cli.runner.resultview.AnsiResultView
 import maestro.cli.runner.resultview.FrameRecorder
 import maestro.cli.runner.resultview.PlainTextResultView
 import maestro.cli.runner.resultview.TeeResultView
 import maestro.cli.session.MaestroSessionManager
 import maestro.cli.util.FileUtils.isWebFlow
-import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import okio.sink
 import picocli.CommandLine
 import picocli.CommandLine.Option
@@ -110,6 +123,13 @@ class RecordCommand : Callable<Int> {
             )
         }
 
+        if (flowFile.isDirectory) {
+            throw CommandLine.ParameterException(
+                commandSpec.commandLine(),
+                "Only single Flows are supported by \"maestro record\". $flowFile is a directory.",
+            )
+        }
+
         if (configFile != null && configFile?.exists()?.not() == true) {
             throw CliError("The config file ${configFile?.absolutePath} does not exist.")
         }
@@ -129,12 +149,20 @@ class RecordCommand : Callable<Int> {
             parent?.deviceId
         }
 
-        val plan = WorkspaceExecutionPlanner.plan(
-            input = setOf(flowFile.toPath()),
-            includeTags = emptyList(),
-            excludeTags = emptyList(),
-            config = configFile?.toPath()
-        )
+        val executor = Maestro2FlowExecutor()
+        val flowPath = flowFile.toPath().toAbsolutePath()
+        val flow = FlowFile(path = flowPath, workspaceRoot = WorkspaceRoot.of(listOf(flowPath)))
+        val flowInfo = try {
+            executor.readFlow(flow)
+        } catch (e: InvalidFlowException) {
+            val asSuiteError = InvalidFlowsException(mapOf(flow to e.diagnostics))
+            throw CliError(FlowLoadErrors.messageForOneFile(asSuiteError, flowPath, flow.workspaceRoot))
+        }
+        val workspaceConfig = try {
+            configFile?.let { YamlCommandReader.readWorkspaceConfig(it.toPath().toAbsolutePath()) } ?: WorkspaceConfig()
+        } catch (e: ValidationError) {
+            throw CliError(e.message)
+        }
 
         return MaestroSessionManager.newSession(
             host = parent?.host,
@@ -143,17 +171,10 @@ class RecordCommand : Callable<Int> {
             deviceId = deviceId,
             teamId = appleTeamId,
             platform = parent?.platform,
-            executionPlan = plan,
+            executionPlan = workspaceConfig.asSessionPlan(),
             block = { session ->
                 val maestro = session.maestro
                 val device = session.device
-
-                if (flowFile.isDirectory) {
-                    throw CommandLine.ParameterException(
-                        commandSpec.commandLine(),
-                        "Only single Flows are supported by \"maestro record\". $flowFile is a directory.",
-                    )
-                }
 
                 // The video overlay always shows AnsiResultView's status board, which the renderer expects.
                 // Without ANSI, the terminal gets plain text and the board is rendered for the recorder only.
@@ -174,15 +195,17 @@ class RecordCommand : Callable<Int> {
                     }
                     recordingStartedAt = recording.startedAt
                     recording.use {
-                        TestRunner.runSingle(
-                            maestro,
-                            device,
-                            flowFile,
-                            env,
-                            resultView,
-                            path,
-                            deviceId = parent?.deviceId,
-                        ).also { recordingStoppedAt = Instant.now() }
+                        // The step view shows the flow and says why it failed, as `maestro test` does for one flow.
+                        val stepView = StepViewListener(flowInfo, device, resultView, deviceIsGone = { maestro.isShutDown() })
+                        stepView.showPending()
+                        val options = FlowOptions(
+                            env = FlowEnv.external(env, parent?.deviceId),
+                            outputDir = TestDebugReporter.createFlowDir(path, flowInfo.name),
+                        )
+                        val result = runBlocking {
+                            executor.execute(flow, maestro, options, listOf(stepView, CliConsoleListener()))
+                        }
+                        (if (result.verdict == Verdict.Passed) 0 else 1).also { recordingStoppedAt = Instant.now() }
                     }
                 }
 

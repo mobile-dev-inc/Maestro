@@ -1,13 +1,9 @@
 package maestro.cli.runner.resultview
 
 import com.google.common.truth.Truth.assertThat
-import maestro.cli.runner.CommandState
 import maestro.orchestra.debug.CommandStatus
-import maestro.orchestra.AssertConditionCommand
-import maestro.orchestra.Condition
-import maestro.orchestra.ElementSelector
-import maestro.orchestra.MaestroCommand
-import maestro.orchestra.RunFlowCommand
+import maestro.utils.Insight
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
@@ -25,13 +21,18 @@ class PlainTextResultViewTest {
         System.setOut(PrintStream(outputStream))
     }
 
-    private fun tearDown() {
+    @AfterEach
+    fun tearDown() {
         System.setOut(originalOut)
     }
 
-    private fun getOutput(): String {
-        return outputStream.toString()
-    }
+    private fun getOutput(): String = outputStream.toString()
+
+    private fun assertVisible(text: String, status: CommandStatus = CommandStatus.COMPLETED) =
+        CommandRow(status = status, description = "Assert that \"$text\" is visible")
+
+    private fun runFlow(file: String, vararg commands: CommandRow, status: CommandStatus = CommandStatus.COMPLETED) =
+        CommandRow(status = status, description = "Run $file", subCommands = commands.toList())
 
     /**
      * This test verifies that deeply nested runFlow commands are all printed correctly.
@@ -58,133 +59,17 @@ class PlainTextResultViewTest {
     fun `nested runFlow commands should all be printed correctly`() {
         // Given
         val resultView = PlainTextResultView()
-
-        // Create a deeply nested structure similar to the bug scenario:
-        // main flow -> runFlow (tests.yml) -> runFlow (test1.yml) -> assertVisible
-
-        val deepestCommand = MaestroCommand(
-            assertConditionCommand = AssertConditionCommand(
-                condition = Condition(visible = ElementSelector(textRegex = "hello"))
-            )
-        )
-
-        val deepestCommandState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = deepestCommand,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = null
-        )
-
-        // test1.yml - contains assertVisible
-        val test1RunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(deepestCommand),
-                sourceDescription = "test1.yml",
-                config = null
-            )
-        )
-
-        val test1State = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = test1RunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(deepestCommandState)
-        )
-
-        // test2.yml - another nested flow
-        val test2RunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(deepestCommand),
-                sourceDescription = "test2.yml",
-                config = null
-            )
-        )
-
-        val test2State = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = test2RunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(deepestCommandState.copy())
-        )
-
-        // tests.yml - contains test1 and test2
-        val testsRunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(test1RunFlow, test2RunFlow),
-                sourceDescription = "tests.yml",
-                config = null
-            )
-        )
-
-        val testsState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = testsRunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(test1State, test2State)
-        )
-
-        // open_app.yml - simple flow
-        val openAppRunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(deepestCommand),
-                sourceDescription = "open_app.yml",
-                config = null
-            )
-        )
-
-        val openAppState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = openAppRunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(deepestCommandState.copy())
-        )
-
-        // login_to_app.yml - contains a conditional runFlow
-        val conditionalRunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(deepestCommand),
-                condition = Condition(visible = ElementSelector(textRegex = "name@example.com")),
-                sourceDescription = null,
-                config = null
-            )
-        )
-
-        val conditionalState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = conditionalRunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(deepestCommandState.copy())
-        )
-
-        val loginRunFlow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(conditionalRunFlow),
-                sourceDescription = "login_to_app.yml",
-                config = null
-            )
-        )
-
-        val loginState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = loginRunFlow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(conditionalState)
-        )
-
-        // Main flow state with all commands
         val state = UiState.Running(
             flowName = "main.yml",
             commands = listOf(
-                openAppState,
-                loginState,
-                testsState  // This was the problematic flow that wasn't being printed
+                runFlow("open_app.yml", assertVisible("hello")),
+                runFlow("login_to_app.yml", runFlow("when name@example.com is visible", assertVisible("hello"))),
+                // This was the flow that wasn't being printed
+                runFlow(
+                    "tests.yml",
+                    runFlow("test1.yml", assertVisible("hello")),
+                    runFlow("test2.yml", assertVisible("hello")),
+                ),
             )
         )
 
@@ -193,59 +78,24 @@ class PlainTextResultViewTest {
 
         // Then
         val output = getOutput()
-        tearDown()
-
-        // Verify all nested flows are printed
         assertThat(output).contains("Run open_app.yml")
         assertThat(output).contains("Run login_to_app.yml")
-        assertThat(output).contains("Run tests.yml")  // This was missing before the fix
-        assertThat(output).contains("Run test1.yml")  // Nested inside tests.yml
-        assertThat(output).contains("Run test2.yml")  // Nested inside tests.yml
+        assertThat(output).contains("Run tests.yml")
+        assertThat(output).contains("Run test1.yml")
+        assertThat(output).contains("Run test2.yml")
 
-        // Verify the deepest commands are also printed (assertVisible)
-        // Count occurrences - we should have multiple "Assert that" for each nested flow
+        // Every nested flow's assertVisible is printed too
         val assertCount = output.split("Assert that").size - 1
-        assertThat(assertCount).isAtLeast(3)  // At least 3 assertVisible commands should be printed
+        assertThat(assertCount).isAtLeast(3)
     }
 
     @Test
     fun `multiple calls with same nested structure should not duplicate output`() {
         // Given
         val resultView = PlainTextResultView()
-
-        val command = MaestroCommand(
-            assertConditionCommand = AssertConditionCommand(
-                condition = Condition(visible = ElementSelector(textRegex = "hello"))
-            )
-        )
-
-        val commandState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = command,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = null
-        )
-
-        val runFlowCommand = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(command),
-                sourceDescription = "test.yml",
-                config = null
-            )
-        )
-
-        val runFlowState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = runFlowCommand,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(commandState)
-        )
-
         val state = UiState.Running(
             flowName = "main.yml",
-            commands = listOf(runFlowState)
+            commands = listOf(runFlow("test.yml", assertVisible("hello")))
         )
 
         // When - call setState multiple times (simulating UI updates)
@@ -253,11 +103,8 @@ class PlainTextResultViewTest {
         resultView.setState(state)
         resultView.setState(state)
 
-        // Then
+        // Then - printed once despite multiple setState calls
         val output = getOutput()
-        tearDown()
-
-        // Should only print once despite multiple setState calls
         val flowNameCount = output.split("Flow main.yml").size - 1
         assertThat(flowNameCount).isEqualTo(1)
 
@@ -269,56 +116,9 @@ class PlainTextResultViewTest {
     fun `three levels of nested runFlow should all print`() {
         // Given
         val resultView = PlainTextResultView()
-
-        // Level 3: deepest assert
-        val assertCommand = MaestroCommand(
-            assertConditionCommand = AssertConditionCommand(
-                condition = Condition(visible = ElementSelector(textRegex = "deep"))
-            )
-        )
-        val assertState = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = assertCommand,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = null
-        )
-
-        // Level 2: middle runFlow (level2.yml)
-        val level2Flow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(assertCommand),
-                sourceDescription = "level2.yml",
-                config = null
-            )
-        )
-        val level2State = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = level2Flow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(assertState)
-        )
-
-        // Level 1: outer runFlow (level1.yml)
-        val level1Flow = MaestroCommand(
-            runFlowCommand = RunFlowCommand(
-                commands = listOf(level2Flow),
-                sourceDescription = "level1.yml",
-                config = null
-            )
-        )
-        val level1State = CommandState(
-            status = CommandStatus.COMPLETED,
-            command = level1Flow,
-            subOnStartCommands = null,
-            subOnCompleteCommands = null,
-            subCommands = listOf(level2State)
-        )
-
         val state = UiState.Running(
             flowName = "main.yml",
-            commands = listOf(level1State)
+            commands = listOf(runFlow("level1.yml", runFlow("level2.yml", assertVisible("deep"))))
         )
 
         // When
@@ -326,12 +126,92 @@ class PlainTextResultViewTest {
 
         // Then
         val output = getOutput()
-        tearDown()
-
-        // All levels should be printed
         assertThat(output).contains("Run level1.yml")
         assertThat(output).contains("Run level2.yml")
         assertThat(output).contains("Assert that")
     }
-}
 
+    @Test
+    fun `a command is printed when it starts and its status is added when it ends`() {
+        // Given
+        val resultView = PlainTextResultView()
+        fun state(status: CommandStatus) = UiState.Running(flowName = "main", commands = listOf(assertVisible("hello", status)))
+
+        // When
+        resultView.setState(state(CommandStatus.PENDING))
+        resultView.setState(state(CommandStatus.RUNNING))
+        val whileRunning = getOutput()
+        resultView.setState(state(CommandStatus.FAILED))
+
+        // Then
+        assertThat(whileRunning).isEqualTo(" > Flow main\nAssert that \"hello\" is visible...")
+        assertThat(getOutput()).isEqualTo(" > Flow main\nAssert that \"hello\" is visible... FAILED\n")
+    }
+
+    @Test
+    fun `a command that holds others is printed around them, with its hooks under their own headings`() {
+        // Given
+        val resultView = PlainTextResultView()
+        val state = UiState.Running(
+            flowName = "main",
+            commands = listOf(
+                CommandRow(
+                    status = CommandStatus.COMPLETED,
+                    description = "Run sub.yaml",
+                    subOnStartCommands = listOf(assertVisible("before")),
+                    subCommands = listOf(assertVisible("inside")),
+                    subOnCompleteCommands = listOf(assertVisible("after")),
+                ),
+            ),
+        )
+
+        // When
+        resultView.setState(state)
+
+        // Then
+        assertThat(getOutput()).isEqualTo(
+            """
+            | > Flow main
+            |Run sub.yaml...
+            |  > On Flow Start
+            |  Assert that "before" is visible... COMPLETED
+            |  Assert that "inside" is visible... COMPLETED
+            |  > On Flow Complete
+            |  Assert that "after" is visible... COMPLETED
+            |Run sub.yaml... COMPLETED
+            |
+            """.trimMargin()
+        )
+    }
+
+    @Test
+    fun `a warning is printed under the command it belongs to`() {
+        // Given
+        val resultView = PlainTextResultView()
+        val state = UiState.Running(
+            flowName = "main",
+            commands = listOf(
+                assertVisible("hello", CommandStatus.WARNED).copy(insight = Insight("Element not found", Insight.Level.WARNING)),
+            ),
+        )
+
+        // When
+        resultView.setState(state)
+
+        // Then
+        assertThat(getOutput()).contains("... WARNED\n")
+        assertThat(getOutput()).contains("Warning: Element not found")
+    }
+
+    @Test
+    fun `an error is printed as it is`() {
+        // Given
+        val resultView = PlainTextResultView()
+
+        // When
+        resultView.setState(UiState.Error("The device went away"))
+
+        // Then
+        assertThat(getOutput()).isEqualTo("The device went away\n")
+    }
+}

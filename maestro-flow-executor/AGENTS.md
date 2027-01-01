@@ -1,6 +1,6 @@
 # maestro-flow-executor
 
-Flow executors and the contract they implement. The module holds the contract and one executor, the Maestro 2 executor, which puts the existing YAML parser and `Orchestra` behind the contract. A second executor will implement the same contract, in its own package. Nothing outside this module uses an executor yet.
+Flow executors and the contract they implement. The module holds the contract and one executor, the Maestro 2 executor, which puts the existing YAML parser and `Orchestra` behind the contract. A second executor will implement the same contract, in its own package. `maestro-cli` runs every local flow with the Maestro 2 executor: `maestro test` and the MCP server's `run` tool through `maestro-flow-runner`, and `maestro record` directly.
 
 ## Layout
 
