@@ -11,6 +11,7 @@ import java.nio.file.Path
 import java.time.Instant
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
+import kotlin.reflect.full.declaredMemberFunctions
 import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
@@ -71,6 +72,22 @@ class FlowEventSchemaTest {
         }
 
         assertWithMessage("Properties of schema classes that are not primary constructor parameters").that(outside).isEmpty()
+    }
+
+    /**
+     * A function named like a getter, `getX()` or `isX()`, is a property to a serialiser that reads Java beans,
+     * and neither the golden file nor the test above would show it. So a schema class declares no function of
+     * its own at all. What the compiler writes for a data class is left out.
+     */
+    @Test
+    fun `a schema class declares no function`() {
+        val declared = schemaClasses().flatMap { type ->
+            type.declaredMemberFunctions.map {
+                it.name
+            }.filterNot { GENERATED_FUNCTION.matches(it) }.map { "${type.simpleName}.$it()" }
+        }
+
+        assertWithMessage("Functions that schema classes declare").that(declared).isEmpty()
     }
 
     @Test
@@ -164,6 +181,9 @@ class FlowEventSchemaTest {
 
         val PLAIN_TYPES =
             setOf(String::class, Int::class, Long::class, Boolean::class, List::class, Map::class, Path::class, Instant::class)
+
+        /** The functions the compiler writes for a data class. */
+        val GENERATED_FUNCTION = Regex("""copy|equals|hashCode|toString|component\d+""")
 
         val ARTIFACT_TYPES =
             setOf(ArtifactManifest::class, ArtifactEntry::class, ArtifactKind::class, ArtifactFormat::class)

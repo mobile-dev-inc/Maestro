@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.io.path.extension
-import kotlin.io.path.readLines
+import kotlin.io.path.readText
 
 /**
  * The module's import rules. The packages in this module compile together, so the compiler does not keep
@@ -21,8 +21,8 @@ import kotlin.io.path.readLines
  * artifact manifest's, because `Orchestra` uses the manifest types and can't depend on the module that
  * wraps it.
  *
- * The tests read the `import` lines of the source files. A name written out in full in the code, without an
- * import, is not seen.
+ * The tests read the `import` lines of the source files, with comments taken out first. A name written out
+ * in full in the code, without an import, is not seen.
  */
 class ImportRulesTest {
 
@@ -101,13 +101,20 @@ class ImportRulesTest {
 
     /** The names a file imports, without the `import` keyword or an alias. A line may hold several, with `;` between them. */
     private fun importsOf(file: Path): List<String> =
-        file.readLines().flatMap {
-            it.split(';')
-        }.mapNotNull { statement -> IMPORT.matchEntire(statement.trim())?.groupValues?.get(1) }
+        statementsOf(file).mapNotNull { statement -> IMPORT.matchEntire(statement)?.groupValues?.get(1) }
 
     /** The package a file declares, or null if it declares none. */
     private fun packageOf(file: Path): String? =
-        file.readLines().firstNotNullOfOrNull { line -> PACKAGE.matchEntire(line.trim())?.groupValues?.get(1) }
+        statementsOf(file).firstNotNullOfOrNull { statement -> PACKAGE.matchEntire(statement)?.groupValues?.get(1) }
+
+    /**
+     * A file's text without its comments, split at line ends and at `;`. A comment becomes a space, so
+     * `import/**/a.b` reads as `import a.b`, and an import that follows a comment on its line is still seen.
+     */
+    private fun statementsOf(file: Path): List<String> =
+        file.readText().replace(BLOCK_COMMENT, " ").replace(LINE_COMMENT, "").lines().flatMap {
+            it.split(';')
+        }.map { it.trim() }
 
     private companion object {
         const val ROOT_PACKAGE = "maestro.flowexecutor"
@@ -121,5 +128,9 @@ class ImportRulesTest {
         val IMPORT = Regex("""import\s+([^\s;]+).*""")
 
         val PACKAGE = Regex("""package\s+([^\s;]+).*""")
+
+        val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
+
+        val LINE_COMMENT = Regex("""//.*""")
     }
 }
