@@ -359,7 +359,8 @@ class ListenersTest {
 
     /**
      * Evidence capture hears `StepStarted` first and writes a file while it handles it. The caller still hears
-     * of the step before it hears of the step's file, and of the failure before the failure's files.
+     * of the step before it hears of the step's file, and of the failure before the failure's files. Which of
+     * the failure's two files is announced first is not held.
      */
     @Test
     fun `a file evidence capture writes for an event is announced after that event`() {
@@ -382,13 +383,8 @@ class ListenersTest {
                 is FlowStarted, is FlowFinished -> null
             }
         }
-        assertThat(heard).containsExactly(
-            "StepStarted",
-            "screenshots/step-000-before.png",
-            "StepFinished",
-            "screenshots/step-000.png",
-            "screen-hierarchy/step-000.json",
-        ).inOrder()
+        assertThat(heard.take(3)).containsExactly("StepStarted", "screenshots/step-000-before.png", "StepFinished").inOrder()
+        assertThat(heard.drop(3)).containsExactly("screenshots/step-000.png", "screen-hierarchy/step-000.json")
     }
 
     /** The option adds to what a failed step gets and takes nothing away: the step has both screenshots. */

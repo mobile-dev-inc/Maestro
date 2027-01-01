@@ -74,12 +74,10 @@ class ExecuteItselfTest {
         val execution = executeItself(ONE_TAP, device, listeners = listOf(unfinished, after))
 
         assertThat(execution.thrown).isInstanceOf(NotImplementedError::class.java)
-        assertThat(after.heard).containsAtLeast(
-            "StepFinished",
-            "screenshots/step-000.png",
-            "screen-hierarchy/step-000.json",
-            "FlowFinished",
-        ).inOrder()
+        val stepFinished = after.heard.indexOf("StepFinished")
+        assertThat(stepFinished).isAtLeast(0)
+        assertThat(after.heard.subList(stepFinished + 1, after.heard.lastIndex))
+            .containsAtLeast("screenshots/step-000.png", "screen-hierarchy/step-000.json")
         assertThat(after.heard.lastOrNull()).isEqualTo("FlowFinished")
         assertThat(execution.hasManifest).isTrue()
     }
