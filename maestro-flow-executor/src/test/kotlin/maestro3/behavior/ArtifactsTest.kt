@@ -19,6 +19,7 @@ import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_F
 import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.utils.artifacts.ArtifactKind
 import maestro.utils.artifacts.ArtifactManifest
 import org.junit.jupiter.api.Test
@@ -147,6 +148,32 @@ class ArtifactsTest {
         assertThat(execution.returned?.artifacts).isEqualTo(execution.manifest)
         val sentWithFlowFinished = execution.events.filterIsInstance<FlowFinished>().map { it.result.artifacts }
         assertThat(sentWithFlowFinished).containsExactly(execution.manifest)
+    }
+
+    /** The sink is the real artifact writer, asked to finish twice: what a teardown that finishes it again sees. */
+    @Test
+    fun `finishing the artifacts twice writes the log once and gives the same manifest`() {
+        val flow = """
+            appId: com.example
+            ---
+            - takeScreenshot: a
+        """
+        val manifests = mutableListOf<ArtifactManifest>()
+        class FinishedTwice(private val real: ArtifactSink) : ArtifactSink by real {
+            override suspend fun finish(): ArtifactManifest {
+                manifests += real.finish()
+                manifests += real.finish()
+                return manifests.last()
+            }
+        }
+
+        val execution = execute(flow, ports = { it.copy(artifacts = FinishedTwice(it.artifacts)) })
+
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.MAESTRO_LOG })
+            .containsExactly(ArtifactWritten("flow.yaml", null, ArtifactKind.MAESTRO_LOG, "logs/maestro.log"))
+        assertThat(manifests).hasSize(2)
+        assertThat(manifests[1]).isSameInstanceAs(manifests[0])
+        assertThat(execution.returned?.artifacts).isEqualTo(execution.manifest)
     }
 
     @Test
