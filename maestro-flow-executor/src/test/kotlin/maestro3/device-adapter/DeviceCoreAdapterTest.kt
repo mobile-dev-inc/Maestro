@@ -1,5 +1,6 @@
 package maestro.flowexecutor.maestro3.deviceadapter
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import dev.mobile.devicecore.prototype.api.AbsentVia
@@ -12,6 +13,8 @@ import dev.mobile.devicecore.prototype.api.Outcome
 import dev.mobile.devicecore.prototype.api.Rect
 import dev.mobile.devicecore.prototype.api.Resolution
 import dev.mobile.devicecore.prototype.api.ResolvedChannel
+import dev.mobile.devicecore.prototype.api.ScreenElement
+import dev.mobile.devicecore.prototype.api.ScreenRead
 import dev.mobile.devicecore.prototype.api.SearchedSurface
 import dev.mobile.devicecore.prototype.api.SelectorEvidence
 import dev.mobile.devicecore.prototype.api.SelectorWithState
@@ -133,6 +136,58 @@ class DeviceCoreAdapterTest {
         assertThat(withoutScreenshot.hierarchyJson).isNotNull()
         assertThat(withoutHierarchy.screenshotPng).isEqualTo(PNG_1X1)
         assertThat(withoutHierarchy.hierarchyJson).isNull()
+    }
+
+    /**
+     * A button inside a panel. An element is written with the four names a selector can find it by, null where
+     * it has none, its bounds, and the places in the list of the elements it is inside. Its flags are not written.
+     */
+    @Test
+    fun `the hierarchy is the elements in the order read, each with its names, its bounds and what it is inside`() {
+        val panel = ScreenElement(
+            text = null,
+            label = "Checkout",
+            placeholder = null,
+            id = "panel",
+            bounds = Rect(x = 0, y = 100, width = 400, height = 300),
+            insideOf = emptyList(),
+            actionability = FLAGS,
+        )
+        val button = ScreenElement(
+            text = "Pay",
+            label = null,
+            placeholder = null,
+            id = null,
+            bounds = Rect(x = 20, y = 120, width = 80, height = 40),
+            insideOf = listOf(0),
+            actionability = FLAGS,
+        )
+        device.elementsAnswers = { ScreenRead.Elements(listOf(panel, button)) }
+
+        val hierarchy = runBlocking { adapter.captureScreen() }.hierarchyJson
+
+        val expected = """
+            {"elements": [
+              {"text": null, "label": "Checkout", "placeholder": null, "id": "panel",
+               "bounds": {"x": 0, "y": 100, "width": 400, "height": 300}, "insideOf": []},
+              {"text": "Pay", "label": null, "placeholder": null, "id": null,
+               "bounds": {"x": 20, "y": 120, "width": 80, "height": 40}, "insideOf": [0]}
+            ]}
+        """
+        assertThat(JSON.readTree(hierarchy)).isEqualTo(JSON.readTree(expected))
+    }
+
+    /** A screen that was read and holds nothing has a hierarchy, with no elements. One that was not read has none. */
+    @Test
+    fun `a screen device-core could not read has no hierarchy`() {
+        assertWithMessage("the hierarchy of a screen that was read, before one that was not")
+            .that(runBlocking { adapter.captureScreen() }.hierarchyJson).isNotNull()
+        device.elementsAnswers = { ScreenRead.Unreadable("a web page on the screen could not be read") }
+
+        val capture = runBlocking { adapter.captureScreen() }
+
+        assertThat(capture.hierarchyJson).isNull()
+        assertThat(capture.screenshotPng).isEqualTo(PNG_1X1)
     }
 
     /** What device-core throws for a member a platform has not built is an `Error`, and not an `Exception`. */
@@ -449,6 +504,7 @@ class DeviceCoreAdapterTest {
 
     private companion object {
         const val REPORT = "the platform's report of the crash"
+        val JSON = ObjectMapper()
 
         val REACHED = StateOutcome.Reached(FoundVia.IMMEDIATE)
         val BOX = Rect(x = 10, y = 20, width = 100, height = 40)
