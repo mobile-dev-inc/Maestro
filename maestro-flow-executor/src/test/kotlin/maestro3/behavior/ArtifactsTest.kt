@@ -80,7 +80,7 @@ class ArtifactsTest {
             appId: com.example
             ---
             - takeScreenshot:
-                path: a
+                name: a
                 optional: true
         """
         val notFound = StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
