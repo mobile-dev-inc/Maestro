@@ -33,13 +33,21 @@ class CommandFieldsTest {
         assertThat(neither).isEmpty()
     }
 
+    /**
+     * A map of `Expr`s, such as `env`, holds scripts too. Its key has no one value type, so it is looked for among
+     * all of the command's keys.
+     */
     @Test
     fun `every Expr field of every command has a declared key`() {
         val exprFields = commandClasses.associate { commandName(it) to exprFieldsOf(it) }
+        val mapsOfExprs = commandClasses.flatMap { type -> mapFieldsOf(type).map { "${commandName(type)}.$it" } }
 
         val declared = CommandSpecs.all.associate { spec -> spec.name to typedFieldsOf(spec) }
+        val everyDeclared = CommandSpecs.all.flatMap { spec -> spec.keys.map { "${spec.name}.${it.field}" } }
 
         assertThat(declared).isEqualTo(exprFields)
+        assertThat(mapsOfExprs).containsAtLeast("runFlow.env", "runScript.env")
+        assertThat(everyDeclared).containsAtLeastElementsIn(mapsOfExprs)
     }
 
     /** The property each key with a value type fills. */
@@ -57,6 +65,10 @@ class CommandFieldsTest {
                 else -> emptyList()
             }
         }.toSortedSet()
+
+    /** The name of every property of [type] that is a map whose values are `Expr`s. */
+    private fun mapFieldsOf(type: KClass<*>): List<String> =
+        constructorFields(type).filter { (_, fieldType) -> fieldType.classifier == Map::class }.map { (name, _) -> name }
 
     private fun mayBeHeld(type: KType): Boolean {
         val arguments = type.arguments.map { it.type?.classifier }

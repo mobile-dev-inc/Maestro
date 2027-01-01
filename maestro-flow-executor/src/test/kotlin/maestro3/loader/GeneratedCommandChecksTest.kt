@@ -2,13 +2,33 @@ package maestro.flowexecutor.maestro3.loader
 
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.behavior.Ended
 import maestro.flowexecutor.maestro3.behavior.FakeDevice
 import maestro.flowexecutor.maestro3.behavior.execute
 import maestro.flowexecutor.maestro3.behavior.load
+import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
+import maestro.flowexecutor.maestro3.commands.BoolType
+import maestro.flowexecutor.maestro3.commands.CommonKeys
+import maestro.flowexecutor.maestro3.commands.Condition
+import maestro.flowexecutor.maestro3.commands.Element
+import maestro.flowexecutor.maestro3.commands.ElementOrPoint
+import maestro.flowexecutor.maestro3.commands.ElementSelector
+import maestro.flowexecutor.maestro3.commands.Expr
 import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
+import maestro.flowexecutor.maestro3.commands.MillisType
+import maestro.flowexecutor.maestro3.commands.NamedType
+import maestro.flowexecutor.maestro3.commands.NonBlankTextType
+import maestro.flowexecutor.maestro3.commands.PercentType
+import maestro.flowexecutor.maestro3.commands.Point
 import maestro.flowexecutor.maestro3.commands.PointType
+import maestro.flowexecutor.maestro3.commands.TextType
+import maestro.flowexecutor.maestro3.commands.ValueType
+import maestro.flowexecutor.maestro3.commands.WholeNumberType
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.DynamicTest.dynamicTest
 import org.junit.jupiter.api.Test
@@ -19,20 +39,33 @@ import org.snakeyaml.engine.v2.api.DumpSettings
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.common.FlowStyle
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.reflect.KClass
+import kotlin.reflect.full.primaryConstructor
 
 /**
- * The checks every command gets without a case written for it, generated from the key declarations in
- * [CommandSpecs]. A command added later is checked as soon as it has a class.
+ * The checks every command gets without a case written for it, generated from the command classes and the key
+ * declarations in [CommandSpecs]. A command added later is checked as soon as it has a class.
  *
- * Each check is made on the command's own example, with one key changed. How a key is changed:
+ * A check is made for every place a command can hold a script. The places are read from the command's class:
+ *
+ * - each `Expr` property, and each one of the element, the point and the common keys it holds, is a key
+ *   written beside the command's other keys: `tapOn.timeout`.
+ * - each `Expr` property of a condition is written under the condition's key, and an element's under `visible`
+ *   and under `notVisible`, each in turn: `runFlow.when.visible.text`, `runFlow.when.notVisible.text`,
+ *   `runFlow.when.true`.
+ * - a map of `Expr`s, such as `env`, is the key with one entry under it: `runFlow.env`.
+ *
+ * The name of a key is the one its declaration gives for that property (`KeySpec.field`).
+ *
+ * Each check is made on the command's own example, with that one place changed:
  *
  * - The example is one command in its long form, as a flow writes it: `- tapOn: { text: Login }`, in block or
  *   flow style.
- * - A key the example writes is changed where it is written, under another key included (a condition's keys,
- *   under `when` or `while`). A key the example does not write is added beside the command's other keys.
- * - A command takes an element or a point, never both. So setting a point takes the element's keys out, and
- *   setting an element's key takes the point out.
+ * - A key beside the command's other keys is set there. A command takes an element or a point, never both, so
+ *   setting a point takes the element's keys out, and setting an element's key takes the point out.
+ * - A condition's key replaces the whole condition with one that has that key alone, on an element found by
+ *   `text` when the key is not `text` itself.
  * - A file the example names, by a value that ends in `.yaml`, `.yml` or `.js`, is written beside the flow.
  *
  * A command's name is taken from its class: `TapOnCommand` is `tapOn`. A command with no declaration gets one
@@ -45,18 +78,32 @@ class GeneratedCommandChecksTest {
         assertThat(CommandSpecs.all.map { it.name }).containsExactlyElementsIn(commandNames)
     }
 
+    /**
+     * The script gives text that fits the key: `"2"` for a number, `"true"` for a boolean. The flow loads, and
+     * executed, no step ends with a value that did not fit. A loop in the example ends, because the device stops
+     * seeing any element after its first look.
+     */
     @TestFactory
-    fun `every typed key accepts a script`(): List<DynamicTest> = forEveryTypedKey("accepts \${...}") { spec, key ->
-        val flow = flowOf(spec) { keys -> setToScript(keys, spec, key) }
+    fun `every place a script can be written accepts one`(): List<DynamicTest> = forEveryPlace("accepts \${...}") { spec, place ->
+        val flow = flowOf(spec, fitting(place.key.type)) { keys -> mark(keys, spec, place) }
+        val looks = AtomicInteger()
+        val device = FakeDevice { step ->
+            val isALook = step is AssertVisibleStep || step is AssertNotVisibleStep
+            if (isALook && looks.incrementAndGet() > 1) StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")) else StepOutcome.Passed
+        }
 
         assertWithMessage(flow).that(load(flow, filesNamedIn(spec)).map { it.message }).isEmpty()
+        val execution = execute(flow, device, filesNamedIn(spec))
+
+        assertWithMessage(flow).that(execution.steps).isNotEmpty()
+        assertWithMessage(flow).that(execution.steps.filter { it.failureCode == VALUE_INVALID }).isEmpty()
     }
 
-    /** `X` is not set, so the script gives `undefined`, which no field takes. */
+    /** The script gives a value of a kind the key does not take: a number for a boolean, a boolean for any other. */
     @TestFactory
-    fun `every typed key goes through the conversion table`(): List<DynamicTest> =
-        forEveryTypedKey("goes through the conversion table") { spec, key ->
-            val flow = flowOf(spec) { keys -> setToScript(keys, spec, key) }
+    fun `every place a script can be written goes through the conversion table`(): List<DynamicTest> =
+        forEveryPlace("goes through the conversion table") { spec, place ->
+            val flow = flowOf(spec, ofTheWrongKind(place.key.type)) { keys -> mark(keys, spec, place) }
             val device = FakeDevice()
 
             val execution = execute(flow, device, filesNamedIn(spec))
@@ -67,7 +114,7 @@ class GeneratedCommandChecksTest {
         }
 
     @TestFactory
-    fun `every command rejects an unknown key`(): List<DynamicTest> = commandNames.map { command ->
+    fun `every command rejects an unknown key`(): List<DynamicTest> = commandClasses.keys.map { command ->
         dynamicTest("$command rejects an unknown key") {
             val flow = flowOf(specOf(command)) { keys -> keys["colour"] = "red" }
 
@@ -78,34 +125,64 @@ class GeneratedCommandChecksTest {
         }
     }
 
-    private fun forEveryTypedKey(check: String, body: (CommandSpec, KeySpec) -> Unit): List<DynamicTest> = commandNames.flatMap { command ->
-        val spec = CommandSpecs.all.singleOrNull { it.name == command }
-        val typed = spec?.keys.orEmpty().filter { it.type != null }
-        val nothingToCheck = when {
-            spec == null -> "there is no CommandSpec for `$command`, so no key of it can be checked"
-            typed.isEmpty() -> "`$command` declares no typed key, and every command takes `optional`"
-            else -> null
-        }
-        if (spec == null || nothingToCheck != null) {
-            listOf(dynamicTest("$command $check") { fail(nothingToCheck) })
-        } else {
-            typed.map { key -> dynamicTest("$command.${key.name} $check") { body(spec, key) } }
-        }
+    /**
+     * One place a command's YAML can hold a script.
+     *
+     * @property path the keys it is under, from the command's own keys: empty, `[when, visible]`, `[when]`.
+     * @property key the declaration of the key itself.
+     * @property entries whether the key holds a map whose values are the scripts, as `env` does.
+     */
+    private class Place(val path: List<String>, val key: KeySpec, val entries: Boolean) {
+        val name: String = (path + key.name).joinToString(".")
     }
+
+    private fun forEveryPlace(check: String, body: (CommandSpec, Place) -> Unit): List<DynamicTest> =
+        commandClasses.flatMap { (command, type) ->
+            val spec = CommandSpecs.all.singleOrNull { it.name == command }
+            val places = spec?.let { runCatching { placesOf(it, type) } }
+            when {
+                spec == null -> listOf(dynamicTest("$command $check") { fail(noSpecFor(command)) })
+                places?.isSuccess != true -> listOf(dynamicTest("$command $check") { places?.getOrThrow() })
+                else -> places.getOrThrow().map { place -> dynamicTest("$command.${place.name} $check") { body(spec, place) } }
+            }
+        }
+
+    private fun noSpecFor(command: String) = "there is no CommandSpec for `$command`, so no key of it can be checked"
+
+    /** Every place [type], or what it holds, has an `Expr`. Every command has at least `optional`. */
+    private fun placesOf(spec: CommandSpec, type: KClass<*>, path: List<String> = emptyList()): List<Place> =
+        type.primaryConstructor?.parameters.orEmpty().flatMap { property ->
+            val field = property.name.orEmpty()
+            val holder = property.type.classifier as? KClass<*>
+            when {
+                holder == Expr::class -> listOf(Place(path, keyFor(spec, field), entries = false))
+                holder == Map::class -> listOf(Place(path, keyFor(spec, field), entries = true))
+                holder == Condition::class -> placesOf(spec, holder, path + keyFor(spec, field).name)
+                holder == Element::class && type == Condition::class -> placesOf(spec, holder, path + field)
+                holder == ElementOrPoint::class -> leaves(holder).flatMap { placesOf(spec, it, path) }
+                holder != null && holder in HOLDERS -> placesOf(spec, holder, path)
+                else -> emptyList()
+            }
+        }
+
+    private fun keyFor(spec: CommandSpec, field: String): KeySpec =
+        spec.keys.singleOrNull { it.field == field }
+            ?: throw AssertionError("`${spec.name}` has to declare one key for its property `$field`, and declares ${spec.keys.count { it.field == field }}")
 
     private fun specOf(command: String): CommandSpec =
         CommandSpecs.all.singleOrNull { it.name == command } ?: fail("there is no CommandSpec for `$command`")
 
     /**
      * The flow that is [spec]'s example, with the command's keys as [change] leaves them. It is written in block
-     * style, with a script bare as a flow writes one: `timeout: ${X}`.
+     * style. Where [change] left the mark, [script] is written, bare as a flow writes one: `timeout: ${"2"}`. The
+     * YAML writer would quote it.
      */
-    private fun flowOf(spec: CommandSpec, change: (MutableMap<Any?, Any?>) -> Unit): String {
+    private fun flowOf(spec: CommandSpec, script: String = "", change: (MutableMap<Any?, Any?>) -> Unit): String {
         val keys = keysOf(spec)
         change(keys)
         val blockStyle = Dump(DumpSettings.builder().setDefaultFlowStyle(FlowStyle.BLOCK).build())
         val command = blockStyle.dumpToString(listOf(mapOf(spec.name to keys)))
-        return "appId: com.example\n---\n" + command.replace("'$SCRIPT'", SCRIPT)
+        return "appId: com.example\n---\n" + command.replace(SCRIPT_GOES_HERE, script)
     }
 
     /** The keys of the command in [spec]'s example, as a copy that can be changed, maps inside it included. */
@@ -120,32 +197,54 @@ class GeneratedCommandChecksTest {
     private fun copyOf(map: Map<*, *>): MutableMap<Any?, Any?> =
         map.entries.associateTo(LinkedHashMap()) { (key, value) -> key to if (value is Map<*, *>) copyOf(value) else value }
 
-    /** Sets [key] to a script where the example writes the key, or beside the command's other keys when it does not. */
-    private fun setToScript(keys: MutableMap<Any?, Any?>, spec: CommandSpec, key: KeySpec) {
-        val holder = holderOf(keys, key.name)
-        if (holder == null) {
-            val excluded = spec.keys.filter { other ->
-                if (key.type === PointType) ofAnElement(other) else ofAnElement(key) && other.type === PointType
+    /** Puts the mark at [place] in [keys], for [flowOf] to write a script there. */
+    private fun mark(keys: MutableMap<Any?, Any?>, spec: CommandSpec, place: Place) {
+        val value: Any = if (place.entries) mapOf("V" to SCRIPT_GOES_HERE) else SCRIPT_GOES_HERE
+        val key = place.key
+        when (place.path.size) {
+            0 -> {
+                val excluded = spec.keys.filter { other ->
+                    if (key.type === PointType) ofAnElement(other) else ofAnElement(key) && other.type === PointType
+                }
+                excluded.forEach { keys.remove(it.name) }
+                remove(keys, key.name)
+                keys[written(key.name)] = value
             }
-            excluded.forEach { keys.remove(it.name) }
+            1 -> replace(keys, place.path.single(), linkedMapOf(written(key.name) to value))
+            else -> {
+                val element = if (key.name == "text") linkedMapOf<Any?, Any?>("text" to value) else linkedMapOf("text" to "Sample", key.name to value)
+                replace(keys, place.path.first(), linkedMapOf(place.path.last() to element))
+            }
         }
-        val written = holder?.keys?.first { it.toString() == key.name } ?: key.name
-        (holder ?: keys)[written] = SCRIPT
     }
+
+    private fun replace(keys: MutableMap<Any?, Any?>, name: String, value: Any) {
+        remove(keys, name)
+        keys[written(name)] = value
+    }
+
+    /** A key is known by its text, because YAML reads the key `true` as a boolean. */
+    private fun remove(keys: MutableMap<Any?, Any?>, name: String) {
+        keys.keys.filter { it.toString() == name }.forEach { keys.remove(it) }
+    }
+
+    /** The key as the YAML writer has to be given it, so that `true` is written bare and not as the text. */
+    private fun written(name: String): Any = if (name == "true") true else name
 
     private fun ofAnElement(key: KeySpec): Boolean = key.owner == KeyOwner.Selector || key.owner == KeyOwner.Element
 
-    /**
-     * The map that writes [name]: [keys] itself, or the first map under one of its keys that does. A key is
-     * known by its text, because YAML reads the key `true` as a boolean.
-     */
-    @Suppress("UNCHECKED_CAST") // Every map inside is one copyOf made.
-    private fun holderOf(keys: MutableMap<Any?, Any?>, name: String): MutableMap<Any?, Any?>? =
-        if (keys.keys.any { it.toString() == name }) {
-            keys
-        } else {
-            keys.values.filterIsInstance<MutableMap<*, *>>().firstNotNullOfOrNull { holderOf(it as MutableMap<Any?, Any?>, name) }
-        }
+    /** A script that gives text the type takes. A key with no type holds text, as the values of `env` are. */
+    private fun fitting(type: ValueType<*>?): String = when (type) {
+        is MillisType, is WholeNumberType -> "\${\"2\"}"
+        is BoolType -> "\${\"true\"}"
+        is PercentType -> "\${\"50%\"}"
+        is PointType -> "\${[\"50%\", \"50%\"]}"
+        is NamedType<*> -> "\${\"${type.names.first()}\"}"
+        is TextType, is NonBlankTextType, null -> "\${\"A\"}"
+    }
+
+    /** A script that gives a value no row of the conversion table lets the type take. */
+    private fun ofTheWrongKind(type: ValueType<*>?): String = if (type is BoolType) "\${1}" else "\${true}"
 
     /** A file for every file name in [spec]'s example: a subflow of one command, or a script that touches nothing. */
     private fun filesNamedIn(spec: CommandSpec): Map<String, String> =
@@ -165,12 +264,25 @@ class GeneratedCommandChecksTest {
     }
 
     private companion object {
-        /** A script that reads a variable nobody sets. */
-        const val SCRIPT = "\${X}"
+        /** Where a script is to be written, in what the YAML writer is given. */
+        const val SCRIPT_GOES_HERE = "SCRIPT_GOES_HERE"
 
-        val commandNames: List<String> = leaves(FlowCommand::class).map { type ->
+        /** The classes an `Expr` is reached through, beside a command's other keys. */
+        val HOLDERS: List<KClass<*>> = listOf(
+            Element::class,
+            ElementSelector::class,
+            Point::class,
+            CommonKeys::class,
+            ElementOrPoint.OnElement::class,
+            ElementOrPoint.AtPoint::class,
+        )
+
+        /** Every command class, by the command's name. */
+        val commandClasses: Map<String, KClass<*>> = leaves(FlowCommand::class).associateBy { type ->
             type.simpleName.orEmpty().removeSuffix("Command").replaceFirstChar { it.lowercase() }
         }
+
+        val commandNames: List<String> = commandClasses.keys.toList()
 
         fun leaves(type: KClass<*>): List<KClass<*>> = if (type.isSealed) type.sealedSubclasses.flatMap(::leaves) else listOf(type)
     }
