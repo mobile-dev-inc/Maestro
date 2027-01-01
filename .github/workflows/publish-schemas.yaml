@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'maestro-orchestra-models/src/main/resources/maestro/orchestra/artifact-manifest/*.schema.json'
+      - 'maestro-utils/src/main/resources/maestro/orchestra/artifact-manifest/*.schema.json'
 
 jobs:
   publish:
@@ -30,7 +30,7 @@ jobs:
       - name: Publish artifact-manifest schemas
         run: |
           gcloud storage cp \
-            maestro-orchestra-models/src/main/resources/maestro/orchestra/artifact-manifest/*.schema.json \
+            maestro-utils/src/main/resources/maestro/orchestra/artifact-manifest/*.schema.json \
             gs://maestro-schemas/artifact-manifest/ \
             --content-type=application/json \
             --cache-control="public, max-age=3600"

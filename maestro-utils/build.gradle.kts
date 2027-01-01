@@ -10,11 +10,15 @@ dependencies {
     implementation(libs.square.okhttp)
     implementation(libs.micrometer.core)
     implementation(libs.micrometer.observation)
+    implementation(libs.jackson.core.databind)
+    implementation(libs.jackson.module.kotlin)
 
     testImplementation(libs.mockk)
     testImplementation(libs.junit.jupiter.api)
+    testImplementation(libs.junit.jupiter.params)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.google.truth)
+    testImplementation(kotlin("reflect")) // schema-coverage test reflects over the model's fields
 }
 
 java {
