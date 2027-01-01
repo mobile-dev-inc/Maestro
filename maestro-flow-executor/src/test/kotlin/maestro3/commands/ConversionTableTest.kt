@@ -351,6 +351,60 @@ class ConversionTableTest {
         assertThat((bareNumber as Parsed.Bad).message).contains("\"50%\"")
     }
 
+    @Test
+    fun `NaN and Infinity are refused by every number type, with a reason that says which`() {
+        assertThat(MillisType.from(Number(5000.0))).isEqualTo(Parsed.Ok(5000L))
+        assertThat(WholeNumberType.from(Number(3.0))).isEqualTo(Parsed.Ok(3))
+        assertThat(PercentType.from(Text("50%"))).isEqualTo(Parsed.Ok(50.0))
+        val notNumbers = mapOf(
+            Double.NaN to "it is not a number",
+            Double.POSITIVE_INFINITY to "it is not finite",
+            Double.NEGATIVE_INFINITY to "it is not finite",
+        )
+        val point = { number: Double -> ListOf(listOf(Text("50%"), Number(number))) }
+
+        notNumbers.forEach { (number, reason) ->
+            val refusals = mapOf(
+                MillisType to MillisType.from(Number(number)),
+                WholeNumberType to WholeNumberType.from(Number(number)),
+                PercentType to PercentType.from(Number(number)),
+                PointType to PointType.from(point(number)),
+            )
+
+            refusals.forEach { (type, refused) ->
+                assertWithMessage("${type.takes} from $number").that(refused).isInstanceOf(Parsed.Bad::class.java)
+                assertSays(valueInvalidMessage("key", type, "VALUE", Number(number), refused as Parsed.Bad), reason)
+            }
+        }
+    }
+
+    /** Text of digits that is too large for a double reads as an infinity, and is refused like one. */
+    @Test
+    fun `text of more digits than a number can hold is refused as not finite`() {
+        assertThat(MillisType.from(Text("5000"))).isEqualTo(Parsed.Ok(5000L))
+        val tooLarge = Text("9".repeat(400))
+
+        listOf(MillisType, WholeNumberType).forEach { type ->
+            val refused = type.from(tooLarge)
+
+            assertWithMessage(type.takes).that(refused).isInstanceOf(Parsed.Bad::class.java)
+            assertSays((refused as Parsed.Bad).message, "it is not finite")
+        }
+    }
+
+    @Test
+    fun `NaN and Infinity become the words JavaScript prints`() {
+        assertThat(TextType.from(Number(5.0))).isEqualTo(Parsed.Ok("5"))
+
+        val printed =
+            mapOf(Double.NaN to "NaN", Double.POSITIVE_INFINITY to "Infinity", Double.NEGATIVE_INFINITY to "-Infinity")
+
+        printed.forEach { (number, text) ->
+            assertWithMessage("text from $number").that(TextType.from(Number(number))).isEqualTo(Parsed.Ok(text))
+            assertWithMessage("text that must not be blank from $number").that(NonBlankTextType.from(Number(number))).isEqualTo(Parsed.Ok(text))
+        }
+    }
+
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
         assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
