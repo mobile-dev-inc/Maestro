@@ -162,6 +162,77 @@ class ConversionTableTest {
         assertThat(message).contains("\${seconds}")
     }
 
+    @Test
+    fun `a whole number outside the range of an Int is refused`() {
+        assertThat(WholeNumberType.from(Number(2147483647.0))).isEqualTo(Parsed.Ok(Int.MAX_VALUE))
+        assertThat(WholeNumberType.from(Text("2147483647"))).isEqualTo(Parsed.Ok(Int.MAX_VALUE))
+
+        // The first is a script's result and the second is how the loader gives a literal too long for YAML to type.
+        listOf(Number(2147483648.0), Number(1e30), Text("2147483648"), Text("99999999999999999999")).forEach { value ->
+            assertWithMessage("a whole number from $value").that(WholeNumberType.from(value)).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `milliseconds refuse a fraction`() {
+        assertThat(MillisType.from(Number(2.0))).isEqualTo(Parsed.Ok(2L))
+
+        assertThat(MillisType.from(Number(2.5))).isInstanceOf(Parsed.Bad::class.java)
+        assertThat(MillisType.from(Text("2.5"))).isInstanceOf(Parsed.Bad::class.java)
+    }
+
+    @Test
+    fun `text that must not be blank takes a number as its text`() {
+        assertThat(NonBlankTextType.from(Number(5.0))).isEqualTo(Parsed.Ok("5"))
+        assertThat(NonBlankTextType.from(Number(5.5))).isEqualTo(Parsed.Ok("5.5"))
+    }
+
+    @Test
+    fun `the message for a script result of the wrong kind says what the script gave`() {
+        val gave = mapOf(
+            Number(5.0) to "gave a number",
+            Bool(true) to "gave a boolean",
+            Text("abc") to "gave text",
+            ListOf(listOf(Text("a"))) to "gave a list",
+            Undefined to "gave nothing",
+            Null to "gave nothing",
+        )
+
+        gave.forEach { (value, says) ->
+            assertSays(valueInvalidMessage("point", PointType, "VALUE", value), says)
+        }
+    }
+
+    @Test
+    fun `text is a number only as digits, with a minus before and a decimal part after`() {
+        assertThat(MillisType.from(Text("5000"))).isEqualTo(Parsed.Ok(5000L))
+        assertThat(MillisType.from(Text("-0"))).isEqualTo(Parsed.Ok(0L))
+        assertThat(MillisType.from(Text("5.0"))).isEqualTo(Parsed.Ok(5L))
+        assertThat(PercentType.from(Text("12.5%"))).isEqualTo(Parsed.Ok(12.5))
+
+        listOf("1e3", "+5", ".5", "5.", " 5", "5 ", "0x10", "").forEach { text ->
+            assertWithMessage("a time in milliseconds from \"$text\"").that(MillisType.from(Text(text))).isInstanceOf(Parsed.Bad::class.java)
+            assertWithMessage("a percentage from \"$text%\"").that(PercentType.from(Text("$text%"))).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    @Test
+    fun `a percent is from 0 to 100`() {
+        assertThat(PercentType.from(Text("0%"))).isEqualTo(Parsed.Ok(0.0))
+        assertThat(PercentType.from(Text("100%"))).isEqualTo(Parsed.Ok(100.0))
+
+        listOf("100.5%", "101%", "-1%").forEach { text ->
+            assertWithMessage("a percentage from \"$text\"").that(PercentType.from(Text(text))).isInstanceOf(Parsed.Bad::class.java)
+        }
+    }
+
+    /** Holds [message] to [words], ignoring case and backticks. */
+    private fun assertSays(message: String, words: String) {
+        assertWithMessage("the message: %s", message).that(plain(message)).contains(plain(words))
+    }
+
+    private fun plain(text: String): String = text.replace("`", "").lowercase()
+
     /** The names of a field that takes one of a fixed list, such as a direction. */
     private enum class Direction { LEFT, RIGHT, UP, DOWN }
 }
