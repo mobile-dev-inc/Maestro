@@ -244,18 +244,26 @@ internal class FieldDecoders(
         }.toMap()
     }
 
-    /** The commands under [key], or null when the key is not written. */
-    fun commands(key: CommandsKey): List<FlowCommand>? {
+    /**
+     * The commands under [key], or null when the key is not written.
+     *
+     * @param mayBeEmpty whether a list with no command in it is taken. Where it is not, it is a diagnostic.
+     */
+    fun commands(key: CommandsKey, mayBeEmpty: Boolean = true): List<FlowCommand>? {
         val node = take(key) ?: return null
         if (node !is PositionedList) {
             diagnostic("`${key.name}` takes a list of commands", node)
             return null
         }
+        if (!mayBeEmpty && node.items.isEmpty()) diagnostic("$owner needs at least one command in `${key.name}`", node)
         return decoding.commands(node)
     }
 
-    /** [commands], for a key the command cannot do without. */
-    fun requiredCommands(key: CommandsKey): List<FlowCommand>? = commands(needed(key))
+    /**
+     * [commands], for a key the command cannot do without. The list has to hold a command: the commands that
+     * need it loop over it, and a loop over nothing has no step that could end it.
+     */
+    fun requiredCommands(key: CommandsKey): List<FlowCommand>? = commands(needed(key), mayBeEmpty = false)
 
     /** The text under [key], kept as written: a script in it is not a script. */
     fun written(key: WrittenKey): String? = take(key)?.let { literal(it, key.name, TextType, textAsWritten(it)) }
