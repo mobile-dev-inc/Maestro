@@ -65,7 +65,7 @@ internal class JsApi(private val http: ScriptRequests, private val readFile: (re
     private fun formField(field: Value): FormField {
         val path = field.member("filePath")?.asText() ?: return FormField.Text(field.asText())
         val bytes = readFile(path) ?: throw ScriptApiFailure(
-            ScriptFailed(Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED, "`$path` cannot be uploaded: it is not a file in the workspace"),
+            ScriptFailed(Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED, "`$path` cannot be uploaded: the script may not have it"),
         )
         return FormField.Upload(fileName = path.substringAfterLast('/'), mediaType = field.text("mediaType"), bytes)
     }
