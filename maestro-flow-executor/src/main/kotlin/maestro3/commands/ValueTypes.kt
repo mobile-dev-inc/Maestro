@@ -108,7 +108,7 @@ internal object BoolType : ValueType<Boolean>("true or false") {
 internal object PercentType : ValueType<Double>("a percentage from 0% to 100%") {
     override fun from(value: ScriptValue): Parsed<Double> = when (value) {
         is ScriptValue.Text -> fromText(value.value)
-        is ScriptValue.Number -> Parsed.Bad("write \"${written(value.value)}%\"")
+        is ScriptValue.Number -> notUsable(value.value) ?: Parsed.Bad("write \"${written(value.value)}%\"")
         is ScriptValue.Bool, is ScriptValue.ListOf, ScriptValue.Undefined, ScriptValue.Null, is ScriptValue.Other -> Parsed.Bad("it is not a percentage")
     }
 
@@ -189,11 +189,20 @@ private fun plainNumber(value: ScriptValue): Double? = when (value) {
     is ScriptValue.Bool, is ScriptValue.ListOf, ScriptValue.Undefined, ScriptValue.Null, is ScriptValue.Other -> null
 }
 
+/**
+ * Why no number type takes [number], or null when one can: JavaScript's `NaN` is not a number, and an infinity
+ * is not finite. A script gives either as a number, and text of too many digits reads as an infinity.
+ */
+private fun notUsable(number: Double): Parsed.Bad? = when {
+    number.isNaN() -> Parsed.Bad("it is not a number")
+    number.isInfinite() -> Parsed.Bad("it is not finite")
+    else -> null
+}
+
 /** [value] as a whole number, 0 or more. */
 private fun wholeNumber(value: ScriptValue): Parsed<Long> {
-    val number = plainNumber(value)
-    return when {
-        number == null -> Parsed.Bad("it is not a number")
+    val number = plainNumber(value) ?: return Parsed.Bad("it is not a number")
+    return notUsable(number) ?: when {
         number % 1.0 != 0.0 -> Parsed.Bad("it is not a whole number")
         number < 0.0 -> Parsed.Bad("it is less than 0")
         else -> Parsed.Ok(number.toLong())
