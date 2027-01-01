@@ -1,5 +1,7 @@
 package maestro.flowexecutor.maestro3.executor
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
@@ -15,6 +17,8 @@ import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.interpreter.Events
 import maestro.flowexecutor.maestro3.interpreter.Interpreter
 import maestro.flowexecutor.maestro3.interpreter.StepDevice
+import maestro.flowexecutor.maestro3.interpreter.capped
+import maestro.flowexecutor.maestro3.interpreter.cutOffUnless
 import maestro.flowexecutor.maestro3.interpreter.verdictOf
 import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
@@ -34,8 +38,7 @@ internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts,
  * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
  * one in the ports [execute] is given: it stamps every event and every line of the log.
  *
- * Not built yet: a throw where no step is open comes out of [execute], a cancel is not reported, and the script
- * engine is not closed.
+ * Not built yet: a throw where no step is open comes out of [execute], and a cancel is not reported.
  *
  * @param listeners the caller's listeners, in the order given.
  * @param clock the clock [ports] holds.
@@ -84,10 +87,14 @@ internal class FlowExecution(
     /**
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
+     *
+     * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
+     * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
+     * and it is cut off at its cap.
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        val failure = when (val loaded = Loader(ports.scripts).load(flowFile)) {
+        val executed = when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv())
             is LoadResult.Invalid -> FlowInvalid(
@@ -97,6 +104,8 @@ internal class FlowExecution(
                 diagnostics = loaded.diagnostics,
             )
         }
+        val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
+        val failure = executed ?: cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         val result = FlowExecutionResult(verdictOf(failure), failure, ports.artifacts.finish())
         events.flowFinished(result)
         return result
