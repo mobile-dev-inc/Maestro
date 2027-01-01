@@ -41,6 +41,14 @@ interface OrchestraListener {
      */
     fun onCommandWarned(cmd: MaestroCommand, cause: Throwable?) = Unit
 
+    /**
+     * A script printed [message] with `console.log` while [cmd] was the innermost command executing, which
+     * may be a command nested in a `runFlow`, `repeat` or `retry`. The `logMessages` of
+     * [Orchestra.CommandMetadata] still collect the same line on the top-level command, as before. Called
+     * just before the [onCommandMetadataUpdate] that carries the line.
+     */
+    fun onCommandLogMessage(cmd: MaestroCommand, message: String) = Unit
+
     /** Command reset to PENDING (CLI interactive re-run). */
     fun onCommandReset(cmd: MaestroCommand) = Unit
 

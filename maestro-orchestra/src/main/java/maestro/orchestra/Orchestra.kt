@@ -182,8 +182,8 @@ class Orchestra(
 
     private val rawCommandToMetadata = mutableMapOf<MaestroCommand, CommandMetadata>()
 
-    // The command that console output is attached to at the moment. Null before the first command.
-    private var consoleLogOwner: MaestroCommand? = null
+    // The innermost command that is executing, nested ones included. Null between top-level commands.
+    private var innermostCommand: MaestroCommand? = null
 
     // ArtifactsGenerator is always the first listener: it writes the bundle when
     // artifactsDir is set and populates debugOutput either way.
@@ -351,8 +351,20 @@ class Orchestra(
                 commandStartTimes[sequenceNumber] = startedAt
                 dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
-                val previousConsoleLogOwner = consoleLogOwner
-                attachConsoleLog(command)
+                val enclosingCommand = innermostCommand
+                innermostCommand = command
+
+                jsEngine.onLogMessage { msg ->
+                    // Listeners are told which command was executing, which may be one nested inside this one.
+                    // The metadata below stays with the last command that started here, as it always has.
+                    innermostCommand?.let { printedBy -> dispatch("onCommandLogMessage") { it.onCommandLogMessage(printedBy, msg) } }
+                    val metadata = getMetadata(command)
+                    updateMetadata(
+                        command,
+                        metadata.copy(logMessages = metadata.logMessages + msg)
+                    )
+                    logger.info("JsConsole: $msg")
+                }
 
                 val callback: (Insight) -> Unit = { insight ->
                     updateMetadata(
@@ -408,32 +420,10 @@ class Orchestra(
                     }
                 } finally {
                     insights.unregisterListener(callback)
-                    restoreConsoleLog(previousConsoleLogOwner)
+                    innermostCommand = enclosingCommand
                 }
             }
         return true
-    }
-
-    /** Attaches what scripts print from now on to [command], until another command takes over. */
-    private fun attachConsoleLog(command: MaestroCommand) {
-        consoleLogOwner = command
-        jsEngine.onLogMessage { msg ->
-            val metadata = getMetadata(command)
-            updateMetadata(
-                command,
-                metadata.copy(logMessages = metadata.logMessages + msg)
-            )
-            logger.info("JsConsole: $msg")
-        }
-    }
-
-    /**
-     * Hands console output back to the command that had it before a command inside it ran, so what a
-     * `repeat` condition prints after a pass is attached to the `repeat` and not to its last child.
-     */
-    private fun restoreConsoleLog(previousOwner: MaestroCommand?) {
-        consoleLogOwner = previousOwner
-        previousOwner?.let { attachConsoleLog(it) }
     }
 
     @Synchronized
@@ -1189,9 +1179,8 @@ class Orchestra(
                     commandStartTimes[sequenceNumber] = startedAt
                     dispatch("onCommandStart") { it.onCommandStart(command, sequenceNumber, subflowDepth) }
 
-                    // Without this, what a nested command prints is attached to the top-level command it runs inside.
-                    val previousConsoleLogOwner = consoleLogOwner
-                    attachConsoleLog(command)
+                    val enclosingCommand = innermostCommand
+                    innermostCommand = command
 
                     return@mapIndexed try {
                         try {
@@ -1241,7 +1230,7 @@ class Orchestra(
                             }
                         }
                     } finally {
-                        restoreConsoleLog(previousConsoleLogOwner)
+                        innermostCommand = enclosingCommand
                     }
                 }
                 .any { it }
@@ -1936,8 +1925,13 @@ class Orchestra(
 
     private object CommandSkipped : Exception()
 
-    /** @param cause the failure that was downgraded to a warning, when there is one. */
-    class CommandWarned(override val message: String, cause: Throwable? = null) : Exception(message, cause)
+    class CommandWarned(override val message: String) : Exception(message) {
+
+        /** @param cause the failure that was downgraded to a warning. */
+        constructor(message: String, cause: Throwable) : this(message) {
+            initCause(cause)
+        }
+    }
 
     data class CommandMetadata(
         val numberOfRuns: Int? = null,
