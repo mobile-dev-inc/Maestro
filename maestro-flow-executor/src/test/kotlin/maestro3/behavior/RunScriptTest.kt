@@ -15,6 +15,7 @@ import maestro.flowexecutor.maestro3.commands.DevicePlatform
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_API_NOT_BUILT
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import okhttp3.mockwebserver.MockResponse
@@ -333,6 +334,7 @@ class RunScriptTest {
             assertThat(execution.steps.map { it.outcome }).containsExactly(Failed)
             val uploadFailure = execution.events.filterIsInstance<StepFinished>().map { it.failure }.single()
             assertThat(uploadFailure).isInstanceOf(ScriptFailed::class.java)
+            assertThat(uploadFailure?.code).isEqualTo(SCRIPT_UPLOAD_REFUSED)
             assertThat(execution.verdict).isEqualTo(Verdict.Failed)
             assertThat(server.requestCount).isEqualTo(1)
         }
@@ -369,6 +371,7 @@ class RunScriptTest {
             assertThat(execution.steps.map { it.outcome }).containsExactly(Failed)
             val uploadFailure = execution.events.filterIsInstance<StepFinished>().map { it.failure }.single()
             assertThat(uploadFailure).isInstanceOf(ScriptFailed::class.java)
+            assertThat(uploadFailure?.code).isEqualTo(SCRIPT_UPLOAD_REFUSED)
             assertThat(execution.verdict).isEqualTo(Verdict.Failed)
             assertThat(server.requestCount).isEqualTo(1)
         }

@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.scriptengine
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_HTTP_UNREACHABLE
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_UPLOAD_REFUSED
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
@@ -155,6 +156,7 @@ class HttpApiTest {
             val refused = it.evaluate(UPLOAD.format("refused.txt"), address)
 
             assertThat(refused).isInstanceOf(ScriptOutcome.Threw::class.java)
+            assertThat((refused as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_UPLOAD_REFUSED)
             assertThat(server.requestCount).isEqualTo(1)
         }
     }

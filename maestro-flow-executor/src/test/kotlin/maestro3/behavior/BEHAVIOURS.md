@@ -44,7 +44,8 @@ cases that are about it:
   the exact codes to the builder. The codes held are `element_not_found`, `element_blocked`,
   `element_still_visible`, `screen_unreadable`, `app_launch_failed`, `command_unsupported`,
   `device_transport_failed`, `value_invalid`, `artifact_name_invalid`, `app_id_missing`,
-  `script_api_not_built`, `option_not_built`, `script_proxy_unusable` and `teardown_timed_out`.
+  `script_api_not_built`, `script_upload_refused`, `option_not_built`, `script_proxy_unusable` and
+  `teardown_timed_out`.
 - **A flow file with no header**, saved or unsaved, is the list of commands alone, with no `---`
   line. Every case that writes a subflow as a bare list rests on it, the conformance subclass's
   included.
@@ -337,8 +338,8 @@ The second is a spike call that follows what 2.x's code does.
 | A file a script uploads resolves from the script's folder | Design, Scope and scripts | RunScriptTest | `a script's upload resolves from the script's folder` |
 | A file an inline `${...}` uploads resolves from the flow file's folder | Design, Scope and scripts | RunScriptTest | `an inline script's upload resolves from the flow's folder` |
 | A file an inline `${...}` uploads inside a subflow resolves from the subflow file's folder, not from the folder of the flow that runs it | Design, Scope and scripts | RunScriptTest | `an inline script's upload inside a subflow resolves from the subflow's folder` |
-| An upload through a link that points outside the workspace fails the step as `ScriptFailed`, and nothing is sent, where the same upload through a link that points inside the workspace is sent. The case holds the failure to its type, `ScriptFailed`, and to no code: none is chosen yet | Design, Scope and scripts | RunScriptTest | `an upload through a link that points outside the workspace fails the script` |
-| An upload by a path that climbs out of the workspace (`../../x.txt`) fails the step as `ScriptFailed`, and nothing is sent, where a path that climbs and stays inside (`../data.txt`) is sent. The failure is held to its type and to no code | Design, Scope and scripts | RunScriptTest | `an upload by a path that climbs out of the workspace fails the script` |
+| An upload through a link that points outside the workspace fails the step as `ScriptFailed` with the code `script_upload_refused`, and nothing is sent, where the same upload through a link that points inside the workspace is sent | Design, Scope and scripts. Spike call: the code `script_upload_refused`. The design gives the type, `ScriptFailed`, and leaves the exact codes to the builder | RunScriptTest | `an upload through a link that points outside the workspace fails the script` |
+| An upload by a path that climbs out of the workspace (`../../x.txt`) fails the step as `ScriptFailed` with the code `script_upload_refused`, and nothing is sent, where a path that climbs and stays inside (`../data.txt`) is sent | Design, Scope and scripts. Spike call: the code `script_upload_refused`. The design gives the type, `ScriptFailed`, and leaves the exact codes to the builder | RunScriptTest | `an upload by a path that climbs out of the workspace fails the script` |
 | `repeat` gets one step, and its body gives one step per pass, all with the same command id | Contract, Events and listeners. Spike call: the description of a `repeat` with `times`, `repeat <n> times`. The design leaves how a description is rendered to the builder | RepeatTest | `repeat times executes the body that many times, one step per pass` |
 | `repeat` with `while` stops when the condition turns false, and passes | Syntax doc, Conditions. Spike call: the description of a `repeat` with `while` alone, `repeat while`. The design leaves how a description is rendered to the builder | RepeatTest | `repeat while stops when the condition turns false` |
 | `repeat` with both `times` and `while` ends at whichever comes first: the count is reached or the condition turns false | Spike call: both keys combine, which is what 2.x does. The syntax doc does not say | RepeatTest | `times and while together end the loop at whichever comes first` |
@@ -444,7 +445,7 @@ The second is a spike call that follows what 2.x's code does.
 | An `http` call that got no response is a `ScriptFailed` with the code `script_http_unreachable` | Design, Failures | HttpApiTest | `a request that gets no response is script_http_unreachable` |
 | Script HTTP goes through the proxy when the caller gives one | Design, Scope and scripts | HttpApiTest | `requests go through the proxy when one is given` |
 | The engine does not open an uploaded file; it sends what the read function it was given returns | Design, Scope and scripts | HttpApiTest | `a file upload sends what the read function gives` |
-| An upload the read function refuses fails the script. The case holds the failure to its type and to no code: none is chosen yet | Design, Scope and scripts | HttpApiTest | `an upload the read function refuses fails the script` |
+| An upload the read function refuses fails the script as `ScriptFailed` with the code `script_upload_refused`, and nothing is sent | Design, Scope and scripts. Spike call: the code `script_upload_refused`. The design gives the type, `ScriptFailed`, and leaves the exact codes to the builder | HttpApiTest | `an upload the read function refuses fails the script` |
 | A variable nobody declared is `undefined`, not an error | 2.x, decided on purpose: an undeclared variable in a script is `undefined` | ScriptValuesTest | `an undeclared variable is undefined` |
 | The engine holds no variable state: each evaluation is given its env, which is gone on the next | Design, Scope and scripts | ScriptValuesTest | `env is visible as variables and gone on the next call` |
 | `output` is one object that lasts for the execution | Design, Scope and scripts | ScriptValuesTest | `output survives from one call to the next` |
