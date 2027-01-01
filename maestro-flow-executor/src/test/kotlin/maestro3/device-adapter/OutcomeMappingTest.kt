@@ -30,6 +30,7 @@ import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.DeviceStep
+import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_LAUNCH_FAILED
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.COMMAND_UNSUPPORTED
@@ -42,6 +43,7 @@ import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.commands.selector
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import kotlin.reflect.KClass
 import dev.mobile.devicecore.prototype.api.AppCrashed as DeviceCoreAppCrashed
@@ -151,6 +153,32 @@ class OutcomeMappingTest {
 
         device.tapAnswers = { throw IOException("the connection to the device was lost") }
         assertFailure(TAP, DeviceUnavailable::class, DEVICE_UNAVAILABLE)
+    }
+
+    /** Wherever the transport fails, the device is the problem: a tap, a wait and typing, as well as a launch. */
+    @Test
+    fun `a transport failure in any device call is DeviceUnavailable, device transport failed`() {
+        device.tapAnswers = { throw DeviceEnvError.TransportFailure("tap", IOException("the device is not reachable")) }
+        device.waitAnswers = { throw DeviceEnvError.TransportFailure("waitFor", IOException("the device is not reachable")) }
+        device.typeAnswers = { throw DeviceEnvError.TransportFailure("type", IOException("the device is not reachable")) }
+
+        assertFailure(TAP, DeviceUnavailable::class, DEVICE_TRANSPORT_FAILED)
+        assertFailure(SEE, DeviceUnavailable::class, DEVICE_TRANSPORT_FAILED)
+        assertFailure(InputTextStep("hello"), DeviceUnavailable::class, DEVICE_TRANSPORT_FAILED)
+    }
+
+    /**
+     * The adapter maps what device-core is known to throw and nothing else. A throw nobody expected is not the
+     * device being unavailable: it leaves `perform` as it is, and the step that called it makes it an
+     * `InternalError`.
+     */
+    @Test
+    fun `a throw nobody expected comes out of perform as thrown`() {
+        device.tapAnswers = { throw IllegalStateException("a bug") }
+        device.launchAnswers = { throw IllegalArgumentException("another bug") }
+
+        assertThrows<IllegalStateException> { outcomeOf(TAP) }
+        assertThrows<IllegalArgumentException> { outcomeOf(LAUNCH) }
     }
 
     private fun assertFailure(step: DeviceStep, type: KClass<out Failure>, code: String) {

@@ -125,6 +125,18 @@ class DeviceCoreAdapterTest {
         assertThat(withoutHierarchy.hierarchyJson).isNull()
     }
 
+    /** "Never throws" is about what could not be captured. A cancel is not that, and swallowing one would hide it. */
+    @Test
+    fun `a cancel while the screen is captured is rethrown`() {
+        device.screenshotAnswers = { throw CancellationException("cancelled while taking the screenshot") }
+        val second = RecordingDevice().apply {
+            elementsAnswers = { throw CancellationException("cancelled while reading the hierarchy") }
+        }
+
+        assertThrows<CancellationException> { runBlocking { adapter.captureScreen() } }
+        assertThrows<CancellationException> { runBlocking { DeviceCoreAdapter(second, platform = null).captureScreen() } }
+    }
+
     @Test
     fun `crash reports an AppCrashed with the platform's report as detail`() {
         device.crashAnswers = { crashOf(it) }
@@ -148,6 +160,14 @@ class DeviceCoreAdapterTest {
         val crash = runBlocking { adapter.crash(AppId("com.example")) }
 
         assertThat(crash).isNull()
+    }
+
+    /** A check that is cancelled is not one that "could not be made": the cancel goes on to whoever cancelled. */
+    @Test
+    fun `a cancel during the crash check is rethrown`() {
+        device.crashAnswers = { throw CancellationException("cancelled while asking") }
+
+        assertThrows<CancellationException> { runBlocking { adapter.crash(AppId("com.example")) } }
     }
 
     @Test
@@ -181,20 +201,33 @@ class DeviceCoreAdapterTest {
         assertThat(performed.evidence).isEqualTo(StepEvidence(chosen, waitedMs = 120, notFoundReason = null))
     }
 
+    /**
+     * Two ways to find no element: nothing matched the selector, and one element matched it and the wait ran out
+     * all the same. The reasons are the adapter's own words, so they are held to being there and to differing.
+     */
     @Test
     fun `an absent element says why`() {
-        device.tapAnswers = { element ->
-            val nothingMatched = SelectorEvidence(element.selector, matched = 0)
-            RecordingDevice.acted(element.toString()).copy(
-                outcome = Outcome.Absent(AbsentVia.CAP_WHILE_QUIET, capMs = element.withinMs, selector = nothingMatched),
-                waitedMs = element.withinMs,
-            )
+        val reasons = listOf(0, 1).map { matched ->
+            device.tapAnswers = { element ->
+                RecordingDevice.acted(element.toString()).copy(
+                    outcome = Outcome.Absent(
+                        AbsentVia.CAP_WHILE_QUIET,
+                        capMs = element.withinMs,
+                        selector = SelectorEvidence(element.selector, matched = matched),
+                    ),
+                    waitedMs = element.withinMs,
+                )
+            }
+
+            val performed = perform(TapOnStep(element(text = "A")))
+
+            assertThat(performed.evidence?.element).isNull()
+            performed.evidence?.notFoundReason
         }
 
-        val performed = perform(TapOnStep(element(text = "A")))
-
-        assertThat(performed.evidence?.notFoundReason).isNotEmpty()
-        assertThat(performed.evidence?.element).isNull()
+        assertThat(reasons[0]).isNotEmpty()
+        assertThat(reasons[1]).isNotEmpty()
+        assertThat(reasons[0]).isNotEqualTo(reasons[1])
     }
 
     /** An adapter that gave no evidence at all would pass this, so a tap on an element is first seen to give some. */
