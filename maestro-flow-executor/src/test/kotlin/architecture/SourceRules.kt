@@ -252,6 +252,9 @@ object SourceRules {
             .toList()
     }
 
+    /** Not built yet. */
+    fun misnamedListeners(file: SourceFile): List<String> = emptyList<String>().also { file.path }
+
     /** The folders and files directly under `src/main/kotlin` that are not the contract or one of the two executors. */
     fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.filterNot { it in TOP_LEVEL_FOLDERS }
 

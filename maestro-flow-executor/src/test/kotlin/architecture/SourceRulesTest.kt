@@ -98,6 +98,8 @@ class SourceRulesTest {
             import $M3.scriptengine.JsApi
             import $M3.commands.Scope
             import $M3.commands.ScriptValue
+            import $M3.commands.DevicePlatform
+            import $M3.commands.Maestro3FailureCodes
             import $M3.commands.FlowCommand
             """,
         )
@@ -249,6 +251,8 @@ class SourceRulesTest {
             import $M3.commands.*
             import $M3.interpreter.Interpreter
             import $M3.interpreter.*
+            import $M3.deviceadapter.DeviceCoreAdapter
+            import $M3.scriptengine.GraalScripts
             """,
         )
 
@@ -260,9 +264,160 @@ class SourceRulesTest {
             "maestro3/executor/EvidenceCaptureListener.kt imports $M3.commands.* ($LISTENER_WHY)",
             "maestro3/executor/EvidenceCaptureListener.kt imports $M3.interpreter.Interpreter ($LISTENER_WHY)",
             "maestro3/executor/EvidenceCaptureListener.kt imports $M3.interpreter.* ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.deviceadapter.DeviceCoreAdapter ($LISTENER_WHY)",
+            "maestro3/executor/EvidenceCaptureListener.kt imports $M3.scriptengine.GraalScripts ($LISTENER_WHY)",
         )
         // The same imports are fine in a file of the folder that is neither the writer nor a listener.
         assertThat(SourceRules.importViolations(SourceFile("maestro3/executor/FlowExecution.kt", file.text))).isEmpty()
+    }
+
+    @Test
+    fun `a listener in a folder inside executor is held to the same rule`() {
+        val file = source(
+            "maestro3/executor/listeners/EvidenceCaptureListener.kt",
+            """
+            import $M3.interpreter.ArtifactSink
+            import $M3.loader.Loader
+            import $M3.commands.RunFlowCommand
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/executor/listeners/EvidenceCaptureListener.kt imports $M3.loader.Loader ($LISTENER_WHY)",
+            "maestro3/executor/listeners/EvidenceCaptureListener.kt imports $M3.commands.RunFlowCommand ($LISTENER_WHY)",
+        )
+    }
+
+    @Test
+    fun `a listener in a file not named for one is refused`() {
+        val text = """
+            class EvidenceCapture(private val sink: ArtifactSink) : Closeable, FlowListener {
+                override suspend fun onStepFinished(event: StepFinished) = Unit
+            }
+            class Trace : StepEvidenceListener
+            val quiet = object : FlowListener { }
+            class Holder(val listeners: List<FlowListener>)
+        """.trimIndent()
+
+        assertThat(SourceRules.misnamedListeners(SourceFile("maestro3/executor/EvidenceCapture.kt", text))).containsExactly(
+            "maestro3/executor/EvidenceCapture.kt: EvidenceCapture on line 1 ($LISTENER_NAME_WHY)",
+            "maestro3/executor/EvidenceCapture.kt: Trace on line 4 ($LISTENER_NAME_WHY)",
+            "maestro3/executor/EvidenceCapture.kt: object on line 5 ($LISTENER_NAME_WHY)",
+        )
+        assertThat(SourceRules.misnamedListeners(SourceFile("maestro3/interpreter/EventsListener.kt", text))).hasSize(3)
+        assertThat(SourceRules.misnamedListeners(SourceFile("maestro3/executor/EvidenceCaptureListener.kt", text))).isEmpty()
+        assertThat(SourceRules.misnamedListeners(SourceFile("maestro3/executor/listeners/TraceListener.kt", text))).isEmpty()
+    }
+
+    @Test
+    fun `commands, script-engine and device-adapter may import a failure and an outcome from the contract, and not a flow`() {
+        listOf("commands", "script-engine", "device-adapter").forEach { folder ->
+            val file = source(
+                "maestro3/$folder/Any.kt",
+                """
+                import $CONTRACT.Failure
+                import $CONTRACT.ExpectationFailed
+                import $CONTRACT.ScriptFailed
+                import $CONTRACT.InternalError
+                import $CONTRACT.FailureCodes
+                import $CONTRACT.FailureCodes.SCRIPT_THREW
+                import $CONTRACT.StepOutcome
+                import $CONTRACT.StepOutcome.Failed
+                import $CONTRACT.Diagnostic
+                import $CONTRACT.FlowOptions
+                import $CONTRACT.FlowFile
+                import $CONTRACT.FlowInfo
+                import $CONTRACT.FlowListener
+                import $CONTRACT.StepFinished
+                import $CONTRACT.*
+
+                val options: $CONTRACT.FlowOptions? = null
+                """,
+            )
+
+            assertThat(SourceRules.importViolations(file)).containsExactly(
+                "maestro3/$folder/Any.kt imports $CONTRACT.FlowOptions",
+                "maestro3/$folder/Any.kt imports $CONTRACT.FlowFile",
+                "maestro3/$folder/Any.kt imports $CONTRACT.FlowInfo",
+                "maestro3/$folder/Any.kt imports $CONTRACT.FlowListener",
+                "maestro3/$folder/Any.kt imports $CONTRACT.StepFinished",
+                "maestro3/$folder/Any.kt imports $CONTRACT.*",
+                "maestro3/$folder/Any.kt names $CONTRACT.FlowOptions on line 17",
+            )
+        }
+    }
+
+    @Test
+    fun `loader may import the flow file and its info from the contract, and not a listener or an event`() {
+        val file = source(
+            "maestro3/loader/FlowInfoMapping.kt",
+            """
+            import $CONTRACT.FlowFile
+            import $CONTRACT.FlowInfo
+            import $CONTRACT.CommandInfo
+            import $CONTRACT.CommandIds
+            import $CONTRACT.Diagnostic
+            import $CONTRACT.InvalidFlowException
+            import $CONTRACT.FlowListener
+            import $CONTRACT.FlowEvent
+            import $CONTRACT.FlowStarted
+            import $CONTRACT.StepStarted
+            import $CONTRACT.StepFinished
+            import $CONTRACT.ArtifactWritten
+            import $CONTRACT.FlowFinished
+            import $CONTRACT.*
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file)).containsExactly(
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.FlowListener ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.FlowEvent ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.FlowStarted ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.StepStarted ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.StepFinished ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.ArtifactWritten ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.FlowFinished ($LOADER_EVENTS_WHY)",
+            "maestro3/loader/FlowInfoMapping.kt imports $CONTRACT.* ($LOADER_EVENTS_WHY)",
+        )
+    }
+
+    @Test
+    fun `device-adapter may import the clock and the platform`() {
+        val file = source(
+            "maestro3/device-adapter/DeviceCoreAdapter.kt",
+            """
+            import $M3.interpreter.Clock
+            import $M3.interpreter.StepDevice
+            import $M3.commands.DevicePlatform
+            import $M3.interpreter.Caps
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file))
+            .containsExactly("maestro3/device-adapter/DeviceCoreAdapter.kt imports $M3.interpreter.Caps")
+    }
+
+    @Test
+    fun `only the artifact writer may import what puts a file in the bundle`() {
+        val text = """
+            import maestro.utils.artifacts.ArtifactManifest
+            import maestro.utils.artifacts.ArtifactKind
+            import maestro.utils.TempFileHandler
+            import maestro.utils.artifacts.ArtifactCollector
+            import maestro.utils.artifacts.BundleLayout
+            import maestro.utils.artifacts.ArtifactManifestWriter
+            import maestro.utils.artifacts.*
+        """.trimIndent()
+
+        assertThat(SourceRules.importViolations(SourceFile("maestro3/executor/ArtifactWriter.kt", text))).isEmpty()
+        listOf("maestro3/executor/FlowExecution.kt", "maestro3/executor/MaestroLogListener.kt").forEach { path ->
+            assertThat(SourceRules.importViolations(SourceFile(path, text))).containsExactly(
+                "$path imports maestro.utils.artifacts.ArtifactCollector ($BUNDLE_WHY)",
+                "$path imports maestro.utils.artifacts.BundleLayout ($BUNDLE_WHY)",
+                "$path imports maestro.utils.artifacts.ArtifactManifestWriter ($BUNDLE_WHY)",
+                "$path imports maestro.utils.artifacts.* ($BUNDLE_WHY)",
+            )
+        }
     }
 
     @Test
@@ -649,6 +804,39 @@ class SourceRulesTest {
     }
 
     @Test
+    fun `a file opened through okio, a print writer, a scanner or a zip is refused`() {
+        val file = source(
+            "maestro3/script-engine/ScriptHttp.kt",
+            """
+            import okio.Buffer
+            import okio.FileSystem
+            import okio.Path.Companion.toPath
+            import okio.source
+            import okio.sink
+            import okio.*
+            val log = java.io.PrintWriter("maestro.log")
+            val out = java.io.PrintStream(name)
+            val handler = java.util.logging.FileHandler("maestro.log")
+            val scanner = java.util.Scanner(path)
+            val zip = java.util.zip.ZipFile(name)
+            """,
+        )
+
+        assertThat(SourceRules.rawFileAccess(file)).containsExactly(
+            "maestro3/script-engine/ScriptHttp.kt: okio.FileSystem on line 2 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: okio.Path on line 3 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: okio.source on line 4 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: okio.sink on line 5 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: okio.* on line 6 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: java.io.PrintWriter on line 7 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: java.io.PrintStream on line 8 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: java.util.logging.FileHandler on line 9 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: java.util.Scanner on line 10 ($FILES_WHY)",
+            "maestro3/script-engine/ScriptHttp.kt: java.util.zip.ZipFile on line 11 ($FILES_WHY)",
+        )
+    }
+
+    @Test
     fun `a file stream is refused`() {
         val file = source(
             "maestro3/device-adapter/Evidence.kt",
@@ -875,6 +1063,62 @@ class SourceRulesTest {
         )
 
         assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES)).isEmpty()
+    }
+
+    @Test
+    fun `else beside device-core's AppCrashed is allowed in a file that imports the contract's under another name`() {
+        val renamed = source(
+            "maestro3/device-adapter/Outcomes.kt",
+            """
+            import dev.mobile.devicecore.prototype.api.AppCrashed
+            import $CONTRACT.AppCrashed as CrashFailure
+
+            fun failureFor(thrown: Throwable) = when (thrown) {
+                is AppCrashed -> CrashFailure("app_crashed", "the app crashed")
+                else -> null
+            }
+            """,
+        )
+        val everyName = source(
+            "maestro3/device-adapter/Outcomes.kt",
+            """
+            import dev.mobile.devicecore.prototype.api.AppCrashed
+            import $CONTRACT.*
+
+            fun failureFor(thrown: Throwable) = when (thrown) {
+                is AppCrashed -> null
+                else -> null
+            }
+            """,
+        )
+
+        assertThat(SourceRules.elseOverSealedFamily(renamed, FAMILIES)).isEmpty()
+        assertThat(SourceRules.elseOverSealedFamily(everyName, FAMILIES)).isEmpty()
+    }
+
+    @Test
+    fun `else beside a member imported under another name is refused`() {
+        val file = source(
+            "maestro3/interpreter/ExecuteStep.kt",
+            """
+            import $CONTRACT.AppCrashed as CrashFailure
+            import $CONTRACT.StepOutcome as Outcome
+
+            fun crashed(failure: Failure) = when (failure) {
+                is CrashFailure -> true
+                else -> false
+            }
+            fun failed(outcome: Outcome) = when (outcome) {
+                is Outcome.Failed -> true
+                else -> false
+            }
+            """,
+        )
+
+        assertThat(SourceRules.elseOverSealedFamily(file, FAMILIES)).containsExactly(
+            "maestro3/interpreter/ExecuteStep.kt: else beside CrashFailure in the when on line 4 ($ELSE_WHY)",
+            "maestro3/interpreter/ExecuteStep.kt: else beside Outcome.Failed in the when on line 8 ($ELSE_WHY)",
+        )
     }
 
     @Test
@@ -1294,6 +1538,9 @@ class SourceRulesTest {
         const val LOADER_EXPR_WHY = "the loader may construct an Expr and never read one"
         const val YAML_EXPR_WHY = "loader/YamlTree.kt reads YAML nodes, so it may read a value and may not name an Expr"
         const val LOADER_WHY = "the loader does not execute scripts"
+        const val LOADER_EVENTS_WHY = "the loader reads a flow and sends no events"
+        const val BUNDLE_WHY = "only the artifact writer puts a file in the bundle"
+        const val LISTENER_NAME_WHY = "a listener is in executor, in a file named *Listener.kt, so the listener rule reads it"
         const val WRITER_WHY = "the artifact writer does not know where the workspace is"
         const val LISTENER_WHY = "a shipped listener does not know control flow"
         const val ALIAS_WHY = "a device-core, Graal or YAML type keeps its own name, so the rules can see it"
