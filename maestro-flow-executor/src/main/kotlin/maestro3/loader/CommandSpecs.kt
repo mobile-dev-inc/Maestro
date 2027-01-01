@@ -9,13 +9,18 @@ import maestro.flowexecutor.maestro3.commands.LaunchAppCommand
 import maestro.flowexecutor.maestro3.commands.MillisType
 import maestro.flowexecutor.maestro3.commands.NonBlankTextType
 import maestro.flowexecutor.maestro3.commands.PointType
+import maestro.flowexecutor.maestro3.commands.RepeatCommand
+import maestro.flowexecutor.maestro3.commands.RetryCommand
+import maestro.flowexecutor.maestro3.commands.RunFlowCommand
+import maestro.flowexecutor.maestro3.commands.RunScriptCommand
 import maestro.flowexecutor.maestro3.commands.TakeScreenshotCommand
 import maestro.flowexecutor.maestro3.commands.TapOnCommand
 import maestro.flowexecutor.maestro3.commands.TextType
 import maestro.flowexecutor.maestro3.commands.ValueType
+import maestro.flowexecutor.maestro3.commands.WholeNumberType
 
 /** What a key belongs to, which decides where it may be written. */
-internal enum class KeyOwner { Selector, Element, Command, EveryCommand, Header }
+internal enum class KeyOwner { Selector, Element, Command, EveryCommand, Condition, Header }
 
 /**
  * One key a command takes.
@@ -60,6 +65,13 @@ private val EVERY_COMMAND_KEYS: List<KeySpec> = listOf(
     KeySpec("optional", BoolType, KeyOwner.EveryCommand, "optional"),
     KeySpec("description", TextType, KeyOwner.EveryCommand, "description"),
 )
+
+/** What a condition takes, and the keys of the element its `visible` and `notVisible` take. */
+private val CONDITION_KEYS: List<KeySpec> = listOf(
+    KeySpec("visible", null, KeyOwner.Condition, "visible"),
+    KeySpec("notVisible", null, KeyOwner.Condition, "notVisible"),
+    KeySpec("true", BoolType, KeyOwner.Condition, "isTrue"),
+) + ELEMENT_KEYS
 
 private val REMOVED_EVERYWHERE: Map<String, String> = mapOf("label" to "is now `description`")
 
@@ -128,13 +140,93 @@ private val TAKE_SCREENSHOT = CommandSpec(
     },
 )
 
+private val RUN_FLOW = CommandSpec(
+    name = "runFlow",
+    keys = listOf(
+        KeySpec("file", null, KeyOwner.Command, "flow"),
+        KeySpec("commands", null, KeyOwner.Command, "flow"),
+        KeySpec("when", null, KeyOwner.Command, "whenCondition"),
+        KeySpec("env", null, KeyOwner.Command, "env"),
+    ) + CONDITION_KEYS + EVERY_COMMAND_KEYS,
+    mainArgument = "file",
+    example = "- runFlow: { file: login.yaml }",
+    removedKeys = REMOVED_EVERYWHERE,
+    build = { keys ->
+        val flow = keys.flowToRun(file = "file", commands = "commands")
+        val whenCondition = keys.condition("when")
+        val env = keys.variables("env")
+        val common = keys.common()
+        flow?.let { RunFlowCommand(it, whenCondition, env, common, keys.range) }
+    },
+)
+
+private val REPEAT = CommandSpec(
+    name = "repeat",
+    keys = listOf(
+        KeySpec("times", WholeNumberType, KeyOwner.Command, "times"),
+        KeySpec("while", null, KeyOwner.Command, "whileCondition"),
+        KeySpec("commands", null, KeyOwner.Command, "commands"),
+    ) + CONDITION_KEYS + EVERY_COMMAND_KEYS,
+    mainArgument = null,
+    example = "- repeat: { times: 2, commands: [ { tapOn: Next } ] }",
+    removedKeys = REMOVED_EVERYWHERE,
+    build = { keys ->
+        val times = keys.typed("times", WholeNumberType)
+        val whileCondition = keys.condition("while")
+        val commands = keys.requiredCommands("commands")
+        val common = keys.common()
+        keys.needsOneOf("times", "while")
+        commands?.let { RepeatCommand(times, whileCondition, it, common, keys.range) }
+    },
+)
+
+private val RETRY = CommandSpec(
+    name = "retry",
+    keys = listOf(
+        KeySpec("maxRetries", WholeNumberType, KeyOwner.Command, "maxRetries"),
+        KeySpec("commands", null, KeyOwner.Command, "commands"),
+    ) + EVERY_COMMAND_KEYS,
+    mainArgument = null,
+    example = "- retry: { maxRetries: 1, commands: [ { tapOn: Submit } ] }",
+    removedKeys = REMOVED_EVERYWHERE,
+    build = { keys ->
+        val maxRetries = keys.required("maxRetries", WholeNumberType)
+        val commands = keys.requiredCommands("commands")
+        val common = keys.common()
+        if (maxRetries != null && commands != null) RetryCommand(maxRetries, commands, common, keys.range) else null
+    },
+)
+
+private val RUN_SCRIPT = CommandSpec(
+    name = "runScript",
+    keys = listOf(
+        KeySpec("file", null, KeyOwner.Command, "script"),
+        KeySpec("when", null, KeyOwner.Command, "whenCondition"),
+        KeySpec("env", null, KeyOwner.Command, "env"),
+    ) + CONDITION_KEYS + EVERY_COMMAND_KEYS,
+    mainArgument = "file",
+    example = "- runScript: { file: setup.js }",
+    removedKeys = REMOVED_EVERYWHERE,
+    build = { keys ->
+        val script = keys.scriptFile("file")
+        val whenCondition = keys.condition("when")
+        val env = keys.variables("env")
+        val common = keys.common()
+        script?.let { RunScriptCommand(it, whenCondition, env, common, keys.range) }
+    },
+)
+
 /** Every command the loader knows, and the names it knows only to say why they do not load. */
 internal object CommandSpecs {
     /** The name [notBuiltKeys] lists the keys under that every selector will take. */
     const val EVERY_SELECTOR = "selector"
 
+    /** The name [notBuiltKeys] lists the keys under that every condition will take. */
+    const val EVERY_CONDITION = "condition"
+
     /** The commands that load. */
-    val all: List<CommandSpec> = listOf(TAP_ON, ASSERT_VISIBLE, INPUT_TEXT, LAUNCH_APP, TAKE_SCREENSHOT)
+    val all: List<CommandSpec> =
+        listOf(RUN_FLOW, REPEAT, RETRY, RUN_SCRIPT, TAP_ON, ASSERT_VISIBLE, INPUT_TEXT, LAUNCH_APP, TAKE_SCREENSHOT)
 
     /** The keys of a flow's header. */
     val header: List<KeySpec> = listOf(
@@ -156,10 +248,15 @@ internal object CommandSpecs {
         "setLocation",
     )
 
-    /** The keys of 3.0 that are not built yet, by command, with those of every selector under [EVERY_SELECTOR]. */
+    /**
+     * The keys of 3.0 that are not built yet, by command, with those of every selector under [EVERY_SELECTOR] and
+     * those of every condition under [EVERY_CONDITION].
+     */
     val notBuiltKeys: Map<String, Set<String>> = mapOf(
         "launchApp" to setOf("clearState", "clearKeychain", "permissions", "arguments", "stopApp"),
         "tapOn" to setOf("repeat"),
+        "retry" to setOf("file"),
+        EVERY_CONDITION to setOf("platform"),
         EVERY_SELECTOR to setOf(
             "below", "above", "leftOf", "rightOf", "childOf", "containsChild", "containsDescendants", "index", "enabled", "selected",
         ),

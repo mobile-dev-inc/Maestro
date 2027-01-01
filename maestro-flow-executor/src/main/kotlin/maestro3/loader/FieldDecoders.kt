@@ -3,12 +3,14 @@ package maestro.flowexecutor.maestro3.loader
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.maestro3.commands.BoolType
 import maestro.flowexecutor.maestro3.commands.CommonKeys
+import maestro.flowexecutor.maestro3.commands.Condition
 import maestro.flowexecutor.maestro3.commands.Defaults
 import maestro.flowexecutor.maestro3.commands.Element
 import maestro.flowexecutor.maestro3.commands.ElementOrPoint
 import maestro.flowexecutor.maestro3.commands.ElementSelector
 import maestro.flowexecutor.maestro3.commands.Expr
 import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.flowexecutor.maestro3.commands.FlowToRun
 import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
@@ -17,18 +19,21 @@ import maestro.flowexecutor.maestro3.commands.Parsed
 import maestro.flowexecutor.maestro3.commands.Point
 import maestro.flowexecutor.maestro3.commands.PointType
 import maestro.flowexecutor.maestro3.commands.Script
+import maestro.flowexecutor.maestro3.commands.ScriptFile
 import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.SourceRange
+import maestro.flowexecutor.maestro3.commands.SubflowRef
 import maestro.flowexecutor.maestro3.commands.TextTemplate
 import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
 import maestro.flowexecutor.maestro3.commands.TextType
 import maestro.flowexecutor.maestro3.commands.ValueType
 import maestro.flowexecutor.maestro3.commands.valueInvalidMessage
+import java.nio.file.Path
 
 /**
- * The shared field decoders, over the keys written at one place in a flow: under a command or in the header.
- * They are the only way a key is read. A decoder claims the keys it reads, and [reportUnclaimed] makes a
- * problem of every key nothing claimed.
+ * The shared field decoders, over the keys written at one place in a flow: under a command, in the header,
+ * under a condition, or under an element of a condition. They are the only way a key is read. A decoder claims
+ * the keys it reads, and [reportUnclaimed] makes a problem of every key nothing claimed.
  *
  * A decoder can only read a key the place declares, so the declarations are the one list of a command's keys.
  *
@@ -87,6 +92,14 @@ internal class FieldDecoders(
     /** [text], for a key the command cannot do without. */
     fun requiredText(name: String): Expr<String>? = text(needed(name))
 
+    /** [typed], for a key the command cannot do without. */
+    fun <T> required(name: String, type: ValueType<T>): Expr<T>? = typed(needed(name), type)
+
+    /** A problem when neither the key [one] nor the key [other] is written. */
+    fun needsOneOf(one: String, other: String) {
+        if (!wrote(one) && !wrote(other)) problem("$owner needs `$one` or `$other`")
+    }
+
     /** `optional` and `description`, which every command takes. */
     fun common(): CommonKeys = CommonKeys(typed("optional", BoolType) ?: Literal(false), text("description"))
 
@@ -135,6 +148,79 @@ internal class FieldDecoders(
         return selector
     }
 
+    /**
+     * What has to hold, under the key [name], or null when the key is not written. An element in a condition is
+     * looked for once unless the flow says how long to wait.
+     */
+    fun condition(name: String): Condition? {
+        val node = take(name) ?: return null
+        val parts = declared.filter { it.owner == KeyOwner.Condition }.joinToString(", ") { "`${it.name}`" }
+        if (node !is PositionedMap || node.entries.isEmpty()) {
+            problem("`$name` needs one of $parts", node)
+            return null
+        }
+        val inside = under(name, node.entries, node, CommandSpecs.notBuiltKeys[CommandSpecs.EVERY_CONDITION].orEmpty())
+        val condition = Condition(
+            visible = inside.conditionElement("visible"),
+            notVisible = inside.conditionElement("notVisible"),
+            isTrue = inside.typed("true", BoolType),
+        )
+        inside.reportUnclaimed()
+        return condition
+    }
+
+    private fun conditionElement(name: String): Element? {
+        val node = take(name) ?: return null
+        val entries = longForm(node, main = "text", point = null)
+        if (entries == null) {
+            problem("`$name` takes an element", node)
+            return null
+        }
+        val inside = under(name, entries, node, laterKeys = emptySet())
+        val element = inside.element(Defaults.CONDITION_TIMEOUT_MS, Defaults.CONDITION_STABLE)
+        inside.reportUnclaimed()
+        return element
+    }
+
+    /**
+     * What a `runFlow` executes: the flow file under the key [file], or the commands under the key [commands].
+     * The file's path is resolved from the flow that writes it and is not checked or read here.
+     */
+    fun flowToRun(file: String, commands: String): FlowToRun? {
+        val inFile = path(file)
+        val inline = commands(commands)
+        return when {
+            wrote(file) && wrote(commands) -> {
+                problem("$owner takes a file or `$commands`, not both")
+                null
+            }
+            wrote(file) -> inFile?.let { (written, path) -> FlowToRun.InFile(SubflowRef(path, written)) }
+            wrote(commands) -> inline?.let { FlowToRun.Inline(it) }
+            else -> {
+                problem("$owner needs a file or `$commands`")
+                null
+            }
+        }
+    }
+
+    /**
+     * The script file under the key [name]. Its path is resolved from the flow that writes it and is not checked
+     * here, and the file is not read: its text is empty until the loader links the flow.
+     */
+    fun scriptFile(name: String): ScriptFile? =
+        path(needed(name))?.let { (written, path) -> ScriptFile(path, written, source = "", mentioningFile = decoding.mentioning(path)) }
+
+    /** The path under the key [name], as written and resolved from the flow file. A path is never a script. */
+    private fun path(name: String): Pair<String, Path>? {
+        val node = take(name) ?: return null
+        val written = plain(node, name, TextType) ?: return null
+        if (partsOf(written).any { it is Part.Code }) {
+            problem("a file path is read when the flow loads, so `$name` cannot be a script", node)
+            return null
+        }
+        return written to decoding.file.resolveSibling(written).normalize()
+    }
+
     /** The variables under the key [name], each a name and text. */
     fun variables(name: String): Map<String, Expr<String>> {
         val node = take(name) ?: return emptyMap()
@@ -157,6 +243,9 @@ internal class FieldDecoders(
         return decoding.commands(node)
     }
 
+    /** [commands], for a key the command cannot do without. */
+    fun requiredCommands(name: String): List<FlowCommand>? = commands(needed(name))
+
     /** The text of the key [name], kept as written: a script in it is not a script. */
     fun plainText(name: String): String? = take(name)?.let { plain(it, name, TextType) }
 
@@ -171,6 +260,10 @@ internal class FieldDecoders(
     }
 
     private fun wrote(name: String): Boolean = entries.any { (key, _) -> key.written == name }
+
+    /** The decoders for the keys written under the key [name] of these. */
+    private fun under(name: String, entries: List<Pair<PositionedValue, Positioned>>, at: Positioned, laterKeys: Set<String>) =
+        FieldDecoders(decoding, "`$name`", declared, entries, at, laterKeys = laterKeys)
 
     /** [name], with a problem when the key is not written. */
     private fun needed(name: String): String {
