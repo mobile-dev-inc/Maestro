@@ -1,5 +1,6 @@
 package maestro.flowexecutor.maestro3.executor
 
+import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.StepFinished
@@ -24,4 +25,6 @@ internal class MaestroLogListener(private val log: ExecutionLog) : FlowListener 
         val why = event.failure?.let { ", ${it.code}: ${it.message}" }.orEmpty()
         log.line("Step ${event.stepId} finished: ${event.outcome::class.simpleName}$why")
     }
+
+    override suspend fun onArtifactWritten(event: ArtifactWritten) = log.line("Wrote ${event.relativePath}")
 }
