@@ -9,6 +9,7 @@ import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
 import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
@@ -46,6 +47,27 @@ class OptionalTest {
             StepSummary("""tapOn "Continue"""", Passed),
         ).inOrder()
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** A warning keeps what it was a warning of: the event of a `Warned` step carries the failure. */
+    @Test
+    fun `a warned step's event carries the failure it absorbed`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: Dismiss
+                optional: true
+        """
+        val notFound = ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")
+        val device = FakeDevice(TapOnStep(element(text = "Dismiss")) to StepOutcome.Failed(notFound))
+
+        val execution = execute(flow, device)
+
+        val finished = execution.events.filterIsInstance<StepFinished>()
+        assertThat(finished).hasSize(1)
+        assertThat(finished.single().outcome).isEqualTo(StepOutcome.Warned(notFound))
+        assertThat(finished.single().failure).isEqualTo(notFound)
     }
 
     @Test

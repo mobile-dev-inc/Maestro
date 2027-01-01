@@ -103,6 +103,24 @@ class RunScriptTest {
         assertThat(execution.events.filterIsInstance<StepFinished>().map { it.consoleOutput }).containsExactly(listOf("a", "b"))
     }
 
+    /** A step's script is any script the step ran: one written in a value of a device command counts. */
+    @Test
+    fun `what a script in a value prints arrives on that step's consoleOutput`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: ${'$'}{console.log("typing"), "hello"}
+            - tapOn: A
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(device.steps.firstOrNull()).isEqualTo(InputTextStep("hello"))
+        assertThat(execution.events.filterIsInstance<StepFinished>().map { it.consoleOutput })
+            .containsExactly(listOf("typing"), emptyList<String>()).inOrder()
+    }
+
     @Test
     fun `a script that throws fails the step as script_threw`() {
         val flow = """

@@ -11,7 +11,6 @@ import maestro.flowexecutor.contract.FailureCodes.APP_CRASHED
 import maestro.flowexecutor.contract.FailureCodes.CANCELLED
 import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FlowFinished
-import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -25,10 +24,12 @@ import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.executor.ArtifactWriter
 import maestro.flowexecutor.maestro3.interpreter.Caps
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.jupiter.api.Test
-import java.util.Timer
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.schedule
 
 /**
  * A crash, a cancel, and the end of an execution: what decides the verdict, which stages of teardown still
@@ -270,9 +271,9 @@ class CrashAndCancelTest {
     }
 
     /**
-     * The cancel comes from a timer, 300 ms after the step's `StepStarted`, because nothing else can say that
-     * the script is already spinning: it never calls out and never returns. A cancel that landed before the
-     * script started would let the case pass without the engine ever being told to stop.
+     * The script asks a local server for a page and then never returns. The server cancels the execution while
+     * it handles the request, so the cancel lands when the script is known to be running: the engine has to be
+     * told to stop, or the step never ends.
      */
     @Test
     fun `a cancel stops a script that never returns`() {
@@ -282,22 +283,78 @@ class CrashAndCancelTest {
             - runScript: spin.js
         """
         val cancel = Cancel()
-        val timer = Timer(true)
-        val cancelOnceTheScriptSpins = object : FlowListener {
-            override suspend fun onStepStarted(event: StepStarted) {
-                if (event.name == "runScript") timer.schedule(SCRIPT_IS_SPINNING_AFTER_MS) { cancel.now() }
-            }
-        }
 
-        val execution = try {
-            execute(flow, files = mapOf("spin.js" to "while (true) {}"), listeners = listOf(cancelOnceTheScriptSpins), cancel = cancel)
-        } finally {
-            timer.cancel()
+        val execution = MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    cancel.now()
+                    return MockResponse().setResponseCode(200)
+                }
+            }
+
+            execute(
+                flow,
+                files = mapOf("spin.js" to "http.get(URL); while (true) {}"),
+                env = mapOf("URL" to server.url("/").toString()),
+                cancel = cancel,
+            ).also { assertThat(server.requestCount).isEqualTo(1) }
         }
 
         assertThat(execution.steps).containsExactly(StepSummary("runScript spin.js", Failed, CANCELLED))
         assertThat(execution.rethrewCancellation).isTrue()
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+    }
+
+    /** `optional` absorbs an expectation that failed. A cancel is not one: the step is `Failed`, not `Warned`. */
+    @Test
+    fun `an optional step in flight at a cancel is cancelled, not warned`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                optional: true
+            - tapOn: B
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("tapOn")
+        assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to CANCELLED)
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+    }
+
+    /** A cancel does not take the caps off what comes after it, and the cap that is hit does not take the verdict. */
+    @Test
+    fun `stopping what the flow left open is capped after a cancel too`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+        device.stopping = { awaitCancellation() }
+
+        val execution = execute(flow, device, cancel = cancel, caps = Caps(stopOpenMs = 200))
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertThat(execution.manifest).isNotNull()
     }
 
     @Test
@@ -601,9 +658,5 @@ class CrashAndCancelTest {
         }
 
         return execute(flow, device, cancel = cancel)
-    }
-
-    private companion object {
-        const val SCRIPT_IS_SPINNING_AFTER_MS = 300L
     }
 }

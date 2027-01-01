@@ -281,6 +281,20 @@ class ReadFlowTest {
     }
 
     @Test
+    fun `a flow with nothing to mention has no warnings`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: Login
+        """
+
+        val info = read(flow)
+
+        assertThat(info.commands.map { it.name }).containsExactly("tapOn")
+        assertThat(info.warnings).isEmpty()
+    }
+
+    @Test
     fun `readFlow gives the same ids each time`() {
         val flow = """
             appId: com.example

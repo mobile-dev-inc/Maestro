@@ -317,6 +317,35 @@ class ListenersTest {
         }
     }
 
+    /** "Always" is most use when the flow went wrong: the log is there after a failure and after a cancel. */
+    @Test
+    fun `the Maestro log is written after a failure and after a cancel`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val failing = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        val cancel = Cancel()
+        val cancelling = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val failed = execute(flow, failing)
+        val cancelled = execute(flow, cancelling, cancel = cancel)
+
+        assertThat(failed.verdict).isEqualTo(Verdict.Failed)
+        assertThat(cancelled.verdict).isEqualTo(Verdict.Cancelled)
+        listOf(failed, cancelled).forEach { either ->
+            assertThat(either.outputFiles).contains("logs/maestro.log")
+            assertThat(either.manifest?.entries?.filter { it.kind == ArtifactKind.MAESTRO_LOG }?.map { it.relativePath })
+                .containsExactly("logs/maestro.log")
+        }
+    }
+
     @Test
     fun `a listener that throws does not change the verdict and later listeners still get the event`() {
         val flow = """
