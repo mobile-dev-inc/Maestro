@@ -219,7 +219,8 @@ class ArtifactsTest {
             val execution = execute(flow, cancel = cancel)
             canceller.join()
 
-            val announced = execution.events.filterIsInstance<ArtifactWritten>().filter { it.kind == ArtifactKind.TAKE_SCREENSHOT }.map { it.relativePath }
+            val files = execution.events.filterIsInstance<ArtifactWritten>()
+            val announced = files.filter { it.kind == ArtifactKind.TAKE_SCREENSHOT }.map { it.relativePath }
             val written = execution.outputFiles.filter { it.startsWith("takeScreenshot/") }
             val listed = execution.manifest!!.entries.filter { it.kind == ArtifactKind.TAKE_SCREENSHOT }.sumOf { it.count ?: 1 }
             assertThat(announced).containsExactlyElementsIn(written)
@@ -291,7 +292,8 @@ class ArtifactsTest {
             - takeScreenshot: home
         """
 
-        val execution = execute(flow, options = { it.also { given -> Files.write(given.outputDir.resolve("takeScreenshot"), byteArrayOf()) } })
+        val execution =
+            execute(flow, options = { it.also { given -> Files.write(given.outputDir.resolve("takeScreenshot"), byteArrayOf()) } })
 
         assertThat(execution.steps).containsExactly(StepSummary("takeScreenshot home", Failed, INTERNAL_ERROR))
         assertThat(execution.verdict).isEqualTo(Verdict.Errored)
