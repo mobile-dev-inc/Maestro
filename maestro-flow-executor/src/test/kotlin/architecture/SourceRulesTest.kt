@@ -1166,6 +1166,47 @@ class SourceRulesTest {
         )
     }
 
+    @Test
+    fun `YamlTree may read a node's value`() {
+        val file = source(
+            "maestro3/loader/YamlTree.kt",
+            """
+            import org.snakeyaml.engine.v2.nodes.ScalarNode
+
+            fun text(node: ScalarNode) = node.value
+            fun pairs(map: Map<String, String>) = map.entries.map { it.key to it.value }
+            fun other(thing: Thing) = thing.source + thing?.parts
+            """,
+        )
+
+        assertThat(SourceRules.exprReadOutsideEvaluator(file)).isEmpty()
+    }
+
+    @Test
+    fun `YamlTree may not name Expr or one of its cases`() {
+        val file = source(
+            "maestro3/loader/YamlTree.kt",
+            """
+            import $M3.commands.Expr
+            import $M3.commands.Literal as L
+            import $M3.commands.Script
+
+            fun plain(text: String) = Literal(text)
+            fun template(parts: List<String>): Expr<String> = TextTemplate(parts)
+            val scripts: Scripts = TODO("Scripts and an Expr in a string are other names")
+            """,
+        )
+
+        assertThat(SourceRules.exprReadOutsideEvaluator(file)).containsExactly(
+            "maestro3/loader/YamlTree.kt: Expr on line 1 ($YAML_EXPR_WHY)",
+            "maestro3/loader/YamlTree.kt: Literal on line 2 ($YAML_EXPR_WHY)",
+            "maestro3/loader/YamlTree.kt: Script on line 3 ($YAML_EXPR_WHY)",
+            "maestro3/loader/YamlTree.kt: Literal on line 5 ($YAML_EXPR_WHY)",
+            "maestro3/loader/YamlTree.kt: Expr on line 6 ($YAML_EXPR_WHY)",
+            "maestro3/loader/YamlTree.kt: TextTemplate on line 6 ($YAML_EXPR_WHY)",
+        )
+    }
+
     // ---- packages, and what the rules leave alone
 
     @Test
@@ -1251,6 +1292,7 @@ class SourceRulesTest {
         const val ELSE_WHY = "a new member has to fail to compile until this when handles it"
         const val EXPR_WHY = "an Expr is read only by the evaluator"
         const val LOADER_EXPR_WHY = "the loader may construct an Expr and never read one"
+        const val YAML_EXPR_WHY = "loader/YamlTree.kt reads YAML nodes, so it may read a value and may not name an Expr"
         const val LOADER_WHY = "the loader does not execute scripts"
         const val WRITER_WHY = "the artifact writer does not know where the workspace is"
         const val LISTENER_WHY = "a shipped listener does not know control flow"
