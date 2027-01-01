@@ -56,11 +56,17 @@ internal class GraalScripts(
 
     private fun call(source: String, scope: ScriptScope): ScriptOutcome {
         val js = started.value
+        val globals = js.context.getBindings(JS)
         printed.reset()
         return try {
+            // A variable with the name of something the engine gives would take that thing away, so it is left out.
+            scope.env.filterKeys { it !in js.given }.forEach { (name, value) -> globals.putMember(name, value) }
             ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
         } catch (thrown: PolyglotException) {
             ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw"), console())
+        } finally {
+            // The call's variables and any global the script made: no variable is there for the next call.
+            globals.memberKeys.filter { it !in js.given }.forEach { globals.removeMember(it) }
         }
     }
 
@@ -91,11 +97,17 @@ internal class GraalScripts(
             context = context,
             evaluate = context.eval(JS, EVALUATE),
             isUndefined = context.eval(JS, "(value) => value === undefined"),
+            given = context.getBindings(JS).memberKeys.toSet(),
         )
     }
 
-    /** A JavaScript engine that has started. */
-    private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value) {
+    /**
+     * A JavaScript engine that has started.
+     *
+     * @property evaluate the function that evaluates a script's text.
+     * @property given the names of the globals a script is given, which last as long as the engine.
+     */
+    private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value, val given: Set<String>) {
 
         /** What [value] is, by its own kind. Nothing is coerced. */
         fun scriptValue(value: Value): ScriptValue = when {
@@ -114,13 +126,18 @@ internal class GraalScripts(
 
         /**
          * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
-         * other code, the ones that print, and the ones that name Java.
+         * other code, the ones that print, and the ones that name Java. Then it adds what a script is given.
+         *
+         * A variable nobody declared reads as `undefined` and is not an error, so `NAME || "default"` works: the
+         * global object's prototype says it has every name.
          */
         val SET_UP = """
             for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
                                 "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
                 delete globalThis[name]
             }
+            Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
+            globalThis.output = {}
         """.trimIndent()
 
         /**
