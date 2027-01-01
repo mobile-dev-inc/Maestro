@@ -569,6 +569,67 @@ class ListenersTest {
     }
 
     /**
+     * The device does not stop for the cancel: it answers all the same, with a screenshot and a hierarchy, as a
+     * call that never looks for a cancel does. What it gives after the cancel is not kept.
+     */
+    @Test
+    fun `a failed step's screen that the device gives after a cancel is not kept`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = {
+            cancel.now()
+            ScreenCapture(PNG_1X1, "{}")
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(device.captures).isEqualTo(1)
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+        val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
+        assertThat(execution.outputFiles).containsNoneOf("screenshots/step-000.png", "screen-hierarchy/step-000.json")
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds }).isEmpty()
+        assertThat(execution.manifest).isNotNull()
+        assertThat(execution.manifest?.entries?.filter { it.kind in evidenceKinds }).isEmpty()
+    }
+
+    /** As the case before this one, for the screenshot at the end: the second capture is the one at the end. */
+    @Test
+    fun `a screenshot at the end that the device gives after a cancel is not kept`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice()
+        device.screen = {
+            if (device.captures == 2) cancel.now()
+            ScreenCapture(PNG_1X1, "{}")
+        }
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(device.captures).isEqualTo(2)
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
+        val announced = execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath }
+        assertThat(announced).containsExactly("screenshots/step-000-before.png", "logs/maestro.log")
+        assertThat(execution.manifest).isNotNull()
+        assertThat(execution.manifest?.entries?.filter { it.kind == ArtifactKind.SCREENSHOT }?.sumOf { it.count ?: 1 }).isEqualTo(1)
+    }
+
+    /**
      * The screenshot at the end is evidence, as a step's files are: the flow did not need it, so the verdict is
      * what the flow earned. The line has the type of what was thrown and not its message. The bundle's other
      * files do not depend on this one: the log and the manifest are written all the same.
