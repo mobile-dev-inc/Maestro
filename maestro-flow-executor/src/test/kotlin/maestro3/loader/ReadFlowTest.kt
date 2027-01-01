@@ -4,9 +4,13 @@ import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.contract.CommandInfo
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInfo
+import maestro.flowexecutor.contract.InvalidFlowException
+import maestro.flowexecutor.maestro3.behavior.inWorkspace
 import maestro.flowexecutor.maestro3.behavior.load
 import maestro.flowexecutor.maestro3.behavior.read
+import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.file.Path
 
 /**
@@ -389,6 +393,44 @@ class ReadFlowTest {
         assertThat(info.name).isEqualTo("linked")
         assertThat(info.commands.single().file.fileName.toString()).isEqualTo("linked.yaml")
         assertThat(problems.map { it.file.fileName.toString() }).containsExactly("broken.yaml")
+    }
+
+    /**
+     * The workspace root is itself reached through a link, as every temporary folder on macOS is, so a real path
+     * is not under the root the caller gave. The top-level flow is a link and so is the subflow it executes.
+     */
+    @Test
+    fun `a linked flow and a linked subflow are each reported under the workspace root as given`() {
+        val files = mapOf(
+            "shared/top.yaml" to "appId: com.example\n---\n- runFlow: sub-link.yaml",
+            "shared/deep/sub.yaml" to "- tapOn: In the subflow",
+            "shared/broken-top.yaml" to "appId: com.example\n---\n- tapOn: {}\n- runFlow: broken-link.yaml",
+            "shared/deep/broken-sub.yaml" to "- tapOn: {}",
+        )
+        val links = mapOf(
+            "top-link.yaml" to Path.of("shared/top.yaml"),
+            "shared/sub-link.yaml" to Path.of("deep/sub.yaml"),
+            "broken-top-link.yaml" to Path.of("shared/broken-top.yaml"),
+            "shared/broken-link.yaml" to Path.of("deep/broken-sub.yaml"),
+        )
+
+        inWorkspace(files, links) { real ->
+            inWorkspace(emptyMap(), links = mapOf("workspace" to real)) { elsewhere ->
+                val root = elsewhere.resolve("workspace")
+                val underRoot = { file: Path -> root.relativize(file).joinToString("/") }
+                val executor = Maestro3FlowExecutor()
+
+                val info = executor.readFlow(FlowFile(root.resolve("top-link.yaml"), root))
+                val broken = FlowFile(root.resolve("broken-top-link.yaml"), root)
+                val invalid = assertThrows<InvalidFlowException> { executor.readFlow(broken) }
+
+                val runFlow = info.commands.single()
+                assertThat(underRoot(runFlow.file)).isEqualTo("top-link.yaml")
+                assertThat(runFlow.subflow?.commands?.map { underRoot(it.file) }).containsExactly("shared/deep/sub.yaml")
+                assertThat(invalid.diagnostics.map { underRoot(it.file) })
+                    .containsExactly("broken-top-link.yaml", "shared/deep/broken-sub.yaml")
+            }
+        }
     }
 
     @Test
