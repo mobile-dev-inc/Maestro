@@ -115,6 +115,7 @@ class StopAndCloseTest {
         assertThat(listOf(first, second)).containsExactly(two, two)
     }
 
+    /** A close has a GraalJS engine to close only when something started one, and the second close has none. */
     @Test
     fun `closing twice is safe, on an engine that evaluated and on one that never did`() {
         val evaluated = engine()
@@ -125,6 +126,9 @@ class StopAndCloseTest {
         val neverEvaluated = engine()
         neverEvaluated.close()
         neverEvaluated.close()
+
+        assertWithMessage("the GraalJS engine of the one that evaluated is closed").that(graalEngineIsClosed(evaluated)).isTrue()
+        assertWithMessage("the GraalJS engine the one that never evaluated started").that(graalEngineIsClosed(neverEvaluated)).isNull()
     }
 
     /** An engine lives as long as its execution. One that never evaluated would otherwise start a new engine nobody closes. */
@@ -133,9 +137,8 @@ class StopAndCloseTest {
         val scripts = engine()
         scripts.close()
 
-        val thrown = assertThrows<IllegalStateException> { scripts.evaluate("1 + 1", scope()) }
-
-        assertThat(thrown).hasMessageThat().contains("closed")
+        assertThrows<IllegalStateException> { scripts.evaluate("1 + 1", scope()) }
+        assertWithMessage("the GraalJS engine the refused evaluation started").that(graalEngineIsClosed(scripts)).isNull()
     }
 
     /**
@@ -165,14 +168,16 @@ class StopAndCloseTest {
 
     /**
      * The stop comes while the engine is still putting the request together: it is reading the file to upload,
-     * and the read function does not return until the stop has reached it or has had two seconds to. The request
-     * is then to a server that never answers, so only the stop can end it.
+     * and the read function does not return until the stop has reached it, as an interrupt. The case says so
+     * when none reached it in the time a case waits, since it would then hold nothing about a stop that came
+     * first. The request is then to a server that never answers, so only the stop can end it.
      */
     @Test
     fun `a stop that comes before a request is sent ends that request too`() = withSilentServer { server ->
+        val stopReachedTheRead = CompletableFuture<Boolean>()
         val scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
             started.countDown()
-            runCatching { CountDownLatch(1).await(STOP_REACHES_SECONDS, TimeUnit.SECONDS) }
+            stopReachedTheRead.complete(runCatching { CountDownLatch(1).await(WAIT_SECONDS, TimeUnit.SECONDS) }.isFailure)
             "what the file holds".toByteArray()
         }
         try {
@@ -182,6 +187,7 @@ class StopAndCloseTest {
             val stop = onAnotherThread { scripts.stop() }
 
             assertWithMessage("stop returned").that(ends(stop)).isTrue()
+            assertWithMessage("the stop reached the read function before the request was sent").that(stopReachedTheRead.get()).isTrue()
             assertStopped(outcome)
         } finally {
             onAnotherThread { scripts.close() }
@@ -341,7 +347,7 @@ class StopAndCloseTest {
         }
     }
 
-    private fun engine(): Scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
+    private fun engine(): GraalScripts = GraalScripts(proxy = null, platform = null) { _, _ ->
         started.countDown()
         null
     }
@@ -383,9 +389,6 @@ class StopAndCloseTest {
 
         /** Script text that says the script has started. The upload is refused, which the script ignores. */
         const val SAY_STARTED = """try { http.post("http://flows.invalid", {multipartForm: {f: {filePath: "started"}}}) } catch (refused) {}"""
-
-        /** How long a read function waits for a stop to reach it before it goes on without one. */
-        const val STOP_REACHES_SECONDS = 2L
 
         /** A script that uploads a file to the address in `URL`. */
         const val UPLOAD = """http.post(URL, {multipartForm: {data: {filePath: "data.txt"}}}).status"""

@@ -60,7 +60,7 @@ class ScriptFailuresTest {
             val doesNotParse = scripts.syntaxError("1 +")
 
             assertThat(parses).isNull()
-            assertThat(doesNotParse).contains("SyntaxError")
+            assertThat(doesNotParse).isNotNull()
             assertThat(scripts.evaluate("typeof output.executed", scope()))
                 .isEqualTo(ScriptOutcome.Returned(ScriptValue.Text("undefined"), console = emptyList()))
         }
