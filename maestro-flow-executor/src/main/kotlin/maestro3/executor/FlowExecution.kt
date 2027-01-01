@@ -8,6 +8,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import maestro.flowexecutor.contract.Diagnostic
+import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
@@ -128,7 +130,9 @@ internal class FlowExecution(
      * `Cancelled` with no such screenshot. A throw there is that stage's failure, as anywhere no step is open.
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
-     * listed and announced whenever there is a manifest, also for a flow that does not load.
+     * listed and announced whenever there is a manifest, also for a flow that does not load. It is never empty:
+     * a flow that does not load has a line for that, and the last line of every log is how the execution ended,
+     * as far as it had come when the log was written. A failure to finish the artifacts comes after it.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -150,10 +154,12 @@ internal class FlowExecution(
             null
         }
         val cancelled = job?.isCancelled == true
+        val failed = executed.then(closed).then(captured)
+        log.line(endedLine(decidingFailure(cancelled, failed)))
         writer.beforeManifest {
             writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
         }
-        val result = ended(cancelled, executed.then(closed).then(captured), ports.artifacts, caps)
+        val result = ended(cancelled, failed, ports.artifacts, caps)
         error?.let { throw it }
         if (cancelled) job?.ensureActive()
         return result
@@ -206,14 +212,17 @@ internal class FlowExecution(
         when (val loaded = runInterruptible(Dispatchers.IO) { Loader(ports.scripts).load(flowFile) }) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv(), job)
-            is LoadResult.Invalid -> Failures(
-                ofFlow = FlowInvalid(
-                    code = FailureCodes.FLOW_INVALID,
-                    message = "The flow does not load",
-                    detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
-                    diagnostics = loaded.diagnostics,
-                ),
-            )
+            is LoadResult.Invalid -> {
+                log.line(notLoadedLine(loaded.diagnostics))
+                Failures(
+                    ofFlow = FlowInvalid(
+                        code = FailureCodes.FLOW_INVALID,
+                        message = "The flow does not load",
+                        detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
+                        diagnostics = loaded.diagnostics,
+                    ),
+                )
+            }
         }
 
     /**
@@ -269,6 +278,17 @@ internal class FlowExecution(
 /** The failure of an execution whose caller set [option], which Maestro 3 has not built. */
 private fun optionNotBuilt(option: String): InternalError =
     InternalError(Maestro3FailureCodes.OPTION_NOT_BUILT, "The option `$option` is not built yet in Maestro 3")
+
+/**
+ * The log's line for a flow that does not load: how many problems there are and where each is. What a problem
+ * says is not in the log, since a message can quote the flow.
+ */
+private fun notLoadedLine(diagnostics: List<Diagnostic>): String =
+    "The flow does not load: ${diagnostics.size} problems, at " + diagnostics.joinToString { "${it.file.fileName}:${it.line}" }
+
+/** The log's last line: the verdict [deciding] gives and, when something failed, the failure's type and code. */
+private fun endedLine(deciding: Failure?): String =
+    "Execution ended: ${verdictOf(deciding)}" + deciding?.let { ", ${typeAndCode(it)}" }.orEmpty()
 
 /** The name of the Maestro log, without its extension. The artifact writer decides where it goes. */
 private const val MAESTRO_LOG_NAME = "maestro"
