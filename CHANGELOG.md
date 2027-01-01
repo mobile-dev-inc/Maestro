@@ -4,15 +4,19 @@
 
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
-- CLI: **Breaking:** `maestro test` runs on one device at a time. `--shards`, `--shard-split` and `--shard-all` are removed, and `--device` takes one device ID. Passing a removed option, or a comma-separated list of devices, is an error and nothing runs
+- CLI: **Breaking:** `maestro test` runs on one device at a time. `--shards`, `--shard-split` and `--shard-all` are removed, and `--device` takes one device ID. Passing a removed option, or a comma-separated list of devices, is an error and nothing runs. That includes web flows, which used to ignore `--device`
 - CLI: **Breaking:** remove `maestro test --continuous`
 - CLI: **Breaking:** remove `maestro test --analyze` and the AI HTML report (`ai-report-<flow>.html`) that `assertWithAI` and `assertNoDefectsWithAI` wrote. `--api-url` is still accepted and does nothing
-- CLI: **Breaking:** a flow can only refer to files inside its workspace (subflows, scripts, media). For a folder, the workspace is that folder. For a single flow file, it is the nearest folder above it with a `config.yaml`; without one, it is the current directory if the file is inside it, and otherwise the file's own folder. A reference outside the workspace is an error that names the file and the workspace
-- CLI: flows that don't load are all listed before anything runs, instead of each one failing when its turn comes
+- CLI: **Breaking:** a flow can only refer to files inside its workspace (subflows, scripts, media). For a folder, the workspace is that folder. For a single flow file, it is the nearest folder above it with a `config.yaml`; without one, it is the current directory if the file is inside it (symlinks are followed to decide that), and otherwise the file's own folder. A reference outside the workspace is an error that names the file and the workspace
+- CLI: when several flows are run, the ones that don't load are all listed before anything runs, instead of each one failing when its turn comes. A run of one flow file prints the same one-line error as before
+- CLI: the interactive view of a single flow shows what ran inside `repeat` and `runFlow` more accurately: `repeat` shows how many times it really completed (it used to say one fewer in some cases), and `console.log` output from scripts inside a subflow is shown
+- CLI: `--format html-detailed` lists only the commands written in the flow. The "Define variables" and "Apply configuration" rows that Maestro added itself are gone
+- CLI: `maestro test` on iOS no longer shows the note about a deep view hierarchy under a command. `maestro hierarchy` still prints it
 - CLI: a flow whose `env` fails to evaluate now fails wherever it runs (`maestro test`, `maestro record` and the MCP `run` tool)
 - CLI: an `executionOrder` in `config.yaml` that can't be followed is reported as a normal one-line error
 - CLI: `maestro test --api-key` now reaches `assertWithAI`, `assertNoDefectsWithAI` and `extractTextWithAI`
-- MCP: `run` loads every flow in `files` before running any of them, and fails without running anything when one doesn't load
+- MCP: `run` loads every flow in `files` before running any of them, and fails without running anything when one doesn't load. It runs exactly the files named, in the order given; a file named twice runs twice
+- MCP: `run` calls execute one at a time, also when they are for different devices. A call made while another is running waits for it, and stops waiting if it is cancelled
 - MCP: inline `yaml` passed to `run` can refer to files relative to the server's working directory (`runFlow: shared/login.yaml`), and what the flow writes (screenshots, recordings) goes to the run's output folder instead of the working directory
 - MCP: `commands_executed` in the `run` result counts the commands written in the flow
 

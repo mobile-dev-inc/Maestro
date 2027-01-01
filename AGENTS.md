@@ -44,7 +44,7 @@ There is one path for running flows locally. `maestro test`, `maestro record` an
 4. **What the flow is given.** `FlowOptions.env` always comes from `FlowEnv.external`, and `FlowOptions.outputDir` from `TestDebugReporter.createFlowDir`, so every execution has a folder of its own.
 5. **Watching it.** Listeners are the only way to observe an execution. `StepViewListener` feeds the command-by-command views, `SuiteViewListener` prints one line per flow, `SummaryListener` builds what the reports are written from, and `McpViewerFlowListener` feeds the MCP viewer. If a view or a report needs something the events don't carry, that is a change to the contract, not a reason to read `Orchestra`'s state from the CLI.
 
-An executor's executions must not overlap in one JVM. The CLI runs one at a time, and the MCP `run` tool holds a lock for the length of a call.
+An executor's executions must not overlap in one JVM. The CLI runs one at a time. The MCP `run` tool reads a call's flows first and then takes a lock for connecting to the device and executing, so calls execute one at a time, also on different devices; a call that is cancelled while it waits for the lock stops waiting.
 
 ## E2E test fixtures (`e2e/`)
 
