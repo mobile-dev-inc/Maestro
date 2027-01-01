@@ -91,10 +91,17 @@ internal object MillisType : ValueType<Long>("a number") {
 internal object BoolType : ValueType<Boolean>("true or false") {
     override fun from(value: ScriptValue): Parsed<Boolean> = when (value) {
         is ScriptValue.Bool -> Parsed.Ok(value.value)
-        ScriptValue.Text("true") -> Parsed.Ok(true)
-        ScriptValue.Text("false") -> Parsed.Ok(false)
-        else -> Parsed.Bad("it is not true or false")
+        is ScriptValue.Text -> fromText(value.value)
+        is ScriptValue.Number, is ScriptValue.ListOf, ScriptValue.Undefined, ScriptValue.Null, is ScriptValue.Other -> NEITHER
     }
+
+    private fun fromText(text: String): Parsed<Boolean> = when (text) {
+        "true" -> Parsed.Ok(true)
+        "false" -> Parsed.Ok(false)
+        else -> NEITHER
+    }
+
+    private val NEITHER = Parsed.Bad("it is not true or false")
 }
 
 /** A percentage, written `"50%"`. The value is the number before the sign, from 0 to 100. */
