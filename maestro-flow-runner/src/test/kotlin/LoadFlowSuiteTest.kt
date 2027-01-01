@@ -244,13 +244,15 @@ internal class LoadFlowSuiteTest {
      */
     @Test
     fun `017 - Upload platform configs on are supported`() {
-        val config = FlowSuiteConfig.fromFile(path("/workspaces/015_workspace_cloud_configs/config.yaml"))
+        val file = path("/workspaces/015_workspace_cloud_configs/config.yaml")
+        val config = FlowSuiteConfig.fromFile(file)
 
         assertThat(config).isEqualTo(
             FlowSuiteConfig(
                 includeTags = listOf("included"),
                 excludeTags = listOf("notIncluded"),
                 executionOrder = ExecutionOrder(flowsOrder = listOf("flowA", "flowB")),
+                file = file,
             ),
         )
     }

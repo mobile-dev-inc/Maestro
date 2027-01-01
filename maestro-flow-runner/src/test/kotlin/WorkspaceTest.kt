@@ -222,14 +222,83 @@ internal class WorkspaceTest {
     }
 
     @Test
-    fun `a flow named as a file and found in a directory is in the suite once`() {
+    fun `a flow named as a file and found in a directory is in the suite twice, and is read once`() {
         val flow = flow("flowA.yaml")
         flow("flowB.yaml")
 
         val suite = Workspace(root).loadFlowSuite(FlowSuiteConfig(), executor, within = listOf(flow, root))
 
-        assertThat(suite.otherFlows.ids()).containsExactly("flowA.yaml", "flowB.yaml")
+        assertThat(suite.otherFlows.ids()).containsExactly("flowA.yaml", "flowA.yaml", "flowB.yaml")
+        assertThat(suite.otherFlows.ids().first()).isEqualTo("flowA.yaml")
         assertThat(executor.read.count { it == flow }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a flow inside two directories, one of which holds the other, is in the suite twice`() {
+        flow("top.yaml")
+        val nested = flow("feature/nested.yaml")
+        flow("feature/deep/unmatched.yaml")
+
+        val suite = Workspace(root).loadFlowSuite(FlowSuiteConfig(), executor, within = listOf(root, root.resolve("feature")))
+
+        // `*` relative to the root takes top.yaml, and relative to feature takes nested.yaml, which both searches find.
+        assertThat(suite.otherFlows.ids()).containsExactly("top.yaml", "feature/nested.yaml", "feature/nested.yaml")
+        assertThat(executor.read.count { it == nested }).isEqualTo(1)
+    }
+
+    @Test
+    fun `a flow found twice that the execution order names is ordered once and is not among the other flows`() {
+        val flowA = flow("flowA.yaml")
+        flow("flowB.yaml")
+        val config = FlowSuiteConfig(executionOrder = ExecutionOrder(listOf("flowA")))
+
+        val suite = Workspace(root).loadFlowSuite(config, executor, within = listOf(flowA, root))
+
+        assertThat(suite.orderedFlows.ids()).containsExactly("flowA.yaml")
+        assertThat(suite.otherFlows.ids()).containsExactly("flowB.yaml")
+    }
+
+    @Test
+    fun `a flow found twice that tags do not select is not in the suite`() {
+        val slow = flow("slow.yaml", tags = listOf("slow"))
+        flow("smoke.yaml", tags = listOf("smoke"))
+
+        val suite = Workspace(root).loadFlowSuite(FlowSuiteConfig(excludeTags = listOf("slow")), executor, within = listOf(slow, root))
+
+        assertThat(suite.otherFlows.ids()).containsExactly("smoke.yaml")
+    }
+
+    @Test
+    fun `the file the config was read from is not a flow, whatever it is called and whatever it holds`() {
+        flow("flowA.yaml")
+        val configFile = write("suite.yaml", "")
+
+        val suite = Workspace(root).loadFlowSuite(FlowSuiteConfig.fromFile(configFile), executor)
+
+        assertThat(suite.otherFlows.ids()).containsExactly("flowA.yaml")
+        assertThat(executor.read).doesNotContain(configFile)
+    }
+
+    @Test
+    fun `the same file is a flow candidate when the config does not say it was read from it`() {
+        flow("flowA.yaml")
+        val configFile = write("suite.yaml", "")
+        val config = FlowSuiteConfig.fromFile(configFile).copy(file = null)
+
+        val error = assertThrows<InvalidFlowsException> { Workspace(root).loadFlowSuite(config, executor) }
+
+        assertThat(error.diagnosticsByFlow.keys).containsExactly(FlowFile(configFile, root))
+    }
+
+    @Test
+    fun `the file the config was read from is left out when it is named among several files`() {
+        val flowA = flow("flowA.yaml")
+        val flowB = flow("flowB.yaml")
+        val configFile = write("suite.yaml", "")
+
+        val suite = Workspace(root).loadFlowSuite(FlowSuiteConfig.fromFile(configFile), executor, within = listOf(flowA, configFile, flowB))
+
+        assertThat(suite.otherFlows.ids()).containsExactly("flowA.yaml", "flowB.yaml").inOrder()
     }
 
     @Test

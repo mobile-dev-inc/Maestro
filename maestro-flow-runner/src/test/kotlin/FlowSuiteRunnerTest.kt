@@ -187,6 +187,34 @@ internal class FlowSuiteRunnerTest {
     }
 
     @Test
+    fun `a flow that is in the suite twice is executed twice, with options asked for each and an entry for each`() {
+        val executor = ScriptedFlowExecutor()
+        val listener = RecordingSuiteListener()
+        val suite =
+            FlowSuite(orderedFlows = flows("first", "first"), orderedFlowsContinueOnFailure = false, otherFlows = flows("a", "b", "a"))
+
+        val result = run(suite, executor, listener)
+
+        val expected = listOf("first.yaml", "first.yaml", "a.yaml", "b.yaml", "a.yaml")
+        assertThat(executor.executions.map { it.flowId }).containsExactlyElementsIn(expected).inOrder()
+        assertThat(optionsAskedFor).containsExactlyElementsIn(expected).inOrder()
+        assertThat(result.flows.map { it.summary() }).containsExactlyElementsIn(expected.map { "$it: Passed" }).inOrder()
+        assertThat(listener.events.first()).isEqualTo(SuiteStarted(flows("first", "first", "a", "b", "a")))
+    }
+
+    @Test
+    fun `a flow that is among the ordered flows twice and fails the first time is not run the second time`() {
+        val executor = ScriptedFlowExecutor(mapOf("first.yaml" to Script.Ends(Verdict.Failed, FAILURE)))
+        val suite =
+            FlowSuite(orderedFlows = flows("first", "first"), orderedFlowsContinueOnFailure = false, otherFlows = flows("first"))
+
+        val result = run(suite, executor)
+
+        assertThat(result.flows.map { it.summary() })
+            .containsExactly("first.yaml: Failed", "first.yaml: not run", "first.yaml: Failed").inOrder()
+    }
+
+    @Test
     fun `a listener that throws from SuiteStarted changes nothing, and the other listeners still get the event`() {
         val failing = RecordingSuiteListener(failsOn = { it is SuiteStarted })
         val other = RecordingSuiteListener()

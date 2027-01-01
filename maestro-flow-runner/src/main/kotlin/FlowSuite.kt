@@ -10,7 +10,8 @@ import maestro.flowexecutor.contract.FlowFile
  * @property orderedFlowsContinueOnFailure what happens to the rest of [orderedFlows] when one of them does
  * not pass. True means they still run. False means they do not. It says nothing about [otherFlows], which
  * run either way.
- * @property otherFlows the flows that run after [orderedFlows]. Nothing is promised about their order.
+ * @property otherFlows the flows that run after [orderedFlows]. Nothing is promised about their order. A
+ * flow may be listed twice, and it then runs twice.
  */
 data class FlowSuite(
     val orderedFlows: List<FlowFile> = emptyList(),

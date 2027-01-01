@@ -22,19 +22,22 @@ import kotlin.io.path.readText
  * @property includeTags when not empty, only flows with at least one of these tags are selected.
  * @property excludeTags flows with any of these tags are not selected.
  * @property executionOrder the flows that run first, or null when no order is asked for.
+ * @property file the file this config was read from, or null for one built in code. It is here so that
+ * [Workspace.loadFlowSuite] does not take the config file for a flow when it lies among them.
  */
 data class FlowSuiteConfig(
     val flows: List<String> = listOf("*"),
     val includeTags: List<String> = emptyList(),
     val excludeTags: List<String> = emptyList(),
     val executionOrder: ExecutionOrder? = null,
+    val file: Path? = null,
 ) {
     companion object {
 
         /**
          * Reads a config from a workspace config file. It only parses: it takes `flows`, `includeTags`,
          * `excludeTags` and `executionOrder`, and ignores every other key, which belong to whoever reads
-         * them. An empty file gives the defaults.
+         * them. An empty file gives the defaults. The config remembers [path] as its [file].
          *
          * A list may be written as a single value, so `flows: login.yaml` is one glob. In `executionOrder`,
          * a missing `continueOnFailure` is true and one written with no value is false.
@@ -44,7 +47,7 @@ data class FlowSuiteConfig(
          */
         fun fromFile(path: Path): FlowSuiteConfig {
             val root = parse(path)
-            if (root.isMissingNode || root.isNull) return FlowSuiteConfig()
+            if (root.isMissingNode || root.isNull) return FlowSuiteConfig(file = path)
             if (!root.isObject) throw invalid(path, "it must hold keys and values, but holds ${describe(root)}")
 
             val defaults = FlowSuiteConfig()
@@ -53,6 +56,7 @@ data class FlowSuiteConfig(
                 includeTags = strings(path, "includeTags", root.get("includeTags")) ?: defaults.includeTags,
                 excludeTags = strings(path, "excludeTags", root.get("excludeTags")) ?: defaults.excludeTags,
                 executionOrder = executionOrder(path, root.get("executionOrder")),
+                file = path,
             )
         }
 

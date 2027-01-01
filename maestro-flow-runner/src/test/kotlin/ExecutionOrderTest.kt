@@ -114,14 +114,14 @@ internal class ExecutionOrderTest {
     inner class `against order directly` : Cases() {
 
         override fun orderedNames(flowNames: List<String>, flowsOrder: List<String>) =
-            order(flows(flowNames), ExecutionOrder(flowsOrder)).orderedFlows.names()
+            orderOf(flows(flowNames), ExecutionOrder(flowsOrder)).orderedFlows.names()
 
         override fun otherNames(flowNames: List<String>, flowsOrder: List<String>) =
-            order(flows(flowNames), ExecutionOrder(flowsOrder)).otherFlows.names()
+            orderOf(flows(flowNames), ExecutionOrder(flowsOrder)).otherFlows.names()
 
         @Test
         fun `no execution order leaves every flow among the other flows`() {
-            val suite = order(flows(listOf("flowA", "flowB")), executionOrder = null)
+            val suite = orderOf(flows(listOf("flowA", "flowB")), executionOrder = null)
 
             assertThat(suite.orderedFlows).isEmpty()
             assertThat(suite.otherFlows.names()).containsExactly("flowA", "flowB").inOrder()
@@ -129,7 +129,7 @@ internal class ExecutionOrderTest {
 
         @Test
         fun `the other flows keep the order of the map`() {
-            val suite = order(flows(listOf("flowD", "flowA", "flowC", "flowB")), ExecutionOrder(listOf("flowC")))
+            val suite = orderOf(flows(listOf("flowD", "flowA", "flowC", "flowB")), ExecutionOrder(listOf("flowC")))
 
             assertThat(suite.otherFlows.names()).containsExactly("flowD", "flowA", "flowB").inOrder()
         }
@@ -138,7 +138,7 @@ internal class ExecutionOrderTest {
         fun `a name is matched against the flow's name and not its file`() {
             val renamed = mapOf(file("flowCWithCustomName") to flowInfo("flowC"), file("flowA") to flowInfo("flowA"))
 
-            val suite = order(renamed, ExecutionOrder(listOf("flowC")))
+            val suite = orderOf(renamed, ExecutionOrder(listOf("flowC")))
 
             assertThat(suite.orderedFlows.names()).containsExactly("flowCWithCustomName")
         }
@@ -147,7 +147,7 @@ internal class ExecutionOrderTest {
         fun `when two flows have the same name the later one is ordered and the earlier one is not`() {
             val sameName = mapOf(file("first") to flowInfo("login"), file("second") to flowInfo("login"))
 
-            val suite = order(sameName, ExecutionOrder(listOf("login")))
+            val suite = orderOf(sameName, ExecutionOrder(listOf("login")))
 
             assertThat(suite.orderedFlows.names()).containsExactly("second")
             assertThat(suite.otherFlows.names()).containsExactly("first")
@@ -156,7 +156,7 @@ internal class ExecutionOrderTest {
         @Test
         fun `names after the first one that matches no flow are dropped without an error`() {
             val suite =
-                order(flows(listOf("flowA", "flowB", "flowC")), ExecutionOrder(listOf("flowA", "flowX", "flowB")))
+                orderOf(flows(listOf("flowA", "flowB", "flowC")), ExecutionOrder(listOf("flowA", "flowX", "flowB")))
 
             assertThat(suite.orderedFlows.names()).containsExactly("flowA")
             assertThat(suite.otherFlows.names()).containsExactly("flowB", "flowC").inOrder()
@@ -164,7 +164,7 @@ internal class ExecutionOrderTest {
 
         @Test
         fun `a name written twice orders no flow`() {
-            val suite = order(flows(listOf("flowA", "flowB")), ExecutionOrder(listOf("flowA", "flowA", "flowB")))
+            val suite = orderOf(flows(listOf("flowA", "flowB")), ExecutionOrder(listOf("flowA", "flowA", "flowB")))
 
             assertThat(suite.orderedFlows).isEmpty()
             assertThat(suite.otherFlows.names()).containsExactly("flowA", "flowB").inOrder()
@@ -172,7 +172,7 @@ internal class ExecutionOrderTest {
 
         @Test
         fun `a name written twice after the names that are followed changes nothing`() {
-            val suite = order(flows(listOf("flowA", "flowB")), ExecutionOrder(listOf("flowA", "flowB", "flowA")))
+            val suite = orderOf(flows(listOf("flowA", "flowB")), ExecutionOrder(listOf("flowA", "flowB", "flowA")))
 
             assertThat(suite.orderedFlows.names()).containsExactly("flowA", "flowB").inOrder()
         }
@@ -181,10 +181,36 @@ internal class ExecutionOrderTest {
         fun `the suite carries the order's continueOnFailure`() {
             val flows = flows(listOf("flowA"))
 
-            assertThat(order(flows, ExecutionOrder(listOf("flowA"), continueOnFailure = false)).orderedFlowsContinueOnFailure).isFalse()
-            assertThat(order(flows, ExecutionOrder(listOf("flowA"), continueOnFailure = true)).orderedFlowsContinueOnFailure).isTrue()
-            assertThat(order(flows, ExecutionOrder(listOf("flowA"))).orderedFlowsContinueOnFailure).isTrue()
+            assertThat(orderOf(flows, ExecutionOrder(listOf("flowA"), continueOnFailure = false)).orderedFlowsContinueOnFailure).isFalse()
+            assertThat(orderOf(flows, ExecutionOrder(listOf("flowA"), continueOnFailure = true)).orderedFlowsContinueOnFailure).isTrue()
+            assertThat(orderOf(flows, ExecutionOrder(listOf("flowA"))).orderedFlowsContinueOnFailure).isTrue()
         }
+
+        @Test
+        fun `a flow listed twice is among the other flows twice`() {
+            val flows = flows(listOf("flowA", "flowB"))
+            val (flowA, flowB) = flows.keys.toList()
+
+            val suite = order(listOf(flowA, flowB, flowA), flows, ExecutionOrder(listOf("flowB")))
+
+            assertThat(suite.orderedFlows).containsExactly(flowB)
+            assertThat(suite.otherFlows).containsExactly(flowA, flowA)
+        }
+
+        @Test
+        fun `a flow listed twice that the order names is ordered once and is not among the other flows`() {
+            val flows = flows(listOf("flowA", "flowB"))
+            val (flowA, flowB) = flows.keys.toList()
+
+            val suite = order(listOf(flowA, flowB, flowA, flowB), flows, ExecutionOrder(listOf("flowA")))
+
+            assertThat(suite.orderedFlows).containsExactly(flowA)
+            assertThat(suite.otherFlows).containsExactly(flowB, flowB)
+        }
+
+        /** Orders flows that are each listed once, in the order of the map. */
+        private fun orderOf(flows: Map<FlowFile, FlowInfo>, executionOrder: ExecutionOrder?): FlowSuite =
+            order(flows.keys.toList(), flows, executionOrder)
 
         private fun flows(names: List<String>): Map<FlowFile, FlowInfo> = names.associate { file(it) to flowInfo(it) }
 

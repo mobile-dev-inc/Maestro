@@ -30,14 +30,14 @@ internal class FlowSuiteConfigTest {
 
     @Test
     fun `an empty file gives the defaults`() {
-        assertThat(FlowSuiteConfig.fromFile(file(""))).isEqualTo(FlowSuiteConfig())
-        assertThat(FlowSuiteConfig.fromFile(file("\n"))).isEqualTo(FlowSuiteConfig())
-        assertThat(FlowSuiteConfig.fromFile(file("# nothing set yet\n"))).isEqualTo(FlowSuiteConfig())
+        assertThat(read(file(""))).isEqualTo(FlowSuiteConfig())
+        assertThat(read(file("\n"))).isEqualTo(FlowSuiteConfig())
+        assertThat(read(file("# nothing set yet\n"))).isEqualTo(FlowSuiteConfig())
     }
 
     @Test
     fun `keys the runner does not use are ignored`() {
-        val config = FlowSuiteConfig.fromFile(
+        val config = read(
             file(
                 """
                 testOutputDir: build/maestro
@@ -60,21 +60,21 @@ internal class FlowSuiteConfigTest {
 
     @Test
     fun `flows is read as a list of globs`() {
-        val config = FlowSuiteConfig.fromFile(file("flows:\n  - featureA/*\n  - '!featureA/skip.yaml'\n"))
+        val config = read(file("flows:\n  - featureA/*\n  - '!featureA/skip.yaml'\n"))
 
         assertThat(config.flows).containsExactly("featureA/*", "!featureA/skip.yaml").inOrder()
     }
 
     @Test
     fun `a single value stands for a list of one`() {
-        val config = FlowSuiteConfig.fromFile(file("flows: featureA/*\nincludeTags: smoke\nexcludeTags: slow\n"))
+        val config = read(file("flows: featureA/*\nincludeTags: smoke\nexcludeTags: slow\n"))
 
         assertThat(config).isEqualTo(FlowSuiteConfig(flows = listOf("featureA/*"), includeTags = listOf("smoke"), excludeTags = listOf("slow")))
     }
 
     @Test
     fun `includeTags and excludeTags are read as lists`() {
-        val config = FlowSuiteConfig.fromFile(file("includeTags:\n  - smoke\n  - login\nexcludeTags:\n  - slow\n  - 2\n"))
+        val config = read(file("includeTags:\n  - smoke\n  - login\nexcludeTags:\n  - slow\n  - 2\n"))
 
         assertThat(config.includeTags).containsExactly("smoke", "login").inOrder()
         assertThat(config.excludeTags).containsExactly("slow", "2").inOrder()
@@ -82,14 +82,14 @@ internal class FlowSuiteConfigTest {
 
     @Test
     fun `a key written with no value keeps its default`() {
-        val config = FlowSuiteConfig.fromFile(file("flows:\nincludeTags:\nexcludeTags:\nexecutionOrder:\n"))
+        val config = read(file("flows:\nincludeTags:\nexcludeTags:\nexecutionOrder:\n"))
 
         assertThat(config).isEqualTo(FlowSuiteConfig())
     }
 
     @Test
     fun `executionOrder is read with its flows in order`() {
-        val config = FlowSuiteConfig.fromFile(file("executionOrder:\n  flowsOrder:\n    - flowB\n    - flowA\n"))
+        val config = read(file("executionOrder:\n  flowsOrder:\n    - flowB\n    - flowA\n"))
 
         assertThat(config.executionOrder).isEqualTo(ExecutionOrder(flowsOrder = listOf("flowB", "flowA"), continueOnFailure = true))
     }
@@ -97,7 +97,7 @@ internal class FlowSuiteConfigTest {
     @Test
     fun `continueOnFailure is true when missing, what is written when written, and false when written with no value`() {
         fun continueOnFailure(line: String) =
-            FlowSuiteConfig.fromFile(file("executionOrder:\n  flowsOrder:\n    - flowA\n$line")).executionOrder?.continueOnFailure
+            read(file("executionOrder:\n  flowsOrder:\n    - flowA\n$line")).executionOrder?.continueOnFailure
 
         assertThat(continueOnFailure("")).isTrue()
         assertThat(continueOnFailure("  continueOnFailure: true\n")).isTrue()
@@ -108,7 +108,7 @@ internal class FlowSuiteConfigTest {
 
     @Test
     fun `an executionOrder with no flows orders nothing`() {
-        val config = FlowSuiteConfig.fromFile(file("executionOrder:\n  continueOnFailure: false\n"))
+        val config = read(file("executionOrder:\n  continueOnFailure: false\n"))
 
         assertThat(config.executionOrder).isEqualTo(ExecutionOrder(flowsOrder = emptyList(), continueOnFailure = false))
     }
@@ -158,6 +158,19 @@ internal class FlowSuiteConfigTest {
 
         assertThat(error).hasMessageThat().startsWith("The config file ${missing.absolutePathString()} could not be read: ")
     }
+
+    @Test
+    fun `a config read from a file remembers the file, and one built in code has none`() {
+        val file = file("flows: '**'\n")
+        val empty = file("")
+
+        assertThat(FlowSuiteConfig.fromFile(file).file).isEqualTo(file)
+        assertThat(FlowSuiteConfig.fromFile(empty).file).isEqualTo(empty)
+        assertThat(FlowSuiteConfig().file).isNull()
+    }
+
+    /** What a file says about selection, without the file it was read from. */
+    private fun read(file: Path): FlowSuiteConfig = FlowSuiteConfig.fromFile(file).copy(file = null)
 
     private var files = 0
 

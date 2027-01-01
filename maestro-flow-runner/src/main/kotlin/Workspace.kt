@@ -45,6 +45,10 @@ class Workspace(root: Path) {
      * flow that does not load fails the call even when its tags would not have selected it. A flow the globs
      * leave out is never read.
      *
+     * A flow can be found twice: as a file in [within] that is also inside a directory in [within], or
+     * inside two directories in [within] when one holds the other. It is read once, and it is in the suite
+     * as many times as it was found, unless the execution order names it (see [order]).
+     *
      * @param config the suite that is wanted.
      * @param executor reads each candidate flow. Only [FlowInfo.name] and [FlowInfo.tags] are used.
      * @param within narrows where flows are taken from: files, directories or both, all inside the
@@ -56,14 +60,20 @@ class Workspace(root: Path) {
      * when no flow is found or selected, or when the execution order cannot be followed.
      */
     fun loadFlowSuite(config: FlowSuiteConfig, executor: FlowExecutor<*>, within: List<Path> = listOf(root)): FlowSuite {
-        val flowFiles = findFlowFiles(config.flows, within)
+        val flowFiles = findFlowFiles(config.flows, within, config.file)
         val flows = readFlows(flowFiles, executor)
-        if (isOneFile(within)) return FlowSuite(otherFlows = flows.keys.toList())
-        val selected = filterByTags(flows, config.includeTags, config.excludeTags)
-        return order(selected, config.executionOrder)
+        if (isOneFile(within)) return FlowSuite(otherFlows = flowFiles)
+        val selected = filterByTags(flowFiles, flows, config.includeTags, config.excludeTags)
+        return order(selected, flows, config.executionOrder)
     }
 
-    private fun findFlowFiles(globs: List<String>, within: List<Path>): List<FlowFile> {
+    /**
+     * The candidate flows, in the order they were found: the files in [within] first, then what each
+     * directory in [within] holds. A file found twice is listed twice.
+     *
+     * @param configFile the file the config was read from, which is never a flow, whatever it is called.
+     */
+    private fun findFlowFiles(globs: List<String>, within: List<Path>, configFile: Path?): List<FlowFile> {
         val paths = absolute(within)
         paths.firstOrNull { it.notExists() }?.let {
             throw FlowSuiteLoadException("Flow path does not exist: ${it.absolutePathString()}")
@@ -74,9 +84,9 @@ class Workspace(root: Path) {
         if (isOneFile(within)) return paths.map(::flowFile)
 
         val (files, directories) = paths.partition { it.isRegularFile() }
-        val namedFlowFiles = files.filter(::isFlowFile)
+        val namedFlowFiles = files.filter { isFlowFile(it, configFile) }
         val flowFilesInDirectories = directories.flatMap { directory ->
-            Files.walk(directory).use { found -> found.filter(::isFlowFile).toList() }
+            Files.walk(directory).use { found -> found.filter { isFlowFile(it, configFile) }.toList() }
         }
         if (namedFlowFiles.isEmpty() && flowFilesInDirectories.isEmpty()) {
             throw FlowSuiteLoadException(
@@ -112,7 +122,7 @@ class Workspace(root: Path) {
 
     /**
      * Reads every flow, and throws once all of them have been tried, so the exception holds every flow that
-     * does not load. The map keeps the order of [flowFiles], and a file listed twice is read once.
+     * does not load. A file listed twice is read once.
      */
     private fun readFlows(flowFiles: List<FlowFile>, executor: FlowExecutor<*>): Map<FlowFile, FlowInfo> {
         val flows = LinkedHashMap<FlowFile, FlowInfo>()
@@ -143,11 +153,12 @@ class Workspace(root: Path) {
 
 /**
  * Whether a file found in a workspace is a candidate flow: a YAML file that is not a workspace config. A
- * config is a file named `config`, or one that is shaped like a config, so a second config file kept beside
- * the flows is not taken for a flow.
+ * config is the file the suite's config was read from, a file named `config`, or one that is shaped like a
+ * config, so a second config file kept beside the flows is not taken for a flow.
  */
-private fun isFlowFile(path: Path): Boolean {
+private fun isFlowFile(path: Path, configFile: Path?): Boolean {
     if (!path.isRegularFile()) return false
+    if (path.absolutePathString() == configFile?.absolutePathString()) return false
     val extension = path.extension
     if (extension != "yaml" && extension != "yml") return false
     if (path.nameWithoutExtension == "config") return false
