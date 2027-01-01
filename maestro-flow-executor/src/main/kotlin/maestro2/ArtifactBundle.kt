@@ -82,7 +82,8 @@ internal class ArtifactBundle(private val outputDir: Path) {
      * Writes a manifest that lists what the directory holds, with the shared collector and writer. Each
      * file's kind is read from where `Orchestra` puts files of that kind. A file anywhere else is not one
      * `Orchestra` writes, so its kind is not known: it is left out and logged, which is better than listing it
-     * as something it is not.
+     * as something it is not. A file that is gone by the time it is listed is left out too, and does not
+     * keep the rest from being listed.
      */
     private fun writeFromDirectory() {
         try {
@@ -94,12 +95,24 @@ internal class ArtifactBundle(private val outputDir: Path) {
                 if (kind == null) {
                     logger.warn("{} in {} is not a file of the artifact bundle. The manifest does not list it.", relativePath, outputDir)
                 } else {
-                    collector.adopt(kind.first, relativePath, kind.second)
+                    adopt(collector, kind, relativePath)
                 }
             }
             ArtifactManifestWriter.write(outputDir, collector.manifest())
         } catch (failed: IOException) {
             logger.warn("Could not write the manifest in {}", outputDir, failed)
+        }
+    }
+
+    /** Lists one file. A file that cannot be listed is logged and left out, and the files after it are still listed. */
+    private fun adopt(collector: ArtifactCollector, kind: Pair<ArtifactKind, ArtifactFormat>, relativePath: String) {
+        try {
+            collector.adopt(kind.first, relativePath, kind.second)
+        } catch (notListed: IOException) {
+            logger.warn("Could not list {} in {}. The manifest leaves it out.", relativePath, outputDir, notListed)
+        } catch (notListed: IllegalArgumentException) {
+            // What the collector throws for a path it cannot place under the directory.
+            logger.warn("Could not list {} in {}. The manifest leaves it out.", relativePath, outputDir, notListed)
         }
     }
 

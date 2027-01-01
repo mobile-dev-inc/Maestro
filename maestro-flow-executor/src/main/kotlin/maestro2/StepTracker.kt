@@ -32,8 +32,10 @@ import java.util.IdentityHashMap
  * from inside, nor for the commands around it, and still executes the `onFlowComplete` hooks afterwards. Such
  * a step stays open while the hooks' steps start and finish beside it, which is why the parent is not simply
  * the last open step. It finishes at the end of the execution, `Failed` with the failure that ended the flow,
- * which is only known then. No step names it as parent after it was abandoned, so it never finishes under
- * an open child.
+ * which is only known then. A hook's step can still name an abandoned step as its parent: the step of a
+ * `runFlow` whose subflow lost the device is the parent of that subflow's `onFlowComplete` steps. A step
+ * still never finishes while a step inside it is open, because the steps left open are finished in the
+ * reverse of the order they started, and a step always starts after its parent.
  *
  * **Matching.** A callback is matched to its command by the command object itself, never by equality, because
  * two commands with the same content in different places are equal. A command that is not written in a file
