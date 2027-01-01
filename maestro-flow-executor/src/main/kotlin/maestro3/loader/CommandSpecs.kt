@@ -124,7 +124,7 @@ private val LAUNCH_APP = CommandSpec(
     mainArgument = "appId",
     example = "- launchApp: { appId: com.example }",
     removedKeys = REMOVED_EVERYWHERE,
-    build = { keys -> LaunchAppCommand(keys.typed("appId", NonBlankTextType), keys.common(), keys.range) },
+    build = { keys -> LaunchAppCommand(keys.text("appId", NonBlankTextType), keys.common(), keys.range) },
 )
 
 private val TAKE_SCREENSHOT = CommandSpec(

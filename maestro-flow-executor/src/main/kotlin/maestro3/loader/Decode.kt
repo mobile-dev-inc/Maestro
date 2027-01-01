@@ -67,7 +67,7 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
         val written = header?.entries.orEmpty()
         val keys = FieldDecoders(this, "the header", CommandSpecs.header, written, header ?: commands)
         val decoded = FlowHeader(
-            appId = keys.typed("appId", NonBlankTextType),
+            appId = keys.text("appId", NonBlankTextType),
             name = keys.plainText("name"),
             tags = keys.plainTexts("tags"),
             env = keys.variables("env"),

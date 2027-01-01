@@ -78,10 +78,14 @@ internal class FieldDecoders(
         }
     }
 
-    /** The value of the key [name], which takes any text: a literal, one script, or text with scripts inside it. */
-    fun text(name: String): Expr<String>? {
-        val node = take(name, TextType) ?: return null
-        return expr(node, name, TextType) { TextTemplate(it, node.at) }
+    /**
+     * The value of the key [name], which takes text: a literal, one script, or text with scripts inside it.
+     *
+     * @param type which text the key takes: any, or text that must not be blank.
+     */
+    fun text(name: String, type: ValueType<String> = TextType): Expr<String>? {
+        val node = take(name, type) ?: return null
+        return expr(node, name, type) { TextTemplate(it, node.at) }
     }
 
     /** The value of the key [name]: a literal that fits [type], or one script. */
