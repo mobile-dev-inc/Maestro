@@ -148,9 +148,8 @@ class StopAndCloseTest {
         val scripts = GraalScripts(proxy = null, platform = null) { _, _ -> null }
         val check = CompletableFuture<Result<String?>>()
         val checking = thread(isDaemon = true) { check.complete(runCatching { scripts.syntaxError(LONG_TO_PARSE) }) }
-        while (checking.isAlive && checking.stackTrace.none { it.className == Context::class.java.name && it.methodName == "parse" }) {
-            Thread.onSpinWait()
-        }
+        fun parsing() = checking.stackTrace.any { it.className == Context::class.java.name && it.methodName == "parse" }
+        while (checking.isAlive && !parsing()) Thread.onSpinWait()
 
         val close = runCatching { scripts.close() }
         val parsingWhenClosed = !check.isDone
@@ -376,8 +375,11 @@ class StopAndCloseTest {
 
         val TWO = ScriptOutcome.Returned(ScriptValue.Number(2.0), console = emptyList())
 
-        /** Text that parses and takes the engine long enough to parse that a close comes while it does. */
-        val LONG_TO_PARSE = "var a = [1, 2, 3].map((n) => n * 2);\n".repeat(400_000)
+        /**
+         * Text that parses and takes the engine long enough to parse, about 150 ms, that a close comes while it
+         * does. Longer statements, 400,000 of them, were more than the test JVM has the memory to parse.
+         */
+        val LONG_TO_PARSE = "1 + 1;\n".repeat(200_000)
 
         /** Script text that says the script has started. The upload is refused, which the script ignores. */
         const val SAY_STARTED = """try { http.post("http://flows.invalid", {multipartForm: {f: {filePath: "started"}}}) } catch (refused) {}"""
