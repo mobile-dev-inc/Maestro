@@ -25,8 +25,12 @@ sealed interface StepOutcome {
      * The step failed and nothing absorbed the failure.
      *
      * A step that was open when the caller cancelled the flow finishes with this outcome and a [Cancelled]
-     * failure. A loop, retry or subflow step whose child failed finishes with this outcome and the child's
-     * failure.
+     * failure. A loop, retry or subflow step that fails because a step inside it failed finishes with this
+     * outcome and that step's failure.
+     *
+     * This is one step's outcome, not the flow's. A step inside a retry finishes with it when its command
+     * fails, even if a later attempt passes and the retry's own step finishes [Passed]. So a `Failed` step
+     * can appear in a flow whose verdict is `Passed`: only the result's verdict says whether the flow failed.
      *
      * @property failure why the step failed.
      */

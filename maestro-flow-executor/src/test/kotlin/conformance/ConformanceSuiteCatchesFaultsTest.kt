@@ -55,14 +55,15 @@ class ConformanceSuiteCatchesFaultsTest {
         // step that fails never finishes. Neither does the step that is cancelled, which the cancelled-step test
         // asks for.
         Fault.DropsStepFinished to setOf("steps pair up", SCREENSHOT, CANCELLED_STEP),
-        // Three parent tests fail too. When every step has the same id, a step inside a loop that finishes also
-        // closes the id its parent has, and a step's parent cannot be told from the step itself.
+        // Two parent tests fail too. When every step has the same id, a step inside a loop that finishes also
+        // closes the id its parent has, and the parent a step names is looked up as the last step with that id,
+        // which is the step before it. The loop test passes: the loop's one step and the parent each step inside
+        // names have the same id.
         Fault.RepeatsStepIds to setOf(
             "step ids increase",
             "steps pair up",
             "a parent is a step that is still open",
             PARENT_FROM_ID,
-            LOOP_PARENT,
         ),
         Fault.SkipsFlowFinishedWhenInvalid to setOf("flow finished always fires", "a flow that does not load still finishes"),
         Fault.SkipsFlowFinishedOnCancel to setOf("flow finished always fires", "flow finished fires after a cancel"),
@@ -81,8 +82,10 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.SwallowsCancellation to setOf("execute rethrows a cancellation"),
         // Three parent tests fail too. They find the steps of the loop and of the commands that run a subflow
         // by command id, and no step carries those ids. The ids steps do carry are not command ids at all. The
-        // screenshot test fails for the same reason: it finds the failing command's steps by command id.
+        // screenshot test fails for the same reason: it finds the failing command's steps by command id. So does
+        // the one-step test: no command has a step with its id.
         Fault.CountsCommandIds to setOf(
+            ONE_STEP,
             SCREENSHOT,
             "command ids match between readFlow and execute",
             "a loop gives one step per pass with the command's id",
@@ -92,8 +95,10 @@ class ConformanceSuiteCatchesFaultsTest {
             PARENT_FROM_ID,
         ),
         // Two parent tests fail too: the two uses share ids, so the steps found for one use include the
-        // other's, which have the other use's parent, and the shared ids are not command ids.
+        // other's, which have the other use's parent, and the shared ids are not command ids. The one-step test
+        // fails too: a shared id has a step for each use.
         Fault.SharesSubflowIds to setOf(
+            ONE_STEP,
             "a subflow used twice gives two sets of command ids",
             "command ids match between readFlow and execute",
             SUBFLOW_PARENT,
@@ -113,8 +118,10 @@ class ConformanceSuiteCatchesFaultsTest {
         ),
         // Two parent tests fail too: the two commands that run the subflow carry each other's ids, so the step
         // found for one use is the parent of the other use's steps. The screenshot test fails too: the step that
-        // carries the failing command's id is its neighbour's, which passes.
+        // carries the failing command's id is its neighbour's, which passes. The one-step test fails too: in the
+        // flow that ends at its second command, no step carries the first command's id.
         Fault.PermutesCommandIds to setOf(
+            ONE_STEP,
             "command ids match between readFlow and execute",
             SUBFLOW_PARENT,
             PARENT_FROM_ID,
@@ -134,15 +141,18 @@ class ConformanceSuiteCatchesFaultsTest {
         // A parent test fails too: a step inside a subflow carries an id under the true place of the command that
         // runs the subflow, and that command's step carries its neighbour's id. The screenshot test fails too: it
         // looks for the second command by the id the contract gives it, and the failing step carries the third's.
-        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID, SCREENSHOT),
+        // The one-step test fails for the same reason: no step carries the id the contract gives the first command.
+        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID, SCREENSHOT, ONE_STEP),
         Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
-        Fault.ContainersHaveNoStep to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
+        Fault.ContainersHaveNoStep to setOf(ONE_STEP, LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
         Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open", PARENT_FROM_ID),
         Fault.ParentAlreadyFinished to setOf("a top-level step has no parent", "a parent is a step that is still open", PARENT_FROM_ID),
         Fault.ParentIsOutermostOpenStep to setOf(PARENT_FROM_ID),
-        // Nothing fails, and nothing should. One command may have several steps, so a loop may have a step per
-        // pass besides its own, and the steps of that pass may have it as their parent.
-        Fault.LoopHasAStepPerPass to emptySet(),
+        // The loop command has four steps where it executes once, a pass's step names a parent though its command
+        // is top-level, and the loop has more than the one step the loop test asks for. The subflow test fails too:
+        // the scripted subflow holds a loop, and its passes' steps name the loop's step as their parent, not the
+        // step of the command that runs the subflow.
+        Fault.LoopHasAStepPerPass to setOf(ONE_STEP, PARENT_FROM_ID, LOOP_PARENT, SUBFLOW_PARENT),
         Fault.ParentFinishesBeforeChild to setOf("a parent is a step that is still open"),
         // The artifact test fails too: the log is listed, and it was not announced before FlowFinished.
         Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel", ANNOUNCED),
@@ -165,9 +175,9 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.DoesNotAnnounceTheScreenshot to setOf(ANNOUNCED, SCREENSHOT),
         Fault.TakesNoFailureScreenshot to setOf(SCREENSHOT),
         Fault.FailureScreenshotHasNoStep to setOf(SCREENSHOT),
-        // Nothing fails, and nothing should. One command may have several steps, so the failing command may have
-        // a step of its own and a step for the attempt inside it, with the screenshot on the inner one.
-        Fault.FailingCommandHasTwoSteps to emptySet(),
+        // The failing command has two steps where it executes once, and the inner one names a parent though its
+        // command is top-level. The screenshot test fails too: it reads the command's one step, and there are two.
+        Fault.FailingCommandHasTwoSteps to setOf(ONE_STEP, PARENT_FROM_ID, SCREENSHOT),
         Fault.ListsAPathAboveTheOutputDirectory to setOf(LISTED),
         Fault.ListsAnAbsolutePath to setOf(LISTED),
         Fault.ListsALinkToOutside to setOf(LISTED),
@@ -184,8 +194,9 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.CancelledStepReportsPassed to setOf(CANCELLED_STEP),
         Fault.StartsStepsAfterCancel to setOf(NO_STEP_AFTER_CANCEL),
         Fault.WritesManifestAfterFlowFinished to setOf(MANIFEST),
-        // The four tests that read the flow fail. The flow that must not load is not among them.
+        // The five tests that read the flow fail. The flow that must not load is not among them.
         Fault.ReadFlowRejectsEveryFlow to setOf(
+            ONE_STEP,
             "command ids match between readFlow and execute",
             "a subflow used twice gives two sets of command ids",
             LOOP_PARENT,
@@ -194,9 +205,11 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.ReportsFailedStepAsPassed to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsWarned to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsCancelled to setOf(SCREENSHOT),
-        // Nothing fails, and nothing should. The first command passes, so the failed attempt inside it does not
-        // end the flow, and the second command still executes.
+        // Nothing fails, and nothing should. The retry passes, so the step that failed in its first attempt does
+        // not end the flow, and the second command still executes. This is also what pins that a step may finish
+        // Failed in a flow that goes on.
         Fault.FirstCommandRetries to emptySet(),
+        Fault.TopLevelPassHasTwoSteps to setOf(ONE_STEP),
     )
 
     @Test
@@ -240,8 +253,9 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 26
+        const val RULE_TESTS = 27
 
+        const val ONE_STEP = "a command that executes once has one step"
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
         const val STOPS_AFTER_FAILURE = "a failure stops the commands after it"

@@ -152,7 +152,8 @@ enum class Fault {
 
     /**
      * Gives a loop one more step per pass, under the loop's own step and with the loop's command id, and makes
-     * it the parent of that pass's steps. This is not a fault: one command may have several steps.
+     * it the parent of that pass's steps. A command has one step each time it executes, and a pass is not a
+     * command.
      */
     LoopHasAStepPerPass,
 
@@ -218,8 +219,8 @@ enum class Fault {
 
     /**
      * Gives a command that fails two steps, both `Failed` and both with the command's id: a step of its own, and
-     * inside it a step for the attempt, which has the screenshot. This is not a fault: one command may have
-     * several steps.
+     * inside it a step for the attempt, which has the screenshot. A command has one step each time it executes,
+     * and an attempt is not a command.
      */
     FailingCommandHasTwoSteps,
 
@@ -278,11 +279,14 @@ enum class Fault {
     ReportsFailedStepAsCancelled,
 
     /**
-     * Leaves the executor as it is. The harness's `SecondStepFails` flow starts with a command that retries:
-     * its first attempt fails, its second passes, and the command passes. This is not a fault: a failed step
-     * inside a command that passes does not end the flow.
+     * Leaves the executor as it is. The harness's `SecondStepFails` flow starts with a retry whose command
+     * fails in the first attempt and passes in the second, so the retry passes. This is not a fault: a step
+     * may finish `Failed` inside a command that passes, and that does not end the flow.
      */
     FirstCommandRetries,
+
+    /** Gives each top-level `pass` command two steps, one after the other, with the command's id and no parent. */
+    TopLevelPassHasTwoSteps,
 }
 
 /**
@@ -294,8 +298,9 @@ enum class Fault {
  * - `pass`: a step that passes.
  * - `fail`: a step that fails.
  * - `wait`: a step that waits on the device until the execution is cancelled.
- * - `retry`: a command that passes at its second attempt. It has a step of its own, which passes, and inside
- *   it a step for each attempt, with the command's id: the first fails and has a screenshot, the second passes.
+ * - `flaky`: a step that fails the first time the command executes, with a screenshot, and passes after that.
+ * - `retry <command>`: executes the command, and once more if it failed. The retry has one step, and the
+ *   command inside has one step per attempt, under it.
  * - `loop <n> <command>`: executes the command n times, one step per pass.
  * - `run <file>`: runs another script as a subflow. The file is relative to the script's own directory.
  *
@@ -382,7 +387,11 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     }
 }
 
-private enum class Action { Pass, Fail, Wait, Retry, Loop, Run }
+private enum class Action { Pass, Fail, Wait, Flaky, Retry, Loop, Run }
+
+/** The commands that are one word and hold nothing. */
+private val ONE_WORD_ACTIONS =
+    mapOf("pass" to Action.Pass, "fail" to Action.Fail, "wait" to Action.Wait, "flaky" to Action.Flaky)
 
 private class Script(val file: Path, val commands: List<ScriptCommand>, val files: List<Path>) {
     val name: String get() = file.fileName.toString().substringBeforeLast('.')
@@ -474,11 +483,13 @@ private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fa
 
     private fun parse(text: String, id: String, file: Path, line: Int, open: List<Path>): ScriptCommand? {
         val words = text.split(Regex("\\s+"), limit = 3)
+        val oneWord = ONE_WORD_ACTIONS[text]
         return when {
-            text == "pass" -> ScriptCommand(id, Action.Pass, text, file, line)
-            text == "fail" -> ScriptCommand(id, Action.Fail, text, file, line)
-            text == "wait" -> ScriptCommand(id, Action.Wait, text, file, line)
-            text == "retry" -> ScriptCommand(id, Action.Retry, text, file, line)
+            oneWord != null -> ScriptCommand(id, oneWord, text, file, line)
+            words[0] == "retry" && words.size > 1 -> {
+                val inside = parse(text.substringAfter(words[0]).trim(), CommandIds.subcommand(id, 0), file, line, open)
+                inside?.let { ScriptCommand(id, Action.Retry, text, file, line, subcommands = listOf(it)) }
+            }
             words[0] == "loop" && words.size == 3 && words[1].toIntOrNull() != null -> {
                 val inside = parse(words[2], CommandIds.subcommand(id, 0), file, line, open)
                 inside?.let { ScriptCommand(id, Action.Loop, text, file, line, passes = words[1].toInt(), subcommands = listOf(it)) }
@@ -515,6 +526,7 @@ private class ScriptRun(
     private var screenshotCount = 0
     private var announcedLate: ArtifactWritten? = null
     private var stepWithoutScreenshot: Int? = null
+    private val flakyCommandsThatFailed = mutableSetOf<String>()
 
     /** A folder beside the output directory, where the faults that leave it put their files. */
     private val outsideDir: Path = outputDir.toAbsolutePath().let { it.resolveSibling("${it.fileName}-outside") }
@@ -721,6 +733,9 @@ private class ScriptRun(
                 else -> command.id
             }
             val failure = runStep(command, reportedId, parentStepId)
+            if (fault == Fault.TopLevelPassHasTwoSteps && parentStepId == null && command.action == Action.Pass) {
+                runStep(command, reportedId, parentStepId)
+            }
             if (failure != null && fault != Fault.ContinuesAfterFailure) return failure
             first = first ?: failure
         }
@@ -728,7 +743,7 @@ private class ScriptRun(
     }
 
     private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
-        val holdsSteps = command.action == Action.Loop || command.action == Action.Run
+        val holdsSteps = command.action in setOf(Action.Loop, Action.Retry, Action.Run)
         if (fault == Fault.ContainersHaveNoStep && holdsSteps) return perform(command, commandId, parentStepId)
         val stepId = nextStepId()
         val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
@@ -747,13 +762,13 @@ private class ScriptRun(
         } finally {
             openSteps.removeLast()
         }
-        if (command.action == Action.Fail) captureFailure(command, commandId, stepId, failure)
+        if (failure != null && !holdsSteps) captureFailure(command, commandId, stepId, failure)
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
         if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
         return failure
     }
 
-    /** What a `fail` step does before its `StepFinished`: it takes the screenshot, unless a fault says otherwise. */
+    /** What a step that failed by itself does before its `StepFinished`: it takes the screenshot, unless a fault says otherwise. */
     private suspend fun captureFailure(command: ScriptCommand, commandId: String, stepId: Int, failure: Failure?) {
         when (fault) {
             Fault.ReportsFailedStepAsPassed, Fault.ReportsFailedStepAsWarned, Fault.ReportsFailedStepAsCancelled -> Unit
@@ -762,11 +777,11 @@ private class ScriptRun(
         }
     }
 
-    /** One more step of a command, inside the command's own step, for one attempt at it. A failed attempt has a screenshot. */
-    private suspend fun attempt(command: ScriptCommand, commandId: String, parentStepId: Int?, failure: Failure?) {
+    /** The fault's second step of a command that failed, inside the command's own step. It has the screenshot. */
+    private suspend fun attempt(command: ScriptCommand, commandId: String, parentStepId: Int, failure: Failure?) {
         val attempt = nextStepId()
         emit(StepStarted(flowId, attempt, parentStepId, commandId, command.name, command.text, command.file, command.line, Instant.now()))
-        if (failure != null) takeFailureScreenshot(attempt)
+        takeFailureScreenshot(attempt)
         emit(stepFinished(attempt, failure))
     }
 
@@ -811,12 +826,15 @@ private class ScriptRun(
             device.waitUntilCancelled()
             null
         }
-        Action.Retry -> {
-            val firstAttempt =
-                ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "The first attempt at line ${command.line} fails")
-            attempt(command, commandId, stepId, firstAttempt)
-            attempt(command, commandId, stepId, failure = null)
-            null
+        Action.Flaky ->
+            if (flakyCommandsThatFailed.add(command.id)) {
+                ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails the first time")
+            } else {
+                null
+            }
+        // A second attempt if the first failed. What the second attempt gives is what the retry gives.
+        Action.Retry -> runAll(command.subcommands, parentStepId = stepId)?.let {
+            runAll(command.subcommands, parentStepId = stepId)
         }
         Action.Loop -> (1..command.passes).firstNotNullOfOrNull {
             if (fault == Fault.LoopHasAStepPerPass && command.passes > 1) {

@@ -26,7 +26,9 @@ Three more tests there keep the import rules honest. Every main source file decl
 - The caller creates the output directory before it calls `execute`, and gives each execution a folder that holds nothing else.
 - When a step finishes `Failed`, other than cancelled, or `Warned`, the executor tries to capture a screenshot. If it gets one, it lists it and announces it with an `ArtifactWritten` of kind `SCREENSHOT` and that step's id. It may skip commands that never touch the device, such as configuration and defining variables. If the capture fails, the outcome is still reported and nothing is listed. Nothing is captured for a cancelled step.
 - `manifest.json` is on disk in the output directory, complete, before `FlowFinished` is sent.
-- A step that was open when the caller cancelled the flow finishes `Failed` with a `Cancelled` failure, and no step starts after the cancel. A loop, retry or subflow step whose child failed finishes `Failed` with the child's failure.
+- A command gets one step each time it executes. A command inside a loop gets a new step on every pass, and one inside a retry on every attempt. A pass or an attempt gets no step of its own, so the events do not say where one ends. A step's parent is always a step of the command its own command is written inside, and a top-level command's step has none.
+- A step that was open when the caller cancelled the flow finishes `Failed` with a `Cancelled` failure, and no step starts after the cancel. A loop, retry or subflow step that fails because a step inside it failed finishes `Failed` with that step's failure.
+- A step inside a retry whose command fails finishes `Failed`, with its failure and the usual try at a screenshot, even when a later attempt passes. The retry's step then finishes `Passed` and the flow can pass. So a `Failed` step can appear in a flow whose verdict is `Passed`: only the result's verdict says whether the flow failed.
 - `InvalidFlowException`'s message is built from its diagnostics, one line each, so a log that prints only the message says what is wrong.
 - A step id is an `Int` that counts the steps of one execution from 0. A command id is a JSON Pointer into what `readFlow` returned. `CommandIds` builds command ids and gives a command's parent, and `FlowInfo.commandAt` resolves one.
 
@@ -40,7 +42,7 @@ The events and every type they carry are pinned by `src/test/resources/flow-even
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks sixteen rules of the contract, and only these:
+The suite checks seventeen rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -58,8 +60,9 @@ The suite checks sixteen rules of the contract, and only these:
 14. A cancel ends the steps.
 15. A failure stops the commands after it.
 16. A failed flow says why.
+17. A command has one step each time it executes.
 
-The contract has more rules than these sixteen. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these seventeen. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
 The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It also compares the workspace before and after. It asserts only on the events the executor sends, the results it returns, what `readFlow` says, what is in that directory and whether the workspace changed. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
@@ -70,13 +73,13 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 | Scenario | The flow |
 |---|---|
 | `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
-| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The first command may have a failed step inside it, such as the first attempt of a retry, as long as the command passes. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
-| `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has at least one step of its own, and each of the three steps inside has one of those as its parent |
-| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has at least one step of its own, and each of that use's subflow steps has one of those as its parent |
+| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The first command may be a retry with a step inside it that finishes `Failed`, as long as the retry passes. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
+| `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has exactly one step, and each of the three steps inside has it as its parent |
+| `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has exactly one step, and each of that use's subflow steps has it as its parent |
 | `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it. The suite expects that step to finish `Failed` with a `Cancelled` failure, and no step to start after the cancel |
 | `DoesNotLoad` | A flow the executor cannot load, such as one with a command that does not exist |
 
-A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason.
+A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason. In the three scenarios where every step passes, every command that is not inside a loop or a retry must execute exactly once, the commands of a subflow included, because the suite expects exactly one step for each. So such a flow has no command that is skipped together with what it holds.
 
 Before it checks a rule, the suite checks that the flow did what its scenario asks: the three passing scenarios must end with the verdict `Passed`, `SecondStepFails` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. The two tests that read the second command of `SecondStepFails` also check that `readFlow` gives it no subcommands and no subflow. A flow that does not do what its scenario asks is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
 
@@ -99,21 +102,22 @@ The suite's listener suspends before it records each event, as a listener that w
 | Command ids match | `command ids match between readFlow and execute` | Every command `readFlow` gives has an id that `commandAt` resolves to that same command. Every command id on a `StepStarted` resolves to a command in what `readFlow` gives, and the step's file and start line are that command's. `readFlow` gives the same ids each time |
 | | `a loop gives one step per pass with the command's id` | The command inside a loop of three passes has three steps, all with its command id |
 | | `a subflow used twice gives two sets of command ids` | The two uses of one subflow file have different command ids, and the execution reports steps for both |
-| Steps nest under their parents | `a step's parent is a step of the command its command is inside` | In every scenario that loads, each step's parent is read off its command id (`CommandIds.parentOf`). A step of a command inside another command, or inside a subflow, names a step of that command, or of the command that runs the subflow. A step of a top-level command has no parent. One command may have several steps, and one of them may be the parent of another: such a parent is looked through |
-| | `a loop has a step, which is the parent of the steps inside it` | The loop command has at least one step, and each of the three steps of the command inside it names one of them as its parent |
-| | `a command that runs a subflow has a step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has at least one step, and each step of the subflow's own commands for that use names one of them as its parent |
+| Steps nest under their parents | `a step's parent is a step of the command its command is inside` | In every scenario that loads, each step's parent is read off its command id (`CommandIds.parentOf`). A step of a command inside another command, or inside a subflow, names a step of that command, or of the command that runs the subflow. A step of a top-level command has no parent. The parent must be a step of exactly that command, so a step whose parent is a step of its own command fails |
+| | `a loop has a step, which is the parent of the steps inside it` | The loop command has exactly one step, the command inside it has exactly three, and each of the three names the loop's step as its parent |
+| | `a command that runs a subflow has a step, which is the parent of the subflow's steps` | Each of the two commands that run the subflow has exactly one step, and each step of the subflow's own commands for that use names it as its parent |
 | | `a top-level step has no parent` | Every step of a flow of plain top-level commands has a null parent |
 | | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished, and a step does not finish while a step that named it as parent is still open |
 | The manifest always exists | `the manifest is written and is the result's artifacts` | In every scenario, including the cancelled one and the flow that does not load, `manifest.json` is a file in the output directory, and it reads as the artifacts of the result `FlowFinished` carries. It was already a file when `FlowFinished` arrived, and it holds the same bytes afterwards. The suite's listener reads it at that moment |
 | Everything is listed | `every file in the output directory is listed and every listed file exists` | In every scenario, every entry's file exists, or its folder exists and holds as many files as its count, at any depth. Every file in the output directory but `manifest.json` is one the manifest lists. An entry with a count is a folder, and it lists every file under it. No manifest path is absolute or has a `..` segment. Nothing in the output directory is really somewhere else: `manifest.json`, every file and every folder is in the directory by its real path, so a symbolic link to outside fails, listed or not |
 | The workspace is never written to | `the workspace is unchanged` | In every scenario, every file and directory under the workspace root is the same, byte for byte, after the execution as before it |
 | Artifacts are announced | `every listed file is announced once before FlowFinished` | In every scenario, the paths of the `ArtifactWritten` events before `FlowFinished` are exactly the files the manifest lists, each once. A folder entry lists every file under its folder, so each of those needs its own event |
-| A failed step has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: at least one step of the second command (`/commands/1`) finishes `Failed` with a failure other than `Cancelled`, and at least one such step has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. The command may have several steps, and one with a screenshot is enough. Nothing is asked of other commands' steps or of other scenarios |
+| A failed step has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: the second command (`/commands/1`) has exactly one step, it finishes `Failed` with a failure other than `Cancelled`, and an `ArtifactWritten` of kind `SCREENSHOT` carries its step id. Nothing is asked of other commands' steps or of other scenarios |
 | An announcement is true to the manifest | `an announcement names a step that started and the kind of its entry` | In every scenario, a step id on an `ArtifactWritten` is the id of a step that started, before or after the announcement. The event's kind is the kind of the manifest entry that lists its file |
 | A cancel ends the steps | `a step that is open when the flow is cancelled finishes as cancelled` | In `WaitsUntilCancelled`, every step that started has a `StepFinished`, and each step that was open when the suite cancelled finishes `Failed` with a `Cancelled` failure |
 | | `no step starts after a cancel` | In `WaitsUntilCancelled`, no `StepStarted` arrives after the first `StepFinished` whose failure is a `Cancelled`. This is read from the events alone, so it does not depend on when the suite's cancel arrived |
-| A failure stops the commands after it | `a failure stops the commands after it` | In `SecondStepFails`, after the first step of the second command (`/commands/1`) that finishes `Failed`, no step of another command in the flow's commands starts. Another step of the failed command may, and so may a hook's. A step of the first command that fails earlier is not read: a retry's first attempt may fail in a command that passes |
+| A failure stops the commands after it | `a failure stops the commands after it` | In `SecondStepFails`, after the step of the second command (`/commands/1`) finishes `Failed`, no step of another command in the flow's commands starts. A hook's may. A step inside the first command that finishes `Failed` earlier is not read: a command inside a retry may fail in an attempt and the retry still pass |
 | A failed flow says why | `a failed flow carries the failure that decided it` | In `SecondStepFails`, the result `FlowFinished` carries has the verdict `Failed` and a failure |
+| A command has one step each time it executes | `a command that executes once has one step` | In the three scenarios where every step passes, every command that is not inside a loop or a retry has exactly one step: the flow's commands and hooks, and those of each subflow. In `SecondStepFails`, the first and the second command have exactly one step each. How many steps a command inside a loop has is the loop test's to check, and inside a retry nothing checks it |
 
 Two things follow from how these are checked:
 
@@ -130,7 +134,8 @@ An executor has to cover these in its own tests:
 - That `manifest.json` follows the published schema, beyond reading as an `ArtifactManifest`: the `$schema` value and the metadata keys.
 - What is captured when, apart from the screenshot in `SecondStepFails`: the hierarchy beside it, a warned step's screenshot (no scenario has a warned step), every-step screenshots, the recording, device logs and the Maestro log.
 - The rest of the screenshot rule: that a capture which fails leaves the outcome reported and nothing listed, that nothing is captured for a cancelled step, and the screenshots of a failed step inside a loop or a subflow and of the steps around it. The suite's fake device can always take a screenshot, and its one failing command is top-level.
-- The outcome of a loop, retry or subflow step whose child failed. No scenario nests a failing command.
+- The outcome of a loop, retry or subflow step whose child failed, and of a step that fails inside a retry that then passes. No scenario has to nest a failing command. The scripted executor's own harness has one variant that does.
+- How many steps a command inside a retry has, and inside a loop other than the one in `LoopOfThreePasses`.
 - That a screenshot is a picture. A file of no bytes passes.
 - The manifest beyond its entries' kinds and paths: `sizeBytes`, `format`, and two entries for one file.
 - Files written beside the output directory, which nothing lists. Empty directories in the output directory.
@@ -146,7 +151,7 @@ An executor has to cover these in its own tests:
 - That `StepStarted.description` has values filled in.
 - Step outcomes, and that `StepFinished.failure` agrees with the outcome.
 - Hooks: that a hook gets no step of its own, and which parent a hook's commands have. No scenario has hooks.
-- The step and the parent of a retry, and of a command with inline commands. No scenario has one.
+- The step of a retry, and of a command with inline commands. No scenario has to have one. The parent of every step is checked wherever a harness's flows have them.
 - That `readFlow` and `execute` share no state. The suite uses one executor for both.
 - Commands an executor inserts that the flow does not contain. The suite sees one only if a harness's flow makes the executor insert it.
 - What the other listeners receive after one listener throws.
@@ -184,11 +189,10 @@ The contract does not say these yet, and the suite checks none of them:
 - What an executor does when a listener throws a `CancellationException`. The contract says a listener that throws is logged and changes nothing. It does not say whether a cancellation thrown by a listener is one of those or a cancel of the execution.
 - The fields of `StepFinished.evidence`. The event has no such field yet.
 - What an executor does with a `scriptHttpProxy` it cannot use.
-- Whether a retry's attempt that fails, when a later attempt passes, finishes `Failed` or `Warned`.
 
 ### How the suite itself is tested
 
-`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Three versions are not broken, and no test may fail for them: one gives a loop a step per pass, one gives the failing command two steps, with the screenshot on the inner one, and one starts the `SecondStepFails` flow with a command whose first attempt fails and whose second passes. The contract allows all three.
+`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. One version is not broken, and no test may fail for it: it starts the `SecondStepFails` flow with a retry whose command fails in the first attempt and passes in the second. The step that failed stays `Failed`, the retry's step passes, and the second command still executes. That version is what pins that a `Failed` step does not by itself end the flow.
 
 Every test has been seen failing for at least one broken version. Not every assertion inside a test has. These have no broken version of their own yet:
 
@@ -198,6 +202,7 @@ Every test has been seen failing for at least one broken version. Not every asse
 - `execute rethrows a cancellation`: an exception that is not a `CancellationException`.
 - `a subflow used twice gives two sets of command ids`: a count of subflow uses other than two, a use with no command ids, and steps reported for the first use only.
 - The loop and subflow parent tests: a count of loops or subflow uses other than expected.
+- `a command that executes once has one step`: a hook's command, and a subflow's command, with two steps. Only a top-level command with two has been seen failing by itself.
 - `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist, and a link that leads nowhere.
 - `the manifest is written and is the result's artifacts`: a `manifest.json` that changes after `FlowFinished`.
 - The check that the second command of `SecondStepFails` holds no other commands: a second command that runs a subflow. A loop has been seen failing.

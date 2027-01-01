@@ -30,6 +30,10 @@ interface ConformanceHarness<Device> {
  *
  * A flow may nest deeper than its scenario asks, such as a loop inside the subflow. The suite checks the
  * parent of every step in every scenario, however deep, so deeper flows check more.
+ *
+ * In the three scenarios where every step passes, every command that is not inside a loop or a retry must
+ * execute exactly once, also the commands of a subflow: the suite expects exactly one step for each. So such
+ * a flow has no command that is skipped together with what it holds.
  */
 enum class ConformanceScenario {
     /** At least two top-level commands, none of which holds other commands. Every step passes and has no parent. */
@@ -37,8 +41,8 @@ enum class ConformanceScenario {
 
     /**
      * At least three top-level commands. The first passes, the second fails and nothing absorbs the failure,
-     * and the rest do not execute. The first command may have a failed step inside it, such as the first attempt
-     * of a retry, as long as the command passes.
+     * and the rest do not execute. The first command may be a retry with a step inside it that finishes `Failed`,
+     * as long as the retry passes.
      *
      * The second command must be one that touches the device, such as an assertion or a tap, and must hold no
      * other commands. The executor tries to capture a screenshot when a step fails, so the fake device must be
@@ -48,16 +52,16 @@ enum class ConformanceScenario {
 
     /**
      * One top-level command, a loop, with one command inside it, which executes three times. Every step
-     * passes. The loop command has at least one step of its own, and each of the three steps of the command
-     * inside it has one of those as its parent. `readFlow` gives the command inside as the loop's one
+     * passes. The loop command has exactly one step, and each of the three steps of the command inside it has
+     * that step as its parent. `readFlow` gives the command inside as the loop's one
      * subcommand.
      */
     LoopOfThreePasses,
 
     /**
      * Two top-level commands that each run the same subflow file. The subflow has at least one command. Every
-     * step passes. Each of the two commands has at least one step of its own, and each step of the subflow's
-     * commands for that use has one of those as its parent. `readFlow` gives each of the two commands the
+     * step passes. Each of the two commands has exactly one step, and each step of the subflow's commands for
+     * that use has that step as its parent. `readFlow` gives each of the two commands the
      * subflow.
      */
     SubflowUsedTwice,

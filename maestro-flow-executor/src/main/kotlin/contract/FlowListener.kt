@@ -14,8 +14,11 @@ package maestro.flowexecutor.contract
  * - **Step ids increase.** The first step has the id 0, and each step after it has the next number.
  * - **Steps nest.** A step that executes inside another names it as its parent (see
  *   [StepStarted.parentStepId]).
- * - **One command, many steps.** A command inside a loop gets one step per pass. An executor may also give
- *   several steps to one command for other reasons, all with that command's id.
+ * - **One step each time a command executes.** A command gets one step each time it executes, with its
+ *   command id. A command inside a loop gets a new step on every pass, and one inside a retry on every
+ *   attempt. A pass or an attempt gets no step of its own.
+ * - **A failed step does not mean a failed flow.** A step inside a retry finishes `Failed` when its command
+ *   fails, even if a later attempt passes. Only the result's verdict says whether the flow failed.
  * - **Artifacts are announced.** Every file the manifest lists gets one [ArtifactWritten], once the file is
  *   complete and before [FlowFinished]. The manifest ([FlowExecutionResult.artifacts]) is the complete list.
  *   An entry that is a folder lists every file under it, and each of those files gets its own event.
