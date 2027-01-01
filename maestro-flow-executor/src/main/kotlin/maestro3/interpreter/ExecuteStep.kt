@@ -25,8 +25,6 @@ import maestro.flowexecutor.maestro3.commands.DeviceCommand
 import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.Evaluated
 import maestro.flowexecutor.maestro3.commands.EvaluatedCondition
-import maestro.flowexecutor.maestro3.commands.EvaluatedRunFlow
-import maestro.flowexecutor.maestro3.commands.EvaluatedRunScript
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.Flow
 import maestro.flowexecutor.maestro3.commands.FlowCommand
@@ -51,7 +49,7 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: a `runScript` has no condition, and a file its script uploads is looked for from the flow's file.
+ * Not built yet: a file the script of a `runScript` uploads is looked for from the flow's file.
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -153,7 +151,7 @@ internal class StepExecutor(
             is RunFlowCommand -> {
                 val evaluate = { evaluator.runFlow(command, scope) }
                 reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { stepId, runFlow ->
-                    Ended(runFlow(command, commandId, runFlow, scope, stepId))
+                    whenItHolds(runFlow.condition) { Ended(runFlow(command, commandId, runFlow.env, scope, stepId)) }
                 }
             }
             is RepeatCommand -> {
@@ -171,39 +169,48 @@ internal class StepExecutor(
             is RunScriptCommand -> {
                 val evaluate = { evaluator.runScript(command, scope) }
                 reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { _, runScript ->
-                    runScript(command, runScript, scope)
+                    whenItHolds(runScript.condition) { runScript(command, runScript.env, scope) }
                 }
             }
         }
 
     /**
-     * What is inside a `runFlow`, when its condition holds: the flow file it names, hooks and all, or the
-     * commands written under it. They read the `runFlow`'s `env`, and are steps under [stepId].
+     * What [body] gives when [condition] holds, and a command without a condition is not held back. A command
+     * whose condition does not hold is skipped, and one whose condition could not be asked fails with why. It
+     * is the one function the `when` of a `runFlow` and of a `runScript` goes through.
      */
-    private suspend fun runFlow(command: RunFlowCommand, commandId: String, values: EvaluatedRunFlow, scope: Scope, stepId: Int): StepOutcome =
-        when (val asked = ask(values.condition)) {
-            is Asked.CouldNotTell -> StepOutcome.Failed(asked.failure)
-            is Asked.DoesNotHold -> StepOutcome.Skipped("the condition did not hold")
-            is Asked.Holds -> {
-                val inside = scope.child(values.env)
-                when (val flow = command.flow) {
-                    is FlowToRun.InFile -> {
-                        val idOf = { list: FlowList, index: Int -> CommandIds.inSubflow(commandId, list, index) }
-                        executeFlowBody(subflows.getValue(flow.file.path), idOf, inside, stepId, headerEnvInScope = false)
-                    }
-                    is FlowToRun.Inline -> executeList(flow.commands, { CommandIds.subcommand(commandId, it) }, inside, stepId)
-                }
+    private suspend fun whenItHolds(condition: EvaluatedCondition?, body: suspend () -> Ended): Ended = when (val asked = ask(condition)) {
+        is Asked.CouldNotTell -> Ended(StepOutcome.Failed(asked.failure))
+        is Asked.DoesNotHold -> Ended(StepOutcome.Skipped("the condition did not hold"))
+        is Asked.Holds -> body()
+    }
+
+    /**
+     * What is inside a `runFlow`: the flow file it names, hooks and all, or the commands written under it. They
+     * are steps under [stepId].
+     *
+     * @param env the `runFlow`'s `env`, which what is inside reads beside the variables of [scope].
+     */
+    private suspend fun runFlow(command: RunFlowCommand, commandId: String, env: Map<String, String>, scope: Scope, stepId: Int): StepOutcome {
+        val inside = scope.child(env)
+        return when (val flow = command.flow) {
+            is FlowToRun.InFile -> {
+                val idOf = { list: FlowList, index: Int -> CommandIds.inSubflow(commandId, list, index) }
+                executeFlowBody(subflows.getValue(flow.file.path), idOf, inside, stepId, headerEnvInScope = false)
             }
+            is FlowToRun.Inline -> executeList(flow.commands, { CommandIds.subcommand(commandId, it) }, inside, stepId)
         }
+    }
 
     /**
      * The script file of a `runScript`, executed once. A script that throws is the step's failure. What the
      * script printed is the step's, however the script ended.
      *
-     * The script reads the `runScript`'s `env` beside the variables of [scope], and nothing after it does.
+     * @param env the `runScript`'s `env`, which the script reads beside the variables of [scope], and nothing
+     * after it does.
      */
-    private suspend fun runScript(command: RunScriptCommand, values: EvaluatedRunScript, scope: Scope): Ended {
-        val inScript = scope.child(values.env).script
+    private suspend fun runScript(command: RunScriptCommand, env: Map<String, String>, scope: Scope): Ended {
+        val inScript = scope.child(env).script
         val script = scriptCall { scripts.run(command.script.source, inScript) }
         val outcome = when (script) {
             is ScriptOutcome.Returned -> StepOutcome.Passed
