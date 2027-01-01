@@ -83,7 +83,8 @@ internal class GraalScripts(
 
     /**
      * A stop holds the lock of [calls] until the script has ended. So what is done holding it, before the script
-     * and after, is never what a stop interrupts, and the only thing a stop can reach is the script.
+     * and after, is never what a stop interrupts, and the only thing a stop can reach is the script. Nothing done
+     * holding it executes the script's code.
      */
     private fun call(source: String, scope: ScriptScope): ScriptOutcome {
         synchronized(calls) {
@@ -95,12 +96,18 @@ internal class GraalScripts(
             printed.reset()
             js.give(scope)
         }
-        var gave: Value? = null
+        var read: ScriptValue? = null
+        var itself = false
         var threw: PolyglotException? = null
         // Entered before the look at whether a stop was asked for: from here on a stop reaches the script.
         js.context.enter()
         try {
-            if (!calls.stopAsked) gave = js.evaluate.execute(source)
+            // The value is read here, entered and holding no lock, because reading an item of a list can execute
+            // the script's own code: a stop reaches that too, and what it throws is the script's.
+            if (!calls.stopAsked) {
+                read = js.scriptValue(js.evaluate.execute(source))
+                itself = read == null
+            }
         } catch (thrown: PolyglotException) {
             threw = thrown
         } finally {
@@ -114,8 +121,8 @@ internal class GraalScripts(
                 when {
                     calls.stopAsked || threw?.isInterrupted == true -> failed(FailureCodes.SCRIPT_THREW, "the script was stopped")
                     threw != null -> ScriptOutcome.Threw(failureOf(threw), console())
-                    else -> js.scriptValue(checkNotNull(gave))?.let { ScriptOutcome.Returned(it, console()) }
-                        ?: failed(FailureCodes.SCRIPT_THREW, "the script gave a list that contains itself")
+                    itself -> failed(FailureCodes.SCRIPT_THREW, "the script gave a list that contains itself")
+                    else -> ScriptOutcome.Returned(checkNotNull(read), console())
                 }
             } finally {
                 js.takeBack()
