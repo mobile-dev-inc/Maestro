@@ -160,8 +160,8 @@ The second is a spike call that follows what 2.x's code does.
 | Paths are compared by real path, so a link inside the root that points outside it is rejected | Design, Files | WorkspaceFilesTest | `a symbolic link inside the root that points outside is rejected` |
 | An absolute path is accepted if it lands inside the root | Design, Files | WorkspaceFilesTest | `an absolute path inside the root is accepted` |
 | The root is resolved through links too, before the comparison | Design, Files | WorkspaceFilesTest | `a root that is itself a link is compared by real path` |
-| A file that is not there is reported as missing, not as outside the root | Design, Files | WorkspaceFilesTest | `a missing file is Missing, not Outside` |
-| The one read function gives nothing for a path outside the root. The check cannot be switched off | Design, Files | WorkspaceFilesTest | `readBytes outside the root gives nothing` |
+| A file that is not there is reported as missing, not as outside the root | Design, Files | WorkspaceFilesTest | `a file that is not there is reported as missing, not as outside the root` |
+| The one read function gives nothing for a path outside the root. The check cannot be switched off | Design, Files | WorkspaceFilesTest | `a read outside the root gives nothing` |
 | The loader reads through the path's own filesystem, so `readFlow` gives a flow, its subflow and its script from an in-memory one | Design, Loader | LoaderInMemoryTest | `the loader reads through the path's own filesystem` |
 | Every command class has a key declaration, which the generated checks run over | Design, Tests | GeneratedCommandChecksTest | `there is a spec for every command class` |
 | Every place a command can hold a script accepts `${...}`: each `Expr` field, a condition's under `visible` and under `notVisible` each in turn, and a value of `env`. The flow loads, and executed with a script that gives text the key takes (`"2"`, `"true"`, `"A"`), no step ends `value_invalid` | Design, Tests | GeneratedCommandChecksTest | generated: `<command>.<key> accepts ${...}` |
@@ -351,7 +351,7 @@ The second is a spike call that follows what 2.x's code does.
 | A script cannot read a file. The case tries `read` and `readbuffer`, the two functions GraalJS has for it | Design, Scope and scripts | SandboxTest | `reading a file fails` |
 | A script cannot read the process env | Design, Scope and scripts | SandboxTest | `process env is not readable` |
 | A script cannot read a system property | Design, Scope and scripts | SandboxTest | `a system property is not readable` |
-| The engine exposes only the listed methods: a host object's class is not reachable from a script | Design, Scope and scripts | SandboxTest | `a host object's class is not reachable` |
+| The engine exposes only the listed methods: a host object's class is not reachable from a script, through `http`, `maestro`, `console`, `output` or `json` | Design, Scope and scripts | SandboxTest | `a host object's class is not reachable` |
 | The sandbox does not stop plain JS | Design, Scope and scripts | SandboxTest | `a plain expression still evaluates` |
 | `http.get` gives the response's status, body and headers. A header's name is in lower case, and `ok` is there beside `status`, as in 2.x | 2.x, decided on purpose: the script `http` API | HttpApiTest | `get returns status, body and headers` |
 | `http.post` sends the body and headers it is given | 2.x, decided on purpose: the script `http` API | HttpApiTest | `post sends a body and headers` |
@@ -374,7 +374,7 @@ The second is a spike call that follows what 2.x's code does.
 | Typing goes to device-core's keyboard | Design, Device adapter | DeviceCoreAdapterTest | `typing goes to the keyboard` |
 | A launch is one device-core launch and nothing else | Design, Device adapter | DeviceCoreAdapterTest | `a launch` |
 | A screenshot step gives the picture back as bytes; the adapter writes no file | Design, Device adapter | DeviceCoreAdapterTest | `a screenshot comes back as bytes` |
-| Capturing the screen for a listener never throws; what could not be captured is left out | Design, Listeners | DeviceCoreAdapterTest | `captureScreen never throws` |
+| Capturing the screen for a listener never throws; what could not be captured is left out | Design, Listeners | DeviceCoreAdapterTest | `a capture of the screen that fails leaves that part out and does not throw` |
 | A cancel while the screen is being captured is rethrown: "never throws" does not swallow it | Design, Interpreter | DeviceCoreAdapterTest | `a cancel while the screen is captured is rethrown` |
 | The crash check gives an `AppCrashed`, with the platform's report as its detail | Design, Device adapter | DeviceCoreAdapterTest | `crash reports an AppCrashed with the platform's report as detail` |
 | A crash check that could not be made, because device-core threw, gives null: it is not a crash, and the step keeps its own outcome | Spike call: a check that fails is not evidence of a crash. The design does not say | DeviceCoreAdapterTest | `a crash check that could not be made gives null` |

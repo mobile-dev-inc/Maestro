@@ -112,7 +112,7 @@ class DeviceCoreAdapterTest {
     }
 
     @Test
-    fun `captureScreen never throws`() {
+    fun `a capture of the screen that fails leaves that part out and does not throw`() {
         device.screenshotAnswers = { error("no screenshot") }
         val withoutScreenshot = runBlocking { adapter.captureScreen() }
 

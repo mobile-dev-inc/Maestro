@@ -88,7 +88,7 @@ class WorkspaceFilesTest {
     }
 
     @Test
-    fun `a missing file is Missing, not Outside`() {
+    fun `a file that is not there is reported as missing, not as outside the root`() {
         inWorkspace(mapOf("flow.yaml" to "- runFlow: gone.yaml", "here.yaml" to "- tapOn: A")) { root ->
             val workspace = WorkspaceFiles(root)
             val flow = root.resolve("flow.yaml")
@@ -100,7 +100,7 @@ class WorkspaceFilesTest {
     }
 
     @Test
-    fun `readBytes outside the root gives nothing`() {
+    fun `a read outside the root gives nothing`() {
         inWorkspace(mapOf("secret.txt" to "outside")) { outside ->
             val files = mapOf("scripts/upload.js" to "// uploads a file", "scripts/avatar.txt" to "inside")
             val links = mapOf("scripts/linked.txt" to outside.resolve("secret.txt"))

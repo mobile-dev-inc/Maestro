@@ -71,10 +71,15 @@ class SandboxTest {
     fun `a host object's class is not reachable`() = inAnEngineThatEvaluates { scripts ->
         // The object is there and its listed method is a function, so what is refused below is the rest of it.
         assertThat(scripts.evaluate("typeof http.get", scope())).isEqualTo(returned(ScriptValue.Text("function")))
-
-        assertRefused(scripts, "http.getClass()")
         assertRefused(scripts, "http.getClass().forName('java.lang.System')")
-        assertRefused(scripts, "http.hashCode()")
+
+        // Every other name the engine gives a script is held to the same: it is there, and it is not a way to Java.
+        listOf("http", "maestro", "console", "output", "json").forEach { given ->
+            assertWithMessage(given).that(scripts.evaluate("typeof $given !== 'undefined'", scope()))
+                .isEqualTo(returned(ScriptValue.Bool(true)))
+            assertRefused(scripts, "$given.getClass()")
+            assertRefused(scripts, "$given.hashCode()")
+        }
     }
 
     @Test
