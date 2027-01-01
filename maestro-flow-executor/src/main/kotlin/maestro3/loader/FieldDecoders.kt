@@ -15,6 +15,7 @@ import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.MillisType
+import maestro.flowexecutor.maestro3.commands.NonBlankTextType
 import maestro.flowexecutor.maestro3.commands.Parsed
 import maestro.flowexecutor.maestro3.commands.Point
 import maestro.flowexecutor.maestro3.commands.PointType
@@ -304,7 +305,7 @@ internal class FieldDecoders(
 
     /** What is written at [node], as a [type], with nothing in it read as a script. */
     private fun <T> plain(node: Positioned, name: String, type: ValueType<T>): T? {
-        val given = scriptValue(node)
+        val given = if (type === TextType || type === NonBlankTextType) textAsWritten(node) else scriptValue(node)
         return when (val parsed = type.from(given)) {
             is Parsed.Ok -> parsed.let { (fits) -> fits }
             is Parsed.Bad -> {
@@ -332,6 +333,17 @@ internal fun longForm(node: Positioned, main: String?, point: String?): List<Pai
     }
     return standsFor?.let { listOf(PositionedValue(ScriptValue.Text(it), it, node.at, node.at.line) to node) }
 }
+
+/**
+ * What is written at [node], for a field that takes text. A number or a boolean is the text the flow writes, so
+ * `007` stays `007` and `1.50` stays `1.50`. Only what a script gives goes through the conversion table.
+ */
+private fun textAsWritten(node: Positioned): ScriptValue =
+    if (node is PositionedValue && (node.scalar is ScriptValue.Number || node.scalar is ScriptValue.Bool)) {
+        ScriptValue.Text(node.written)
+    } else {
+        scriptValue(node)
+    }
 
 private fun scriptValue(node: Positioned): ScriptValue = when (node) {
     is PositionedValue -> node.scalar
