@@ -32,6 +32,7 @@ import maestro.flowexecutor.maestro3.behavior.Ended.Skipped
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
+import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_UNKNOWN
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.TapOnStep
@@ -767,11 +768,12 @@ class ListenersTest {
     }
 
     /**
-     * The line has how many problems there are and where each is. What each problem says is in the result's
-     * diagnostics and not in the log: a problem's message can quote the flow, a script included.
+     * The line has how many problems there are, and where each is with its code beside the place. A code is a
+     * fixed word and never the flow's text. What each problem says is in the result's diagnostics and not in the
+     * log: a problem's message can quote the flow, a script included.
      */
     @Test
-    fun `the Maestro log of a flow that does not load says so, with how many problems and where they are`() {
+    fun `the Maestro log of a flow that does not load says so, with how many problems, where they are and the code of each`() {
         val notLoading = """
             appId: com.example
             ---
@@ -787,6 +789,7 @@ class ListenersTest {
         assertThat(notLoaded.single()).contains("2 problems")
         assertThat(notLoaded.single()).contains("flow.yaml:3")
         assertThat(notLoaded.single()).contains("flow.yaml:5")
+        assertThat(Regex(COMMAND_UNKNOWN).findAll(notLoaded.single()).count()).isEqualTo(2)
         assertThat(log.filter { it.contains("explode") || it.contains("implode") }).isEmpty()
     }
 
