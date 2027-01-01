@@ -36,7 +36,9 @@ import maestro.flowexecutor.maestro3.commands.RetryCommand
 import maestro.flowexecutor.maestro3.commands.RunFlowCommand
 import maestro.flowexecutor.maestro3.commands.RunScriptCommand
 import maestro.flowexecutor.maestro3.commands.Scope
+import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
 import maestro.flowexecutor.maestro3.commands.describeAsWritten
 import maestro.flowexecutor.maestro3.commands.startingEnv
@@ -48,7 +50,8 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `runScript` fails as "not built".
+ * Not built yet: a `runScript` has no condition and no `env`, what its script prints is dropped, and a file the
+ * script uploads is looked for from the flow's file.
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -57,6 +60,7 @@ import java.nio.file.Path
 internal class StepExecutor(
     private val device: StepDevice,
     private val evaluator: Evaluator,
+    private val scripts: Scripts,
     private val artifacts: ArtifactSink,
     private val events: Events,
     private val subflows: Map<Path, Flow>,
@@ -164,10 +168,12 @@ internal class StepExecutor(
                     Ended(retry(command, commandId, retry.maxRetries, scope, stepId))
                 }
             }
-            is RunScriptCommand ->
-                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }, { false }) { _, _ ->
-                    Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
+            is RunScriptCommand -> {
+                val evaluate = { evaluator.runScript(command, scope) }
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { _, _ ->
+                    Ended(runScript(command, scope))
                 }
+            }
         }
 
     /**
@@ -188,6 +194,13 @@ internal class StepExecutor(
                     is FlowToRun.Inline -> executeList(flow.commands, { CommandIds.subcommand(commandId, it) }, inside, stepId)
                 }
             }
+        }
+
+    /** The script file of a `runScript`, executed once. A script that throws is the step's failure. */
+    private suspend fun runScript(command: RunScriptCommand, scope: Scope): StepOutcome =
+        when (val outcome = scriptCall { scripts.run(command.script.source, scope.script) }) {
+            is ScriptOutcome.Returned -> StepOutcome.Passed
+            is ScriptOutcome.Threw -> StepOutcome.Failed(outcome.failure)
         }
 
     /**

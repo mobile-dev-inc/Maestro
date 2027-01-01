@@ -31,7 +31,7 @@ import maestro.flowexecutor.maestro3.commands.flowName
  */
 internal class Interpreter(
     private val device: StepDevice,
-    scripts: Scripts,
+    private val scripts: Scripts,
     private val artifacts: ArtifactSink,
     private val events: Events,
     private val caps: Caps,
@@ -49,7 +49,7 @@ internal class Interpreter(
             is Evaluated.Ok -> {
                 events.flowStarted(flowName(flow.header), flow.header.tags, scope.value.appId.value)
                 val job = currentCoroutineContext().job
-                val steps = StepExecutor(device, evaluator, artifacts, events, loaded.subflows, job, caps)
+                val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, job, caps)
                 when (val outcome = steps.executeFlowBody(flow, CommandIds::inFlow, scope.value, parentStepId = null, headerEnvInScope = true)) {
                     is StepOutcome.Failed -> outcome.failure
                     is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null
