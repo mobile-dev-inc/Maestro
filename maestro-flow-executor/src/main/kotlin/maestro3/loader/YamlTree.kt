@@ -67,9 +67,9 @@ internal sealed interface YamlParse {
 /**
  * Reads [text] as YAML 1.2. It is the only code that knows the YAML library.
  *
- * A file is held to two limits before anything walks it, so that text which is cheap to write cannot cost
- * the memory or the stack of whoever reads it: how deep it nests, and how many values it stands for once every
- * alias is written out.
+ * A file is held to three limits before anything walks it, so that text which is cheap to write cannot cost
+ * the time, the memory or the stack of whoever reads it: how many documents it has, how deep it nests, and how
+ * many values it stands for once every alias is written out.
  *
  * @param file the file the text is from, for the position of each node.
  */
@@ -88,15 +88,23 @@ internal fun parseYaml(text: String, file: Path): YamlParse =
         YamlParse.Unreadable(diagnostic("the YAML does not parse: $why", marked?.problemMark?.orElse(null), file))
     }
 
+/**
+ * The limits are looked at in the order of what they cost: how many documents, then the size of each, which
+ * is found without following an alias twice. Only a file inside all three is walked for what a flow cannot be
+ * read from, because that walk follows every alias each time it is used.
+ */
 private fun composed(documents: List<Node>, file: Path): YamlParse {
-    val sizes = documents.map(::sizeOf)
-    val unreadable = documents.firstNotNullOfOrNull(::unreadable)
     val first = documents.firstOrNull()?.startMark?.orElse(null)
+    if (documents.size > MOST_DOCUMENTS) {
+        return YamlParse.Unreadable(diagnostic("$TOO_MANY_DOCUMENTS: this one has ${documents.size}", first, file))
+    }
+    val sizes = documents.map(::sizeOf)
     return when {
         sizes.any { it.depth > MOST_NESTING } -> YamlParse.Unreadable(diagnostic(TOO_DEEP, first, file))
         sizes.sumOf { it.values } > MOST_VALUES -> YamlParse.Unreadable(diagnostic(TOO_LARGE, first, file))
-        unreadable != null -> YamlParse.Unreadable(diagnostic(unreadable.why, unreadable.node.startMark.orElse(null), file))
-        else -> YamlParse.Documents(documents.map { positioned(it, file) })
+        else -> documents.firstNotNullOfOrNull(::unreadable)?.let {
+            YamlParse.Unreadable(diagnostic(it.why, it.node.startMark.orElse(null), file))
+        } ?: YamlParse.Documents(documents.map { positioned(it, file) })
     }
 }
 
@@ -269,10 +277,14 @@ private fun Mark?.column(): Int? = this?.let { it.column + 1 }
 /** How many lists and maps deep a flow file may go: about 25 commands inside each other. */
 private const val MOST_NESTING = 100
 
+/** How many documents a flow file may have: a header and the commands. */
+private const val MOST_DOCUMENTS = 2
+
 /** How many values, lists and maps a flow file may stand for once every alias is written out. */
 private const val MOST_VALUES = 200_000L
 
 private const val TOO_DEEP = "the YAML is nested too deep: a flow file goes at most $MOST_NESTING lists and maps deep"
+private const val TOO_MANY_DOCUMENTS = "a flow file is a header and a list of commands, or the list alone, so it has at most $MOST_DOCUMENTS documents"
 private const val TOO_LARGE =
     "the YAML is too large: with every alias written out it stands for more than $MOST_VALUES values"
 
