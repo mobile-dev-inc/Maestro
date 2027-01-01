@@ -1,0 +1,303 @@
+# Maestro 3 flow executor: the behaviour catalogue
+
+Every rule the Maestro 3 flow executor is tested for, with the name of the case that pins it. The
+catalogue is written before the code, and it is the spec: a rule is added here, with its failing
+case, before anything makes the case pass. `CatalogueTest` holds this file and the test classes to
+each other, in both directions.
+
+How to read the table:
+
+- **Rule** is the behaviour, in words.
+- **Where it comes from** is one of three sources, and never the executor's own code:
+  - `Design, <section>`: a section of the Maestro 3 flow executor design.
+  - `Contract, <section>`: a section of the flow executor contract design.
+  - `Syntax doc, <section>`: a section of "Maestro 3.0: behaviour and syntax".
+  - `2.x, decided on purpose: <behaviour>`: something Maestro 2 does deliberately and Maestro 3
+    keeps.
+- **Test class** is the class's simple name. Every class is in a package under
+  `maestro.flowexecutor.maestro3`.
+- **Case** is the exact name of one `@Test` function, in backticks. A cell that starts with
+  `generated:` is a family of cases a `@TestFactory` produces; those are held to the catalogue by
+  their class name, not one by one.
+
+A test name cannot hold `.` or `:`, so a case says `maestro platform` for `maestro.platform`,
+`Java type` for `Java.type`, and so on.
+
+The contract's conformance suite (`Maestro3ConformanceTest`) and the architecture tests are not
+behaviour cases and are not listed.
+
+| Rule | Where it comes from | Test class | Case |
+|---|---|---|---|
+| A number field takes a number, and text that reads as a number | Syntax doc, Types | ConversionTableTest | `a number is taken from a number or from text that is a number` |
+| A number field refuses text that is not a number, a boolean, undefined and null | Syntax doc, Types | ConversionTableTest | `a number is refused from text that is not one, a boolean, undefined and null` |
+| A whole-number field refuses a fraction | Syntax doc, Types | ConversionTableTest | `a whole number refuses a fraction` |
+| A field in milliseconds refuses a negative number. The range is part of the type | Design, Evaluator | ConversionTableTest | `milliseconds refuse a negative number` |
+| A boolean field takes a boolean, and the text `true` or `false` | Syntax doc, Types | ConversionTableTest | `a boolean is taken from a boolean or from the text true or false` |
+| A boolean field refuses any other text, a number and undefined | Syntax doc, Types | ConversionTableTest | `a boolean is refused from other text, a number and undefined` |
+| A text field takes text, and a number written the short way (`5`, not `5.0`) | Syntax doc, Types | ConversionTableTest | `text is taken from text or from a number, written without a trailing zero` |
+| A text field refuses a boolean, undefined, null and a list. Nothing becomes the word "undefined" | Syntax doc, Types | ConversionTableTest | `text is refused from a boolean, undefined, null and a list` |
+| A text field that must not be blank refuses blank text | Design, Evaluator | ConversionTableTest | `text that must not be blank refuses blank text` |
+| A named value is accepted in any case | Syntax doc, Types | ConversionTableTest | `a named value is taken in any case` |
+| A name that is not one of the field's names is refused, and the message lists the names | Syntax doc, Types | ConversionTableTest | `an unknown name is refused with a message that lists the names` |
+| A point is a list of two percent strings | Syntax doc, Types | ConversionTableTest | `a point is taken from a list of two percent strings` |
+| A point is not a comma-separated string, a percent over 100 or a list of three | Syntax doc, Types | ConversionTableTest | `a point is refused from a comma string, a percent out of range and a list of three` |
+| A point of bare numbers is refused, and the message says to write `"50%"` | Syntax doc, Types | ConversionTableTest | `a point of bare numbers is refused with a message that says to write a percent` |
+| The message for a value that does not fit names the key, what the key takes, and the script that gave nothing | Syntax doc, Types | ConversionTableTest | `the message for a bad value names the key, what it takes and the script that gave nothing` |
+| The starting env is base env, then the flow's `env`, then external env, each winning over the one before | Design, Scope and scripts | StartingScopeTest | `external wins over the flow's env, which wins over base` |
+| A key that only base env sets is still there | Design, Scope and scripts | StartingScopeTest | `a key only in base survives` |
+| Every field of a command is an `Expr`, holds `Expr`s, or is a file fixed when the flow loads | Design, Evaluator | CommandFieldsTest | `every field of a command is an Expr, holds Exprs, or is a file fixed at load` |
+| A command declares its keys, one for every `Expr` field it has | Design, Loader | CommandFieldsTest | `every Expr field of every command has a declared key` |
+| `assertVisible` has no `repeat` | Syntax doc, Elements and points | LoadTest | `assertVisible has no repeat` |
+| An element can take a `timeout`; a nested selector cannot | Syntax doc, Elements and points | LoadTest | `a nested selector takes no timeout` |
+| A point has no `timeout` | Syntax doc, Elements and points | LoadTest | `a point takes no timeout` |
+| A point written as `"50%,50%"` is an error that says to write `["50%", "50%"]` | Syntax doc, Types | LoadTest | `the string form of a point is rejected` |
+| A point written as `[50, 50]` is an error that says to write `"50%"` | Syntax doc, Types | LoadTest | `a point of bare numbers says to write a percent` |
+| `inputText` types into the focused field and takes no element | Syntax doc, inputText | LoadTest | `inputText takes no element keys` |
+| `timeout` takes a number, checked when the flow loads | Syntax doc, Types | LoadTest | `timeout takes a number` |
+| `times` takes a whole number, checked when the flow loads | Syntax doc, Types | LoadTest | `times takes a whole number` |
+| `maxRetries` takes a whole number, checked when the flow loads | Syntax doc, Types | LoadTest | `maxRetries takes a whole number` |
+| `optional` takes `true` or `false`; `yes` is not a boolean | Syntax doc, Types | LoadTest | `optional takes true or false` |
+| In a field that is not text, a script is the whole value: `${S}000` is an error that says to write `${S * 1000}` | Syntax doc, Types | LoadTest | `a script must be the whole value of a field that is not text` |
+| `tapOn` with no element and no point is an error | Syntax doc, Types | LoadTest | `tapOn needs an element or a point` |
+| A selector needs one of `text`, `visibleText`, `accessibilityLabel`, `placeholder`, `id` | Syntax doc, Elements and points | LoadTest | `a selector needs one of the five keys` |
+| A key no decoder claims is an error that lists the keys the command takes | Design, Loader | LoadTest | `an unknown key lists the keys the command takes` |
+| A key 3.0 removed (`retryTapIfNoChange`, `waitToSettleTimeoutMs`, `delay`) is an error that says what to use | Syntax doc, Elements and points | LoadTest | `a removed key says what to use` |
+| `extendedWaitUntil` is an error that says to use `assertVisible` with a `timeout` | Syntax doc, assertVisible, assertNotVisible, extendedWaitUntil, wait | LoadTest | `a removed command says what to use` |
+| A 3.0 command the spike has not built is an error that says so, never ignored | Design, The spike | LoadTest | `a command the spike has not built says so` |
+| A command that is in no version of the syntax is an unknown command | Design, Loader | LoadTest | `a command nobody knows is unknown` |
+| A 3.0 key the spike has not built is an error that says so, never ignored | Design, The spike | LoadTest | `a key the spike has not built says so` |
+| A file path is read when the flow loads, so it cannot be a script | Syntax doc, Types | LoadTest | `a file path cannot be a script` |
+| Each `${...}` is syntax-checked when the flow loads, so a JS typo is a load diagnostic | Design, Loader | LoadTest | `a JS typo is a load diagnostic` |
+| Every problem is reported in one pass, each with its file and line | Design, Loader | LoadTest | `every problem is reported in one pass, each with its file and line` |
+| A subflow file that is not there is a problem at the `runFlow` line | Design, Loader | LoadTest | `a missing subflow is a problem at the runFlow line` |
+| A problem inside a subflow names the subflow's file | Design, Loader | LoadTest | `a problem in a subflow names the subflow's file` |
+| Flows that run each other in a cycle are a problem | Design, Loader | LoadTest | `a runFlow cycle is a problem` |
+| A subflow path that lands outside the workspace root is rejected | Design, Files | LoadTest | `a subflow outside the workspace root is rejected` |
+| A subflow reached through a link inside the workspace that points outside it is rejected | Design, Files | LoadTest | `a subflow reached through a link that points outside is rejected` |
+| YAML that does not parse is one problem, at the position the reader gives | Design, Loader | LoadTest | `malformed YAML is one problem at the reader's position` |
+| `appId` is required in a saved flow; unsaved text may leave it out | Design, Header and env | LoadTest | `a saved flow with no appId does not load, and unsaved text does` |
+| `appId` is the app the flow tests, so a file used only as a subflow needs none | Design, Header and env | LoadTest | `a file used only as a subflow needs no appId` |
+| A bare string is an element by text, and a bare array is a point | Syntax doc, Shorthand | LoadTest | `shorthand, a string is an element by text and an array is a point` |
+| `label` is still accepted, as `description`, and the flow loads with a warning | Syntax doc, description, on every command | LoadTest | `label is accepted as description, with a warning` |
+| `readFlow` gives `onFlowStart`, `commands` and `onFlowComplete`, with `subcommands` for `repeat`, `retry` and an inline `runFlow`, and `subflow` for a `runFlow` of a file | Contract, readFlow | ReadFlowTest | `readFlow gives the three lists, subcommands and subflow` |
+| A command id is a JSON Pointer built from the command's position | Contract, Command ids and step ids | ReadFlowTest | `command ids are JSON pointers by position` |
+| A flow with no `name` is named after its file, without the extension | Contract, readFlow | ReadFlowTest | `name falls back to the file name` |
+| `files` is every file the flow depends on, its subflows' files included | Contract, readFlow | ReadFlowTest | `files lists every file the flow depends on, its subflows' included` |
+| A command's description from `readFlow` is as written, with nothing evaluated | Contract, readFlow | ReadFlowTest | `a description as written keeps its script unevaluated` |
+| When a `FlowFile` has text, the text is used in place of the file, and the path need not exist | Contract, Flow file | ReadFlowTest | `text is used in place of the file, and the path need not exist` |
+| `appId` is reported as written, `${...}` included | Contract, readFlow | ReadFlowTest | `appId is reported as written` |
+| `properties` is empty, because the 3.0 format has none | Contract, readFlow | ReadFlowTest | `properties is empty` |
+| Reading the same text twice gives the same command ids, with no state shared between calls | Contract, readFlow | ReadFlowTest | `readFlow gives the same ids each time` |
+| A relative path resolves from the file that mentions it | Design, Files | WorkspaceFilesTest | `a relative path resolves from the file that mentions it` |
+| A path that climbs out of the workspace root is rejected | Design, Files | WorkspaceFilesTest | `a path that climbs out of the root is rejected` |
+| Paths are compared by real path, so a link inside the root that points outside it is rejected | Design, Files | WorkspaceFilesTest | `a symbolic link inside the root that points outside is rejected` |
+| An absolute path is accepted if it lands inside the root | Design, Files | WorkspaceFilesTest | `an absolute path inside the root is accepted` |
+| The root is resolved through links too, before the comparison | Design, Files | WorkspaceFilesTest | `a root that is itself a link is compared by real path` |
+| A file that is not there is reported as missing, not as outside the root | Design, Files | WorkspaceFilesTest | `a missing file is Missing, not Outside` |
+| The one read function gives nothing for a path outside the root. The check cannot be switched off | Design, Files | WorkspaceFilesTest | `readBytes outside the root gives nothing` |
+| The loader reads through the path's own filesystem, so a flow loads from an in-memory one | Design, Loader | LoaderInMemoryTest | `the loader reads through the path's own filesystem` |
+| Every command class has a key declaration, which the generated checks run over | Design, Tests | GeneratedCommandChecksTest | `there is a spec for every command class` |
+| Every `Expr` field of every command accepts `${...}` | Design, Tests | GeneratedCommandChecksTest | generated: `<command>.<key> accepts ${...}` |
+| Every `Expr` field of every command goes through the conversion table: a value of the wrong kind fails the step and the device sees nothing | Design, Tests | GeneratedCommandChecksTest | generated: `<command>.<key> goes through the conversion table` |
+| Every command rejects a key it does not declare | Design, Tests | GeneratedCommandChecksTest | generated: `<command> rejects an unknown key` |
+| The evidence types and the local failure codes have a golden file; a change to them fails the build | Design, Tests | StepEvidenceSchemaTest | `the local evidence types match the golden file` |
+| Evidence is plain data: a type has its constructor's properties and nothing else | Design, Evidence | StepEvidenceSchemaTest | `an evidence type has no property outside its primary constructor and declares no function` |
+| A flow whose steps all pass is `Passed`, with no failure | Design, Failures | StepsAndVerdictTest | `a flow of passing steps passes` |
+| A failed step fails the flow, and the commands after it do not execute | Design, Interpreter | StepsAndVerdictTest | `a failed step fails the flow and stops the commands after it` |
+| `FlowStarted` is the first event of a flow that loads, and `FlowFinished` the last | Contract, Events and listeners | StepsAndVerdictTest | `FlowStarted fires first` |
+| Every event carries the flow id | Contract, Events and listeners | StepsAndVerdictTest | `every event carries the flow id` |
+| `StepStarted` carries the command's id, name, file and line, so a listener does not need `readFlow` | Contract, Events and listeners | StepsAndVerdictTest | `a step carries its command's id, file and line` |
+| A step id starts at 0 and goes up by one with each step | Contract, Command ids and step ids | StepsAndVerdictTest | `step ids count up from zero` |
+| A throw nobody expected is an `InternalError` on the step, and the flow is `Errored` | Design, Failures | StepsAndVerdictTest | `an unexpected throw is an internal error and the flow is Errored` |
+| A `DeviceUnavailable` failure gives the verdict `Errored` | Design, Failures | StepsAndVerdictTest | `an unavailable device gives Errored` |
+| The failure on `StepFinished` is the failure in the step's outcome | Contract, Events and listeners | StepsAndVerdictTest | `the step outcome and the event's failure agree` |
+| `optional` turns an expectation failure into a warning, and the flow goes on | Design, Tests | OptionalTest | `optional turns a missing element into a warning` |
+| `optional` does not absorb a `ScriptFailed` | Design, Failures | OptionalTest | `optional does not absorb a script failure` |
+| A crash is a hard failure: `optional` does not absorb it | Design, Failures | OptionalTest | `optional does not absorb a crash` |
+| `optional` does not absorb a `DeviceUnavailable` | Design, Failures | OptionalTest | `optional does not absorb an unavailable device` |
+| `optional` does not absorb a command the platform does not support | Design, Failures | OptionalTest | `optional does not absorb an unsupported command` |
+| `optional` works on `inputText`: typing that fails warns | Syntax doc, inputText | OptionalTest | `optional on inputText warns when typing fails` |
+| A warned step does not fail the list it is in, and the list goes on | Design, Interpreter | OptionalTest | `a warned step does not stop the list it is in` |
+| `optional` is an `Expr` like any other field, so a script can set it | Design, Evaluator | OptionalTest | `optional from a script` |
+| A `${...}` in a number field reaches the step as a number | Syntax doc, Types | ExprTest | `a timeout from a script reaches the step as a number` |
+| A variable nobody set gives nothing, and a number field fails the step saying which key and which script | Syntax doc, Types | ExprTest | `an unset variable gives nothing, and a number field says so` |
+| A variable nobody set is undefined and not an error, so a script can give it a default | 2.x, decided on purpose: an undeclared variable in a script is `undefined` | ExprTest | `an unset variable can be defaulted` |
+| A property that is not there gives undefined, which a text field refuses: nothing is typed | Syntax doc, Types | ExprTest | `a missing property types nothing` |
+| A script that throws is a `ScriptFailed` with the code `script_threw`, and the device sees nothing | Design, Failures | ExprTest | `a script that throws is a script failure` |
+| When evaluation fails, `StepStarted` has the description as written and `StepFinished` follows at once | Design, The contract | ExprTest | `an evaluation failure starts the step as written and finishes it at once` |
+| `StepStarted` is sent after evaluation, with the values filled into the description | Design, The contract | ExprTest | `a step's description has its values filled in` |
+| A number is accepted where text is wanted | Syntax doc, Types | ExprTest | `a number is accepted where text is wanted` |
+| Text that reads as a number is accepted where a number is wanted | Syntax doc, Types | ExprTest | `text that is a number is accepted where a number is wanted` |
+| A script can give a point | Syntax doc, Types | ExprTest | `a point from a script` |
+| A script can give a selector key | Syntax doc, Types | ExprTest | `a selector key from a script` |
+| The flow's `appId` is evaluated at flow start, and `FlowStarted` carries the evaluated value | Design, Evaluator | ExprTest | `FlowStarted carries the evaluated app id` |
+| A `launchApp` that names no app launches the flow's app | Design, Evaluator | LaunchAppTest | `launchApp with no app launches the flow's app` |
+| `launchApp` can name another app | Syntax doc, launchApp, clearState, clearKeychain, setPermissions | LaunchAppTest | `launchApp can name another app` |
+| `clearState` on `launchApp` reaches the device step | Syntax doc, launchApp, clearState, clearKeychain, setPermissions | LaunchAppTest | `clearState reaches the step` |
+| Unsaved text that names no app takes it from the execution's options | Design, Header and env | LaunchAppTest | `a flow that names no app takes it from the options` |
+| A flow with no app in the text or the options is `FlowInvalid`, before any step | Design, Header and env | LaunchAppTest | `a flow with no app anywhere fails before the first step` |
+| An `appId` that evaluates to blank is `FlowInvalid`: a result, a manifest and `FlowFinished`, not a throw | Design, Failures | LaunchAppTest | `a blank app id is the flow's mistake, not a crash of the executor` |
+| A launch that fails is an `ExpectationFailed`, which `optional` absorbs | 2.x, decided on purpose: a launch that fails, such as a wrong app id, is the flow's failure and not infrastructure | LaunchAppTest | `a failed launch is an expectation failure that optional absorbs` |
+| External env wins over the flow's `env` | Design, Scope and scripts | EnvTest | `external env wins over the flow's env` |
+| The flow's `env` is used when nothing external sets the key | Design, Scope and scripts | EnvTest | `the flow's env is used when nothing external sets it` |
+| A value in the flow's `env` is evaluated, and can read external env | 2.x, decided on purpose: a flow's `env` values are evaluated against the env given from outside | EnvTest | `the flow's env can read external env` |
+| `MAESTRO_FILENAME` is the flow file's name without its extension | 2.x, decided on purpose: `MAESTRO_FILENAME` is set for every flow | EnvTest | `MAESTRO_FILENAME is set` |
+| The executor reads nothing from the process: what is not passed in is not set | Design, Behaviour dropped or changed from 2.x | EnvTest | `the executor adds nothing else from the process` |
+| `runFlow` of a file gets a step, and the file's commands are steps under it, with ids through `subflow` | Contract, Command ids and step ids | RunFlowTest | `runFlow of a file executes its commands under the runFlow step` |
+| An inline `runFlow` gets a step, and its commands are steps under it, with ids through `subcommands` | Contract, Command ids and step ids | RunFlowTest | `inline runFlow executes its commands under the runFlow step` |
+| A `runFlow` whose `when` is false is `Skipped`, and nothing inside it executes | Syntax doc, Conditions | RunFlowTest | `runFlow whose condition is false is skipped` |
+| A `visible` condition looks once: no wait, no stability | Syntax doc, Conditions | RunFlowTest | `a visible condition looks once` |
+| A `visible` condition with a `timeout` waits up to that long | Syntax doc, Conditions | RunFlowTest | `a visible condition with a timeout waits that long` |
+| A `notVisible` condition asks whether the element is absent | Syntax doc, Conditions | RunFlowTest | `a notVisible condition asks for absence` |
+| A `true` condition is a boolean `Expr` like any other | Design, Evaluator | RunFlowTest | `a true condition takes a boolean` |
+| A `true` condition that gets undefined fails the command; it does not quietly mean false | Syntax doc, Types | RunFlowTest | `a true condition fails on undefined` |
+| A condition is part of its command, not a step of its own | Contract, Command ids and step ids | RunFlowTest | `a condition is not a step` |
+| A condition the device could not answer fails the command with that failure; it does not mean false | Design, Failures | RunFlowTest | `a condition that cannot be answered fails the command` |
+| `runFlow` with `env` makes a child scope, which is gone when it returns | Design, Scope and scripts | RunFlowTest | `runFlow env is visible inside and gone after` |
+| In a subflow, the file's own header `env` is applied on top of `runFlow`'s `env`, and can read it | 2.x, decided on purpose: a subflow's own `env` is applied after the `env` its `runFlow` passes | RunFlowTest | `a subflow's own env is applied on top of runFlow's env` |
+| A `runFlow` step whose child failed is `Failed` with the child's failure, and the commands after it do not execute | Contract, Outcomes, failures and verdicts | RunFlowTest | `a failed step in a subflow fails the runFlow step with the child's failure` |
+| A subflow used twice gives two sets of command ids, one under each `runFlow` | Contract, Command ids and step ids | RunFlowTest | `a subflow used twice gives two sets of command ids` |
+| The app under test is the top-level flow's; a subflow's own `appId` does not change it | Design, Header and env | RunFlowTest | `a subflow's own appId does not change the app under test` |
+| `optional` on `runFlow` absorbs an expectation failure inside it: the child stays `Failed`, the `runFlow` step is `Warned` | Design, Failures | RunFlowTest | `optional on runFlow absorbs an expectation failure inside it` |
+| `output` set by a script is read by a later command | Design, Scope and scripts | RunScriptTest | `runScript sets output that a later command reads` |
+| `output` is one object for the whole execution, subflows included | Design, Scope and scripts | RunScriptTest | `output is shared by the whole execution, subflows included` |
+| `runScript` with `env` gives it to the script and to nothing after it | Design, Scope and scripts | RunScriptTest | `runScript env is visible to the script only` |
+| What a script prints with `console.log` is `consoleOutput` on the step's `StepFinished` | Design, The contract | RunScriptTest | `what a script prints arrives on the step's consoleOutput` |
+| A script file that throws fails its step as `ScriptFailed`, `script_threw`, and the flow is `Failed` | Design, Failures | RunScriptTest | `a script that throws fails the step as script_threw` |
+| `runScript` takes `when`; a false condition skips it and the script does not run | Syntax doc, Conditions | RunScriptTest | `runScript with a false condition is skipped` |
+| The flow's `appId` is evaluated once, at flow start; a later change to what it read does not change the app | Design, Evaluator | RunScriptTest | `the flow's app id is evaluated once, at flow start` |
+| `maestro.platform` in a script is the device's platform | Design, Scope and scripts | RunScriptTest | `maestro platform is the device's platform` |
+| `maestro.copiedText` is there, and empty when nothing was copied | Design, Scope and scripts | RunScriptTest | `maestro copiedText is there and empty` |
+| The engine exposes only the listed methods; `faker` is not built yet, and a script that uses it fails saying so | Design, Scope and scripts | RunScriptTest | `faker is not built yet and says so` |
+| A file a script uploads resolves from the script's folder | Design, Scope and scripts | RunScriptTest | `a script's upload resolves from the script's folder` |
+| A file an inline `${...}` uploads resolves from the flow file's folder | Design, Scope and scripts | RunScriptTest | `an inline script's upload resolves from the flow's folder` |
+| An upload through a link that points outside the workspace fails the step as `ScriptFailed`, and nothing is sent | Design, Scope and scripts | RunScriptTest | `an upload through a link that points outside the workspace fails the script` |
+| `repeat` gets one step, and its body gives one step per pass, all with the same command id | Contract, Events and listeners | RepeatTest | `repeat times executes the body that many times, one step per pass` |
+| `repeat` with `while` stops when the condition turns false, and passes | Syntax doc, Conditions | RepeatTest | `repeat while stops when the condition turns false` |
+| A failed step inside `repeat` fails the `repeat` step with the same failure, and the loop stops | Contract, Outcomes, failures and verdicts | RepeatTest | `a failure inside repeat fails the repeat step and stops` |
+| `times` is evaluated once, when the loop starts; the body cannot change it | 2.x, decided on purpose: `times` is read once, before the first pass | RepeatTest | `times is evaluated once on entry` |
+| `repeat` zero times passes and executes nothing: an empty list is `Passed` | Design, Interpreter | RepeatTest | `repeat zero times passes and executes nothing` |
+| `retry` executes its body again after an expectation failure, and passes when an attempt passes | Design, Failures | RetryTest | `retry executes the body again after an expectation failure` |
+| The step that failed in an attempt stays `Failed`; the `retry` step takes the last attempt's outcome | Design, Failures | RetryTest | `a failed attempt's step stays Failed and the retry step takes the last attempt's outcome` |
+| `retry` gives up after `maxRetries` more attempts, and is `Failed` with the last failure | Contract, Outcomes, failures and verdicts | RetryTest | `retry gives up after maxRetries with the last failure` |
+| A crash is a hard failure: `retry` does not retry it | Design, Behaviour dropped or changed from 2.x | RetryTest | `retry does not retry a crash` |
+| `retry` does not retry a command the platform does not support | Design, Behaviour dropped or changed from 2.x | RetryTest | `retry does not retry an unsupported command` |
+| `retry` does not retry a `ScriptFailed` | Design, Failures | RetryTest | `retry does not retry a script failure` |
+| `retry` does not retry a `DeviceUnavailable` | Design, Failures | RetryTest | `retry does not retry an unavailable device` |
+| `maxRetries: 0` executes the body once | Syntax doc, Types | RetryTest | `retry zero times executes the body once` |
+| `onFlowStart` executes before the commands, and `onFlowComplete` after them | Design, Interpreter | HooksTest | `onFlowStart executes before the commands and onFlowComplete after` |
+| When `onFlowStart` fails the commands are skipped, and `onFlowComplete` still executes | Design, Interpreter | HooksTest | `a failed onFlowStart skips the commands and onFlowComplete still executes` |
+| `onFlowComplete` executes after a command failed | Design, Interpreter | HooksTest | `onFlowComplete executes after a failed command` |
+| A failed `onFlowComplete` fails a flow whose commands passed | Design, Interpreter | HooksTest | `a failed onFlowComplete fails a flow whose commands passed` |
+| With more than one failure, the first in lifecycle order is the flow's | Design, Failures | HooksTest | `the first failure in lifecycle order decides` |
+| A hook failed only if a step in it failed; a skipped or warned step does not fail it | Design, Interpreter | HooksTest | `a skipped or warned step does not fail a hook` |
+| A hook gets no step, and a top-level hook's commands have no parent | Contract, Command ids and step ids | HooksTest | `a hook gets no step and its commands have no parent` |
+| A hook command's id in the events is the id `readFlow` gives it | Contract, Command ids and step ids | HooksTest | `hook command ids are the ones readFlow gives` |
+| A subflow's hooks execute around its commands, with the `runFlow` step as their parent | Design, Interpreter | HooksTest | `a subflow's hooks execute around its commands, under the runFlow step` |
+| A subflow's `onFlowComplete` executes when one of its commands failed | Design, Interpreter | HooksTest | `a subflow's onFlowComplete executes when its command fails` |
+| Every command id in an execution's events resolves in `readFlow`'s result, to the command on that line | Contract, readFlow | HooksTest | `readFlow and execute give a command the same id` |
+| `lines` executes the top-level commands whose first line is in the range, with hooks off | Design, Interpreter | LinesTest | `lines executes the top-level commands that start in the range, with hooks off` |
+| `lines` counts lines of the text, when the `FlowFile` has text | Contract, execute | LinesTest | `lines refers to the text when text is set` |
+| A command is included by its first line only | Contract, execute | LinesTest | `a command that starts before the range and ends inside it is not included` |
+| A crash during a step fails the flow as `AppCrashed`, and the commands after it do not execute | Design, Failures | CrashAndCancelTest | `a crash during a step fails the flow as app_crashed` |
+| A crash found by the check after the flow becomes the flow's failure, and carries the step failure it explains | Design, Failures | CrashAndCancelTest | `a crash found after the flow explains the step failure` |
+| A crash found by the check fails a flow whose steps all passed | Design, Failures | CrashAndCancelTest | `a crash with no failed step still fails the flow` |
+| The crash check asks once, about the flow's app, after `onFlowComplete` and after stopping what was left open | Design, Interpreter | CrashAndCancelTest | `the crash check asks about the flow's app, after onFlowComplete` |
+| Every teardown stage runs whatever failed before it: what the flow left open is stopped after a failure too | Design, Interpreter | CrashAndCancelTest | `what the flow left open is stopped after a failure too` |
+| On a cancel every open step finishes `Failed` with a `Cancelled` failure, `FlowFinished` fires with `Cancelled`, and `execute` rethrows | Contract, Events and listeners | CrashAndCancelTest | `cancel finishes every open step as cancelled and execute rethrows` |
+| No step starts after a cancel, so `onFlowComplete` does not execute | Contract, Events and listeners | CrashAndCancelTest | `after a cancel onFlowComplete does not execute and no step starts` |
+| After a cancel the other teardown stages still run, and the manifest is written | Design, Interpreter | CrashAndCancelTest | `after a cancel the rest of teardown runs and the manifest is written` |
+| A cancel stops a script that would never return | Design, Interpreter | CrashAndCancelTest | `a cancel stops a script that never returns` |
+| `onFlowComplete` is capped. A hook cut off at its cap fails its step and the flow is `Errored`; it is not the caller's cancel, and teardown goes on | Design, Interpreter | CrashAndCancelTest | `a hook cut off at its cap is not a cancel` |
+| `execute` rethrows only the caller's cancel. A timeout thrown inside a device call is an unexpected throw | Design, The contract | CrashAndCancelTest | `a timeout thrown by the device is not a cancel` |
+| The crash check is capped: one that hangs is cut off, and the flow still ends with a manifest | Design, Interpreter | CrashAndCancelTest | `a crash check that hangs is cut off at its cap` |
+| The first failure in lifecycle order decides, so a cap hit in teardown does not replace an earlier failure | Design, Failures | CrashAndCancelTest | `a cap that is hit does not hide an earlier failure` |
+| `execute` never throws: a throw where no step is open still gives a result, a manifest and `FlowFinished` | Design, Failures | CrashAndCancelTest | `a throw where no step is open still gives a result, a manifest and FlowFinished` |
+| The verdict is decided by `Cancelled`, then `AppCrashed`, then the first failure in lifecycle order | Design, Failures | CrashAndCancelTest | `the verdict order is cancelled, then a crash, then the first failure` |
+| `takeScreenshot` writes its file into the bundle and announces it with its step's id, before the step finishes | Design, Artifacts | ArtifactsTest | `takeScreenshot writes its file and announces it with the step id` |
+| A command gives a name, not a path. A name that lands outside the command's own folder fails the step, and nothing is written outside the output directory | Design, Files | ArtifactsTest | `a takeScreenshot name that leaves its folder fails the step` |
+| No client can answer "continue": a failed `takeScreenshot` fails the flow unless it is `optional` | Design, Behaviour dropped or changed from 2.x | ArtifactsTest | `a failed takeScreenshot fails the flow unless it is optional` |
+| `manifest.json` is always written: after a pass, a failure, a cancel, and for a flow that does not load | Design, Artifacts | ArtifactsTest | `the manifest is written after a pass, a failure, a cancel and a flow that does not load` |
+| The result's `artifacts` is the manifest that was written | Design, Artifacts | ArtifactsTest | `the result's artifacts is the manifest on disk` |
+| `manifest.json` names the published schema in `$schema` | Contract, Artifacts | ArtifactsTest | `the manifest names the published schema` |
+| Every file in the output directory is listed in the manifest, and every entry exists | Contract, Artifacts | ArtifactsTest | `every file in the output directory is listed` |
+| The workspace is read-only: an execution leaves it unchanged | Design, Files | ArtifactsTest | `the workspace is never written to` |
+| A flow that does not load gives `FlowFinished` with a `FlowInvalid` that carries the diagnostics, and no `FlowStarted` | Contract, execute | ArtifactsTest | `a flow that does not load sends FlowFinished and no FlowStarted` |
+| Every listed file is announced before `FlowFinished`, the Maestro log included | Contract, Events and listeners | ArtifactsTest | `the log is listed and announced before the manifest is written` |
+| A failed step gets a screenshot and a hierarchy, each announced with the step's id | Contract, Events and listeners | ListenersTest | `a failed step gets a screenshot and a hierarchy` |
+| A warned step gets a screenshot | Contract, Events and listeners | ListenersTest | `a warned step gets a screenshot` |
+| The `runFlow`, `repeat` and `retry` steps around a failed step each get their own screenshot | Contract, Events and listeners | ListenersTest | `the steps around a failed step get their own` |
+| A cancelled step gets no screenshot, and none is tried | Contract, Events and listeners | ListenersTest | `a cancelled step gets none` |
+| Evidence capture does not try when the failure is `DeviceUnavailable` | Design, Listeners | ListenersTest | `no capture is tried when the device is unavailable` |
+| When a capture fails, the step's outcome is reported as it was and nothing is listed | Contract, Events and listeners | ListenersTest | `a capture that fails leaves the outcome reported and nothing listed` |
+| A shipped listener's device calls are capped: a capture that hangs is cut off and the verdict is unchanged | Design, Listeners | ListenersTest | `a capture that hangs is cut off` |
+| A step that never touches the device gets no screenshot: a failed `runScript` tries none | Contract, Events and listeners | ListenersTest | `a failed runScript step gets no screenshot` |
+| With `screenshotEveryStep`, a screenshot is taken before every step, and one at the end | Design, Listeners | ListenersTest | `screenshotEveryStep captures before every step and at the end` |
+| A Maestro log is always written, for a flow that does not load too | Design, Artifacts | ListenersTest | `the Maestro log is always written` |
+| A listener that throws does not change the verdict, and the listeners after it still get the event | Contract, Events and listeners | ListenersTest | `a listener that throws does not change the verdict and later listeners still get the event` |
+| Each listener call is awaited before the executor moves on | Contract, Events and listeners | ListenersTest | `each listener call is awaited before the executor moves on` |
+| The caller's listeners are called in the order given | Design, Listeners | ListenersTest | `the caller's listeners are called in the order given` |
+| Structured evidence says which element was chosen, as plain data; a flag that could not be measured is null | Design, Evidence | ListenersTest | `step evidence reaches a listener that asks for it` |
+| The validation harness's step trace is built from events: one JSON line per step, with the chosen element | Design, The spike | ListenersTest | `the step trace has one line per step, with the chosen element` |
+| The spike ships no flow recording. Asking for one is the caller's mistake: an `InternalError` before the first step, with a manifest and `FlowFinished` | Design, The spike | OptionsTest | `recordScreen is not built and ends the execution before the first step` |
+| The spike ships no device log capture. Asking for it ends the execution the same way | Design, The spike | OptionsTest | `captureDeviceLogs is not built and ends the execution before the first step` |
+| A proxy URI the engine cannot use (no port, an unsupported scheme, a path, user info) is an `InternalError` before the first step | Design, Scope and scripts | OptionsTest | `an unusable script proxy ends the execution before the first step` |
+| A proxy URI with an `http` scheme, a host and a port is accepted | Design, Scope and scripts | OptionsTest | `a usable proxy is accepted` |
+| A script cannot look up a Java class | Design, Scope and scripts | SandboxTest | `Java type fails` |
+| A script cannot load another script | Design, Scope and scripts | SandboxTest | `load fails` |
+| A script cannot load a module | Design, Scope and scripts | SandboxTest | `require fails` |
+| A script cannot read a file | Design, Scope and scripts | SandboxTest | `reading a file fails` |
+| A script cannot read the process env | Design, Scope and scripts | SandboxTest | `process env is not readable` |
+| A script cannot read a system property | Design, Scope and scripts | SandboxTest | `a system property is not readable` |
+| The engine exposes only the listed methods: a host object's class is not reachable from a script | Design, Scope and scripts | SandboxTest | `a host object's class is not reachable` |
+| The sandbox does not stop plain JS | Design, Scope and scripts | SandboxTest | `a plain expression still evaluates` |
+| `http.get` gives the response's status, body and headers | 2.x, decided on purpose: the script `http` API | HttpApiTest | `get returns status, body and headers` |
+| `http.post` sends the body and headers it is given | 2.x, decided on purpose: the script `http` API | HttpApiTest | `post sends a body and headers` |
+| `http.put`, `http.delete` and `http.request` reach the server with their method | 2.x, decided on purpose: the script `http` API | HttpApiTest | `put, delete and request reach the server with their method` |
+| `json` parses a response body | 2.x, decided on purpose: the script `json` function | HttpApiTest | `json parses a body` |
+| An `http` call that got no response is a `ScriptFailed` with the code `script_http_unreachable` | Design, Failures | HttpApiTest | `a request that gets no response is script_http_unreachable` |
+| Script HTTP goes through the proxy when the caller gives one | Design, Scope and scripts | HttpApiTest | `requests go through the proxy when one is given` |
+| The engine does not open an uploaded file; it sends what the read function it was given returns | Design, Scope and scripts | HttpApiTest | `a file upload sends what the read function gives` |
+| An upload the read function refuses fails the script | Design, Scope and scripts | HttpApiTest | `an upload the read function refuses fails the script` |
+| A JS string comes back as text | Syntax doc, Types | ScriptValuesTest | `a string comes back as Text` |
+| A JS number comes back as a number | Syntax doc, Types | ScriptValuesTest | `a number comes back as Number` |
+| A JS boolean comes back as a boolean | Syntax doc, Types | ScriptValuesTest | `a boolean comes back as Bool` |
+| A JS array comes back as a list | Syntax doc, Types | ScriptValuesTest | `an array comes back as ListOf` |
+| JS `undefined` comes back as undefined, never as the word | Syntax doc, Types | ScriptValuesTest | `undefined comes back as Undefined` |
+| JS `null` comes back as null | Syntax doc, Types | ScriptValuesTest | `null comes back as Null` |
+| Any other JS value comes back as a kind no field accepts | Syntax doc, Types | ScriptValuesTest | `an object comes back as Other` |
+| A variable nobody declared is `undefined`, not an error | 2.x, decided on purpose: an undeclared variable in a script is `undefined` | ScriptValuesTest | `an undeclared variable is undefined` |
+| The engine holds no variable state: each evaluation is given its env, which is gone on the next | Design, Scope and scripts | ScriptValuesTest | `env is visible as variables and gone on the next call` |
+| `output` is one object that lasts for the execution | Design, Scope and scripts | ScriptValuesTest | `output survives from one call to the next` |
+| What a script prints with `console.log` comes back with that evaluation | Design, The contract | ScriptValuesTest | `console log is returned with the call` |
+| `faker` is not built yet, and says so with its own code | Design, Scope and scripts | ScriptValuesTest | `faker says it is not built` |
+| `relativePoint` is not built yet, and says so with its own code | Design, Scope and scripts | ScriptValuesTest | `relativePoint says it is not built` |
+| The engine's syntax check names the problem in an expression that does not parse | Design, Loader | ScriptValuesTest | `syntaxError names the problem in 1 +` |
+| The engine's syntax check gives nothing for an expression that parses | Design, Loader | ScriptValuesTest | `syntaxError is null for 1 + 1` |
+| A running script can be stopped from outside, which is what a cancel relies on | Design, Interpreter | ScriptValuesTest | `stop ends a script that never returns` |
+| Closing the engine twice is harmless; teardown may close it after a failure | Design, Interpreter | ScriptValuesTest | `close can be called twice` |
+| A tap on an element is one device-core tap on that element | Design, Device adapter | DeviceCoreAdapterTest | `a tap on an element` |
+| A tap with `repeat` is device-core's repeated tap | Design, Device adapter | DeviceCoreAdapterTest | `a tap repeated` |
+| A tap at a point is a device-core tap at that point, once per repeat | Design, Device adapter | DeviceCoreAdapterTest | `a tap at a point` |
+| An assertion waits in device-core for the element; the adapter does no waiting of its own | Design, Device adapter | DeviceCoreAdapterTest | `an assertion waits for the element` |
+| An absence check waits in device-core for the element to be absent | Design, Device adapter | DeviceCoreAdapterTest | `an absence check waits for absence` |
+| Typing goes to device-core's keyboard | Design, Device adapter | DeviceCoreAdapterTest | `typing goes to the keyboard` |
+| A launch is one device-core launch and nothing else | Design, Device adapter | DeviceCoreAdapterTest | `a launch` |
+| A launch that clears state stops the app, clears its data, then launches it | Syntax doc, launchApp, clearState, clearKeychain, setPermissions | DeviceCoreAdapterTest | `a launch that clears state stops, clears, then launches` |
+| A screenshot step gives the picture back as bytes; the adapter writes no file | Design, Device adapter | DeviceCoreAdapterTest | `a screenshot comes back as bytes` |
+| Capturing the screen for a listener never throws; what could not be captured is left out | Design, Listeners | DeviceCoreAdapterTest | `captureScreen never throws` |
+| The crash check gives an `AppCrashed`, with the platform's report as its detail | Design, Device adapter | DeviceCoreAdapterTest | `crash reports an AppCrashed with the platform's report as detail` |
+| Evidence carries the chosen element's bounds, the tap point and the flags; a flag device-core could not measure is null | Design, Evidence | DeviceCoreAdapterTest | `evidence carries the bounds, the tap point and the flags` |
+| Evidence for an element that was not found says why | Design, Evidence | DeviceCoreAdapterTest | `an absent element says why` |
+| A cancel during a device call is rethrown, never turned into a failure | Design, Interpreter | DeviceCoreAdapterTest | `a cancel is rethrown, never turned into a failure` |
+| An action that acted, or a state that was reached, is `Passed` | Design, Failures | OutcomeMappingTest | `an action that acted and a state that was reached are Passed` |
+| An absent element, or a wait for presence that timed out, is `ExpectationFailed` | Design, Failures | OutcomeMappingTest | `an absent element or a wait for presence that timed out is ExpectationFailed, element not found` |
+| A wait for absence that timed out is `ExpectationFailed`, with its own code | Design, Failures | OutcomeMappingTest | `a wait for absence that timed out is ExpectationFailed, element still visible` |
+| A blocked element is `ExpectationFailed`, with its own code | Design, Failures | OutcomeMappingTest | `a blocked element is ExpectationFailed, element blocked` |
+| A screen that could not be read, or an injection that was unavailable, is `ExpectationFailed`, as in 2.x | Design, Failures | OutcomeMappingTest | `a screen that cannot be read or injected into is ExpectationFailed, screen unreadable` |
+| A refused orientation is `ExpectationFailed` | Design, Failures | OutcomeMappingTest | `a refused orientation is ExpectationFailed, orientation refused` |
+| A launch that failed is `ExpectationFailed`, so a wrong app id is not retried as infrastructure | Design, Failures | OutcomeMappingTest | `a launch that fails is ExpectationFailed, app launch failed` |
+| A launch that failed because of the transport is `DeviceUnavailable` | Design, Failures | OutcomeMappingTest | `a launch that fails on the transport is DeviceUnavailable, device transport failed` |
+| A crashed app and an unresponsive app are both `AppCrashed`, with different codes | Design, Failures | OutcomeMappingTest | `a crashed app and an unresponsive app are AppCrashed, with different codes` |
+| "Not implemented" and "unsupported on this target" are `FlowInvalid` | Design, Failures | OutcomeMappingTest | `a command the target does not support is FlowInvalid, command unsupported` |
+| Any other environment error, or a lost connection, is `DeviceUnavailable` | Design, Failures | OutcomeMappingTest | `any other environment error or a lost connection is DeviceUnavailable` |
