@@ -5,6 +5,9 @@ import maestro.flowexecutor.contract.FlowExecutor
 /**
  * What an executor supplies to run [FlowExecutorConformanceTest] against itself: the executor, a fake device,
  * and its own flow text for each scenario.
+ *
+ * The suite gives each execution an output directory that exists and is empty. Creating it is the caller's
+ * job, so the executor may rely on it being there.
  */
 interface ConformanceHarness<Device> {
 

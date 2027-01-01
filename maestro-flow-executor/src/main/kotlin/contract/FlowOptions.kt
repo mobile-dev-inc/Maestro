@@ -7,8 +7,9 @@ import java.nio.file.Path
  * The options of one execution. Every executor supports every option.
  *
  * @property env the external env for the flow, collected by the caller.
- * @property outputDir a folder for this execution alone, holding nothing else. The executor writes the
- * artifact bundle and its `manifest.json` into it, and writes nowhere else.
+ * @property outputDir a folder for this execution alone, holding nothing else. The caller creates it before
+ * it calls [FlowExecutor.execute]. The executor writes the artifact bundle and its `manifest.json` into it,
+ * and writes nowhere else.
  * @property lines when set, only the top-level commands on these lines execute, and the hooks do not. The
  * lines refer to the top-level file, or to [FlowFile.text] when that is set, and the first line is line 1. A
  * top-level command is included when its first line is in the range.

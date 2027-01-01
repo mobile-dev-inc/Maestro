@@ -42,7 +42,8 @@ import kotlin.time.Duration.Companion.seconds
  * this class and supplying a [ConformanceHarness].
  *
  * The suite executes the harness's flow for each [ConformanceScenario] and asserts only on the events the
- * executor sends, the results it returns and what `readFlow` says. It never reads flow text or the device.
+ * executor sends, the results it returns, what `readFlow` says and what the execution left in its output
+ * directory. It never reads flow text or the device.
  *
  * Before a rule is checked, the suite checks that the scenario's flow did what the scenario asks. A flow
  * that does not is reported as a failure that starts with the scenario's name, so a mistake in a harness is
@@ -329,6 +330,18 @@ abstract class FlowExecutorConformanceTest<Device> {
         }
     }
 
+    @Test
+    fun `the manifest is written and is the result's artifacts`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            assertWithMessage("${execution.scenario}: whether ${Bundle.MANIFEST} is a file in the output directory")
+                .that(Files.isRegularFile(execution.outputDir.resolve(Bundle.MANIFEST))).isTrue()
+            // With no FlowFinished there is no result to compare with, and that rule's own tests say so.
+            val reported = execution.reported ?: continue
+            assertWithMessage("${execution.scenario}: what ${Bundle.MANIFEST} says, against the artifacts of the result FlowFinished carries")
+                .that(Bundle.readManifest(execution.outputDir)).isEqualTo(reported.artifacts)
+        }
+    }
+
     private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {
         val parent = step.parentStepId ?: return
         assertWithMessage(
@@ -376,10 +389,14 @@ abstract class FlowExecutorConformanceTest<Device> {
         return steps
     }
 
-    /** One execution of a scenario's flow: what the listener saw, and what `execute` returned or threw. */
+    /**
+     * One execution of a scenario's flow: what the listener saw, what `execute` returned or threw, and the
+     * output directory it was given.
+     */
     private class Execution(
         val scenario: ConformanceScenario,
         val flowFile: FlowFile,
+        val outputDir: Path,
         val events: List<FlowEvent>,
         val result: FlowExecutionResult?,
         val thrown: Throwable?,
@@ -389,6 +406,12 @@ abstract class FlowExecutorConformanceTest<Device> {
 
         /** The verdict `execute` returned, or the one `FlowFinished` carried when `execute` threw. */
         val verdict: Verdict? get() = (result ?: flowsFinished.lastOrNull()?.result)?.verdict
+
+        /**
+         * The result the first `FlowFinished` carried, or null when none was sent. The artifact tests read this
+         * one, because after a cancel `execute` returns nothing.
+         */
+        val reported: FlowExecutionResult? get() = flowsFinished.firstOrNull()?.result
     }
 
     /** Executes a scenario's flow and checks that the flow did what the scenario asks. */
@@ -397,12 +420,14 @@ abstract class FlowExecutorConformanceTest<Device> {
 
     private fun run(scenario: ConformanceScenario, withThrowingListener: Boolean): Execution {
         val flowFile = writeFlow(scenario, harness.flow(scenario))
-        val options = FlowOptions(env = emptyMap(), outputDir = newDirectory("output"))
+        // A new, empty folder that exists: the caller creates the output directory, not the executor.
+        val outputDir = newDirectory("output")
+        val options = FlowOptions(env = emptyMap(), outputDir = outputDir)
         val recorder = RecordingFlowListener()
         val listeners = if (withThrowingListener) listOf(ThrowingListener, recorder) else listOf(recorder)
         val ended =
             runToEnd(scenario, recorder) { harness.executor.execute(flowFile, harness.device(), options, listeners) }
-        return Execution(scenario, flowFile, recorder.events, ended.getOrNull(), ended.exceptionOrNull())
+        return Execution(scenario, flowFile, outputDir, recorder.events, ended.getOrNull(), ended.exceptionOrNull())
     }
 
     /** How an execution ended, and whether the suite had cancelled it by then. */

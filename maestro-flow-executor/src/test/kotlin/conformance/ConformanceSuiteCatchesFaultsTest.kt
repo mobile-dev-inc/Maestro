@@ -133,6 +133,10 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel"),
         Fault.InvalidFlowHasNoDiagnostics to setOf("a flow that does not load still finishes"),
         Fault.InvalidFlowHasWrongFailure to setOf("a flow that does not load still finishes"),
+        Fault.WritesNoManifest to setOf(MANIFEST),
+        Fault.SkipsManifestOnCancel to setOf(MANIFEST),
+        Fault.SkipsManifestWhenInvalid to setOf(MANIFEST),
+        Fault.ManifestFileDiffersFromResult to setOf(MANIFEST),
     )
 
     @Test
@@ -154,10 +158,11 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 16
+        const val RULE_TESTS = 17
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val MANIFEST = "the manifest is written and is the result's artifacts"
         const val SUBFLOW_PARENT = "a command that runs a subflow has a step, which is the parent of the subflow's steps"
     }
 

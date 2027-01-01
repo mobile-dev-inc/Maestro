@@ -1,0 +1,41 @@
+package maestro.flowexecutor.conformance
+
+import com.fasterxml.jackson.databind.DeserializationFeature
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
+import maestro.utils.artifacts.ArtifactManifest
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** What the suite reads from disk: an execution's output directory and its workspace. */
+object Bundle {
+    const val MANIFEST = "manifest.json"
+
+    /**
+     * The Kotlin module fills in what the shared writer leaves out (no `entries`, no `metadata`) from the
+     * types' defaults. Unknown properties are ignored, because the file starts with `$schema`. An unknown
+     * `kind` still fails the read: a kind is in the contract's golden file before an executor writes it.
+     */
+    private val mapper = jacksonObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+
+    /** `manifest.json` in [outputDir], read as the contract's type. Properties the type lacks, such as `$schema`, are ignored. */
+    fun readManifest(outputDir: Path): ArtifactManifest = mapper.readValue(outputDir.resolve(MANIFEST).toFile())
+
+    /** Every regular file under [dir], at any depth, as a path relative to it with `/` between segments. */
+    fun filesIn(dir: Path): Set<String> {
+        if (!Files.isDirectory(dir)) return emptySet()
+        return Files.walk(dir).use { paths ->
+            paths.filter { Files.isRegularFile(it) }.map { dir.relativize(it).joinToString("/") }.toList().toSet()
+        }
+    }
+
+    /** The files [manifest] lists: an entry with no count is its own path, an entry with a count is every file under its folder. */
+    fun listedFiles(outputDir: Path, manifest: ArtifactManifest): Set<String> =
+        manifest.entries.flatMap { entry ->
+            if (entry.count == null) {
+                listOf(entry.relativePath)
+            } else {
+                filesIn(outputDir.resolve(entry.relativePath)).map { "${entry.relativePath}/$it" }
+            }
+        }.toSet()
+}

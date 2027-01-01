@@ -31,10 +31,13 @@ import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.id
+import maestro.utils.artifacts.ArtifactCollector
 import maestro.utils.artifacts.ArtifactEntry
 import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
 import maestro.utils.artifacts.ArtifactManifest
+import maestro.utils.artifacts.ArtifactManifestWriter
+import maestro.utils.artifacts.BundleLayout
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -163,6 +166,18 @@ enum class Fault {
 
     /** Reports a flow that does not load with an `ExpectationFailed`. */
     InvalidFlowHasWrongFailure,
+
+    /** Never writes `manifest.json`. */
+    WritesNoManifest,
+
+    /** Writes no `manifest.json` after a cancel. */
+    SkipsManifestOnCancel,
+
+    /** Writes no `manifest.json` for a flow that does not load. */
+    SkipsManifestWhenInvalid,
+
+    /** Writes a `manifest.json` without the last entry of the manifest the result carries. */
+    ManifestFileDiffersFromResult,
 }
 
 /**
@@ -178,6 +193,9 @@ enum class Fault {
  * - `run <file>`: runs another script as a subflow. The file is relative to the script's own directory.
  *
  * Anything else is a problem at that line, and the flow does not load.
+ *
+ * Every execution writes a real artifact bundle into the output directory, through the collector and the
+ * manifest writer that every executor shares: a log, and `manifest.json`. The output directory must exist.
  */
 class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor<FakeDevice> {
 
@@ -199,7 +217,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
         listeners: List<FlowListener>,
     ): FlowExecutionResult {
         listenerErrors.clear()
-        val run = ScriptRun(flowFile, device, listeners, fault, listenerErrors)
+        val run = ScriptRun(flowFile, device, listeners, fault, listenerErrors, options.outputDir)
         val script = try {
             ScriptLoader(flowFile, fault, swapsIds = fault == Fault.SwapsCommandInfoIds).load()
         } catch (invalid: InvalidFlowException) {
@@ -364,8 +382,10 @@ private class ScriptRun(
     private val listeners: List<FlowListener>,
     private val fault: Fault,
     private val listenerErrors: MutableList<Exception>,
+    private val outputDir: Path,
 ) {
     val flowId = flowFile.id
+    private val collector = ArtifactCollector(outputDir)
     private var stepCount = 0
     private var commandCount = 0
     private var lastTopLevelStepId: Int? = null
@@ -402,15 +422,33 @@ private class ScriptRun(
         }
     }
 
-    /** Builds the result from the failure that ended the flow, if any, and sends `FlowFinished` with it. */
+    /**
+     * Writes a file of the bundle, then announces it. The file goes through the collector, so the manifest
+     * lists it.
+     *
+     * @param relativePath where the file goes, relative to the output directory.
+     * @param stepId the step the file belongs to, or null for a file of the whole execution.
+     */
+    private suspend fun write(kind: ArtifactKind, format: ArtifactFormat, relativePath: String, stepId: Int?, afterCancel: Boolean = false) {
+        collector.allocate(kind, format, relativePath).writeText("$kind of $flowId\n")
+        emit(ArtifactWritten(flowId, stepId, kind, relativePath), afterCancel)
+    }
+
+    /**
+     * Ends the execution: writes the log and `manifest.json`, builds the result from the failure that ended the
+     * flow, if any, and sends `FlowFinished` with it. The bundle is complete before `FlowFinished` goes out.
+     */
     suspend fun finish(failure: Failure?, sendFlowFinished: Boolean, afterCancel: Boolean = false): FlowExecutionResult {
+        write(ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, BundleLayout.MAESTRO_LOG, stepId = null, afterCancel)
+        val manifest = collector.manifest()
+        writeManifest(manifest, failure, afterCancel)
         val result = when {
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
                 verdict = Verdict.Errored,
                 failure = InternalError(code = FailureCodes.INTERNAL_ERROR, message = "A listener threw"),
-                artifacts = ArtifactManifest(),
+                artifacts = manifest,
             )
-            else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, artifacts = ArtifactManifest())
+            else -> FlowExecutionResult(verdict = verdictOf(failure), failure = failure, artifacts = manifest)
         }
         if (sendFlowFinished) {
             val flowFinished = FlowFinished(flowId, result, finishedAt = Instant.now())
@@ -428,6 +466,19 @@ private class ScriptRun(
             return result.copy(artifacts = ArtifactManifest(result.artifacts.entries + extra))
         }
         return result
+    }
+
+    /** Writes `manifest.json`. The faults only change whether it is written and what it is given. */
+    private fun writeManifest(manifest: ArtifactManifest, failure: Failure?, afterCancel: Boolean) {
+        val skipped = when (fault) {
+            Fault.WritesNoManifest -> true
+            Fault.SkipsManifestOnCancel -> afterCancel
+            Fault.SkipsManifestWhenInvalid -> failure is FlowInvalid
+            else -> false
+        }
+        if (skipped) return
+        val written = if (fault == Fault.ManifestFileDiffersFromResult) ArtifactManifest(manifest.entries.dropLast(1)) else manifest
+        ArtifactManifestWriter.write(outputDir, written)
     }
 
     private fun verdictOf(failure: Failure?): Verdict = when (failure) {

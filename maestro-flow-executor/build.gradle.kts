@@ -26,6 +26,8 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.core)
     testImplementation(kotlin("reflect"))
     testImplementation(libs.junit.platform.launcher)
+    // The conformance suite reads manifest.json.
+    testImplementation(libs.jackson.module.kotlin)
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
 
