@@ -101,9 +101,10 @@ internal class StepExecutor(
      * has the top-level flow's. When it has not, as for a `runFlow` file, the header's `env` is evaluated here
      * and wins over a variable of the same name in [scope]. A value that cannot be evaluated is the failure,
      * and nothing of the flow executes.
-     * @param onlyLines the lines of [flow]'s file to execute, or null for the whole flow. With a range, only the
-     * commands of [flow] whose first line is in it execute, each of them whole and under the id it has in the
-     * whole flow. The range is the caller's, of the top-level file, so a `runFlow` file is given none.
+     * @param onlyLines the lines of [flow]'s file to execute, or null for the whole flow. With a range, [flow]'s
+     * hooks are off, and only the commands of [flow] whose first line is in it execute, each of them whole and
+     * under the id it has in the whole flow. The range is the caller's, of the top-level file, so a `runFlow`
+     * file is given none: it executes whole, its hooks included.
      * @return the first `Failed` of the three lists, in that order, and else `Passed`.
      */
     suspend fun executeFlowBody(
@@ -126,7 +127,8 @@ internal class StepExecutor(
         val list: suspend (List<FlowCommand>, FlowList, (FlowCommand) -> Boolean) -> StepOutcome = { commands, which, selected ->
             executeList(commands, { index -> idOf(which, index) }, inFlow, parentStepId, selected)
         }
-        val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart, EVERY_COMMAND)) {
+        val hook: (FlowCommand) -> Boolean = { onlyLines == null }
+        val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart, hook)) {
             is StepOutcome.Failed -> started
             is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned ->
                 list(flow.commands, FlowList.Commands) { onlyLines == null || it.at.startLine in onlyLines }
@@ -134,7 +136,7 @@ internal class StepExecutor(
         val completed = when {
             cancelled -> StepOutcome.Passed
             else -> unlessItThrows("`onFlowComplete`", { StepOutcome.Failed(it) }) {
-                withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete, EVERY_COMMAND) }
+                withTimeoutOrNull(caps.onFlowCompleteMs) { list(flow.header.onFlowComplete, FlowList.OnFlowComplete, hook) }
                     ?: StepOutcome.Failed(cutOff("`onFlowComplete`", caps.onFlowCompleteMs))
             }
         }
