@@ -371,7 +371,7 @@ class StopAndCloseTest {
         const val WAIT_SECONDS = 10L
 
         /** How many evaluations are each stopped at a moment of its own. */
-        const val RACES = 4000
+        const val RACES = 8000
 
         /** The seed of the waits before each stop, so every execution of the case draws the same ones. */
         const val RACE_SEED = 20
