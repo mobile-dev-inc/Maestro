@@ -5,6 +5,7 @@ import dev.mobile.devicecore.prototype.api.Match
 import dev.mobile.devicecore.prototype.api.Selector
 import dev.mobile.devicecore.prototype.api.TextSource
 import dev.mobile.devicecore.prototype.api.still
+import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
@@ -22,7 +23,9 @@ import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.interpreter.Clock
 import org.junit.jupiter.api.Test
+import java.time.Instant
 
 /** What a flat list of commands with literal values gives: the steps, the events and the verdict. */
 class StepsAndVerdictTest {
@@ -340,5 +343,29 @@ class StepsAndVerdictTest {
         assertThat(finished).hasSize(1)
         assertThat(finished.single().outcome).isEqualTo(StepOutcome.Failed(notFound))
         assertThat(finished.single().failure).isEqualTo(notFound)
+    }
+
+    /** The clock is put over the port the execution built, the way a case about teardown puts one over another port. */
+    @Test
+    fun `every event is stamped with the time the clock port gives`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val noon = Instant.parse("2027-01-01T12:00:00Z")
+
+        val execution = execute(flow, FakeDevice(), ports = { it.copy(clock = Clock { noon }) })
+
+        val stamps = execution.events.map { event ->
+            when (event) {
+                is FlowStarted -> event.startedAt
+                is StepStarted -> event.startedAt
+                is StepFinished -> event.finishedAt
+                is FlowFinished -> event.finishedAt
+                is ArtifactWritten -> null
+            }
+        }
+        assertThat(stamps).containsExactly(noon, noon, noon, noon)
     }
 }

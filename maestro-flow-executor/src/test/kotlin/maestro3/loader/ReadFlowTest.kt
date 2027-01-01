@@ -231,6 +231,122 @@ class ReadFlowTest {
     }
 
     @Test
+    fun `an element is described by its text in quotes or by its keys, and a point by its two parts`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: Login
+            - assertVisible:
+                text: Welcome
+                timeout: 100
+                stable: false
+            - tapOn:
+                placeholder: Email
+                id: submit
+            - tapOn:
+                visibleText: Login
+            - tapOn:
+                text: Login
+                accessibilityLabel: Sign in
+            - tapOn: ["7%", "12.5%"]
+        """
+
+        assertThat(read(flow).commands.map { it.description }).containsExactly(
+            """tapOn "Login"""",
+            """assertVisible "Welcome"""",
+            "tapOn id: submit, placeholder: Email",
+            "tapOn visibleText: Login",
+            "tapOn text: Login, accessibilityLabel: Sign in",
+            "tapOn 7%,12.5%",
+        ).inOrder()
+    }
+
+    @Test
+    fun `a script inside text is described as written, and the flow's app is not filled in`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: user ${'$'}{N}
+            - launchApp: com.${'$'}{X}
+            - launchApp
+            - tapOn:
+                id: ${'$'}{ID}
+        """
+
+        assertThat(read(flow).commands.map { it.description }).containsExactly(
+            """inputText "user ${'$'}{N}"""",
+            "launchApp com.${'$'}{X}",
+            "launchApp",
+            "tapOn id: ${'$'}{ID}",
+        ).inOrder()
+    }
+
+    @Test
+    fun `a command that holds commands or names a file is described by what it was given`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                commands:
+                  - tapOn: One
+            - runScript: set.js
+            - repeat:
+                times: 3
+                commands:
+                  - tapOn: Next
+            - repeat:
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+            - repeat:
+                times: ${'$'}{N}
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+            - retry:
+                maxRetries: 2
+                commands:
+                  - tapOn: Submit
+            - takeScreenshot: home
+        """
+
+        assertThat(read(flow, files = mapOf("set.js" to "output.a = 1")).commands.map { it.description }).containsExactly(
+            "runFlow (inline)",
+            "runScript set.js",
+            "repeat 3 times",
+            "repeat while",
+            "repeat ${'$'}{N} times while",
+            "retry up to 2 times",
+            "takeScreenshot home",
+        ).inOrder()
+    }
+
+    @Test
+    fun `a description key is the whole description, as written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                description: Open the menu
+            - tapOn:
+                text: A
+                description: Open ${'$'}{MENU}
+            - repeat:
+                times: 2
+                description: Twice
+                commands:
+                  - tapOn: Next
+        """
+
+        assertThat(read(flow).commands.map { it.description })
+            .containsExactly("Open the menu", "Open ${'$'}{MENU}", "Twice")
+            .inOrder()
+    }
+
+    @Test
     fun `text is used in place of the file, and the path need not exist`() {
         val onDisk = """
             appId: com.example
