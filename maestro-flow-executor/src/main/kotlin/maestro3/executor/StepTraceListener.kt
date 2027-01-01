@@ -1,7 +1,15 @@
 package maestro.flowexecutor.maestro3.executor
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import maestro.flowexecutor.contract.AppCrashed
+import maestro.flowexecutor.contract.Cancelled
+import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.Failure
+import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.InternalError
+import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.maestro3.interpreter.StepEvidence
@@ -43,7 +51,7 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
         line.put("stepIndex", event.stepId)
         line.put("backendId", BACKEND_ID)
         line.putObject("command").put("type", commandOf.remove(event.stepId))
-        line.put("verdict", if (event.failure == null) "PASS" else "FAIL")
+        line.put("verdict", verdict(event.failure))
         val element = evidenceOf.remove(event.stepId)?.element
         if (element != null) {
             val bounds = element.bounds
@@ -57,6 +65,13 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
         }
         event.failure?.let { line.putObject("error").put("type", it.code).put("message", it.message) }
         sink.append(json.writeValueAsString(line)).append('\n')
+    }
+
+    /** A failure that is not the app's doing, a device that is gone or a throw inside Maestro, is an `ERROR`. */
+    private fun verdict(failure: Failure?): String = when (failure) {
+        null -> "PASS"
+        is DeviceUnavailable, is InternalError -> "ERROR"
+        is ExpectationFailed, is AppCrashed, is FlowInvalid, is ScriptFailed, is Cancelled -> "FAIL"
     }
 
     private companion object {
