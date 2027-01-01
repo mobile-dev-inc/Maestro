@@ -22,7 +22,8 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
      * flow has to name the app it tests. Unsaved text need not, and neither does a file another flow executes.
      *
      * Every flow file finds what it names from the folder of the real file, so a flow file that is a link looks
-     * beside what the link points at, as a subflow does. The flow is still reported by the path it was given.
+     * beside what the link points at, as a subflow does. The flow is still reported by the path it was given,
+     * and a subflow by its real place inside the workspace, under the root as given.
      */
     fun load(flowFile: FlowFile): LoadResult {
         val files = WorkspaceFiles(flowFile.workspaceRoot)
@@ -39,7 +40,7 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             ?: Decoded(null, listOf(Diagnostic(FailureCodes.FLOW_INVALID, notRead(found), flowFile.path, 1, null)))
 
         val linking = Linking(files) { written, file ->
-            decode(written, file, scriptSyntax, files.mentioningFile(file), needsAppId = false)
+            decode(written, files.reported(file), scriptSyntax, files.mentioningFile(file.realPath), needsAppId = false)
         }
         val chain = listOf(Reached(ownPath, flowFile.path.fileName.toString()))
         val linked = decoded.flow?.let { linking.flow(it, chain) }

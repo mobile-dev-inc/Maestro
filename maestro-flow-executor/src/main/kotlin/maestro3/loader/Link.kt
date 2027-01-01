@@ -33,9 +33,9 @@ internal class Reached(val path: Path, val shown: String)
  * It does not stop at the first problem: a command whose file has a problem is left out and the ones beside it
  * are still linked.
  *
- * @param decodeFile decodes the text of the flow file at a real path.
+ * @param decodeFile decodes the text of a flow file that was found inside the workspace.
  */
-internal class Linking(private val files: WorkspaceFiles, private val decodeFile: (text: String, file: Path) -> Decoded) {
+internal class Linking(private val files: WorkspaceFiles, private val decodeFile: (text: String, file: Resolved.Inside) -> Decoded) {
     private val reported = mutableListOf<Diagnostic>()
     private val linked = LinkedHashMap<Path, Flow>()
     private val unusable = HashSet<Path>()
@@ -106,7 +106,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         val before = reported.size
         val text = files.read(found)
         if (text == null) diagnostic(command, "`${named.written}` cannot be read")
-        val decoded = text?.let { decodeFile(it, path) }
+        val decoded = text?.let { decodeFile(it, found) }
         reported += decoded?.diagnostics.orEmpty()
         val flow = decoded?.flow?.let { flow(it, within.chain + Reached(path, named.written)) }
         if (flow != null && reported.size == before) linked[path] = flow else unusable.add(path)

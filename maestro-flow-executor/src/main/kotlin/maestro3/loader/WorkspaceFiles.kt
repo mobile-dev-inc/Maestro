@@ -52,6 +52,13 @@ internal class WorkspaceFiles(private val root: Path) {
         }
     }
 
+    /**
+     * The file [inside] as a command or a problem names it: its real place inside the workspace, joined to the
+     * root as the caller gave it. A real path need not be under that root, because the root can be reached
+     * through a link, and a client makes the file relative to the root it passed.
+     */
+    fun reported(inside: Resolved.Inside): Path = root.resolve(realPath(root.normalize()).relativize(inside.realPath))
+
     /** The text of a file [resolve] found inside the workspace, or null when it cannot be read. */
     fun read(inside: Resolved.Inside): String? =
         try {
