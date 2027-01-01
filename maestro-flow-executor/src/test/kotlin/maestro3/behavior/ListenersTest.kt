@@ -20,6 +20,7 @@ import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -34,14 +35,18 @@ import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_F
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.executor.stepTraceListener
+import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
+import maestro.flowexecutor.maestro3.interpreter.ArtifactWrite
 import maestro.flowexecutor.maestro3.interpreter.Bounds
 import maestro.flowexecutor.maestro3.interpreter.Caps
 import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
 import maestro.flowexecutor.maestro3.interpreter.Point
 import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
 import maestro.flowexecutor.maestro3.interpreter.StepEvidence
+import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -450,6 +455,120 @@ class ListenersTest {
         assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
             .containsExactly("captureScreen", "perform").inOrder()
         assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
+    }
+
+    /**
+     * The cancel lands while the device is asked for the screen the flow left, after the last step and after
+     * everything was stopped. It is a cancel like one anywhere else, and the screenshot was not taken.
+     */
+    @Test
+    fun `a cancel during the screenshot at the end ends the execution cancelled, with no screenshot at the end`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice()
+        device.screen = {
+            if (device.captures == 2) {
+                cancel.now()
+                awaitCancellation()
+            }
+            ScreenCapture(PNG_1X1, "{}")
+        }
+
+        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(device.captures).isEqualTo(2)
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
+        assertThat(execution.events.filterIsInstance<ArtifactWritten>().map { it.relativePath }).doesNotContain("screenshots/final.png")
+    }
+
+    /**
+     * The device never answers, and the cap on a capture is longer than the harness waits: only the cancel can
+     * end the call. The failed step had ended before the cancel, so it keeps its failure. The step around it
+     * was open, so it ends as cancelled and gets no capture of its own.
+     */
+    @Test
+    fun `a cancel while a failed step's screen is captured stops the capture, and nothing is kept of it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                commands:
+                  - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.screen = {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val execution = execute(flow, device, caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS), cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("runFlow (inline)", Failed, CANCELLED),
+            StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
+        ).inOrder()
+        assertThat(device.captures).isEqualTo(1)
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+        val evidenceKinds = listOf(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind in evidenceKinds }).isEmpty()
+    }
+
+    /** As the case before this one, for the screenshot from before a step: the step is open, so it ends as cancelled. */
+    @Test
+    fun `a cancel while the screen before a step is captured stops the capture, and the step ends cancelled`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice()
+        device.screen = {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val execution = execute(flow, device, options = everyStep, caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS), cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
+        assertThat(device.captures).isEqualTo(1)
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
+    }
+
+    /** The bundle's other files do not depend on this one: the log and the manifest are written all the same. */
+    @Test
+    fun `a screenshot at the end that cannot be written is the execution's failure, and the Maestro log is still written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+
+        val execution = execute(flow, options = everyStep, ports = { it.copy(artifacts = RefusingTheFinalScreenshot(it.artifacts)) })
+
+        assertThat(execution.returned).isNotNull()
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.outputFiles).contains("logs/maestro.log")
+        assertThat(execution.manifest?.entries?.map { it.relativePath })
+            .containsExactly("screenshots/step-000-before.png", "logs/maestro.log")
     }
 
     @Test
@@ -1039,7 +1158,16 @@ class ListenersTest {
         }
     }
 
+    /** The artifact writer it is given, with a disk that fails for the screenshot at the end and for nothing else. */
+    private class RefusingTheFinalScreenshot(private val real: ArtifactSink) : ArtifactSink by real {
+        override suspend fun write(stepId: Int?, kind: ArtifactKind, format: ArtifactFormat, name: String, bytes: ByteArray): ArtifactWrite =
+            if (name == "final") throw IOException("no space left on device") else real.write(stepId, kind, format, name, bytes)
+    }
+
     private companion object {
         const val LISTENER_TAKES_MS = 100L
+
+        /** A cap no case reaches: the harness gives an execution 30 seconds. */
+        const val LONGER_THAN_THE_HARNESS_WAITS_MS = 60_000L
     }
 }
