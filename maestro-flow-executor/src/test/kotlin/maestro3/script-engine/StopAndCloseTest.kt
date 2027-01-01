@@ -165,17 +165,27 @@ class StopAndCloseTest {
      * The script is inside the read function, which ignores an interrupt until the case lets it go: nothing the
      * engine can do ends it. The stop gives up after its limit, and the evaluation ends as stopped once the read
      * function returns.
+     *
+     * GraalJS interrupts the thread to reach a script that is in host code, and does not take the interrupt back
+     * when its stop gave up. The read function here puts back the interrupt it waited through, so it is still
+     * there when the script ends. The thread is the caller's, and it goes on to other work after the evaluation.
      */
     @Test
     fun `a stop does not wait without limit for a script it cannot end`() {
         val letGo = CountDownLatch(1)
         val scripts = GraalScripts(proxy = null, platform = null) { _, _ ->
             started.countDown()
-            while (runCatching { letGo.await() }.isFailure) Unit
+            var interrupted = false
+            while (runCatching { letGo.await() }.isFailure) interrupted = true
+            // It could not stop for the interrupt, so it leaves it as it found it, as such code should.
+            if (interrupted) Thread.currentThread().interrupt()
             null
         }
         try {
-            val outcome = onAnotherThread { scripts.evaluate(UPLOAD, scope()) }
+            val interruptedAfter = CompletableFuture<Boolean>()
+            val outcome = onAnotherThread {
+                scripts.evaluate(UPLOAD, scope()).also { interruptedAfter.complete(Thread.currentThread().isInterrupted) }
+            }
             awaitStarted()
 
             val stop = onAnotherThread { scripts.stop() }
@@ -184,6 +194,7 @@ class StopAndCloseTest {
             assertThat(outcome.isDone).isFalse()
             letGo.countDown()
             assertStopped(outcome)
+            assertWithMessage("the evaluating thread is left interrupted").that(interruptedAfter.get()).isFalse()
         } finally {
             letGo.countDown()
             onAnotherThread { scripts.close() }
