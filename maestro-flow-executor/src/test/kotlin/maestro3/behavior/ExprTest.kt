@@ -311,6 +311,28 @@ class ExprTest {
         assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.x")))
     }
 
+    /** `execute` loads the flow as `readFlow` does, so a script that does not parse is found before anything starts. */
+    @Test
+    fun `a script that is not JavaScript stops the flow before it starts`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - inputText: ${'$'}{1 +}
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        val failure = execution.failure as? FlowInvalid
+        assertThat(failure?.diagnostics.orEmpty().map { it.line }).containsExactly(4)
+        assertThat(failure?.diagnostics.orEmpty().single().message).contains("1 +")
+        assertThat(execution.events.filterIsInstance<FlowStarted>()).isEmpty()
+        assertThat(execution.events.filterIsInstance<StepStarted>()).isEmpty()
+        assertThat(device.steps).isEmpty()
+    }
+
     /** Each script inside text goes through the conversion table by itself: the word `undefined` is never typed. */
     @Test
     fun `a script inside text that gives nothing types nothing`() {
