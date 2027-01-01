@@ -115,8 +115,8 @@ internal class FlowExecution(
      * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
      * Called where there is no job, the execution is one nobody can cancel.
      *
-     * The executor's own listener hears every event before any listener of the caller's does: evidence capture,
-     * which asks the device of [ports] and writes to their artifact sink.
+     * The executor's own listeners hear every event before any listener of the caller's does: evidence capture,
+     * which asks the device of [ports] and writes to their artifact sink, and then the one that writes the log.
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. The screenshot of
@@ -131,7 +131,7 @@ internal class FlowExecution(
         log = ExecutionLog(ports.clock)
         val evidence =
             EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs)
-        events = Events(flowFile.id, listOf(evidence) + listeners, ports.clock, log::line)
+        events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
