@@ -9,6 +9,7 @@ import dev.mobile.devicecore.prototype.api.adaptors.android.AndroidDeviceProvide
 import dev.mobile.devicecore.prototype.api.adaptors.ios.IosDeviceProvider
 import kotlinx.coroutines.runBlocking
 import maestro.cli.util.EnvUtils
+import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowListener
@@ -148,7 +149,11 @@ internal fun maestro3ExitCode(
 
 private const val OUTCOME_WIDTH = 9
 
-/** A listener that writes one line to [out] for each finished step: how it ended, then its description, indented by its depth. */
+/**
+ * A listener that writes one line to [out] for each finished step: how it ended, then its description, indented
+ * by its depth. A step whose failure has a detail gets the detail on the lines after its own, one level deeper
+ * than the step.
+ */
 internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {
     private val open = mutableMapOf<Int, Pair<Int, String>>()
 
@@ -159,20 +164,27 @@ internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {
 
     override suspend fun onStepFinished(event: StepFinished) {
         val (depth, description) = open.remove(event.stepId) ?: return
-        val (word, why) = when (val outcome = event.outcome) {
-            StepOutcome.Passed -> "passed" to null
-            is StepOutcome.Skipped -> "skipped" to outcome.reason
-            is StepOutcome.Warned -> "warned" to "${outcome.failure.code}: ${outcome.failure.message}"
-            is StepOutcome.Failed -> "failed" to "${outcome.failure.code}: ${outcome.failure.message}"
+        val (word, why, failure) = when (val outcome = event.outcome) {
+            StepOutcome.Passed -> Triple("passed", null, null)
+            is StepOutcome.Skipped -> Triple("skipped", outcome.reason, null)
+            is StepOutcome.Warned -> Triple("warned", "${outcome.failure.code}: ${outcome.failure.message}", outcome.failure)
+            is StepOutcome.Failed -> Triple("failed", "${outcome.failure.code}: ${outcome.failure.message}", outcome.failure)
         }
         out.appendLine(word.padEnd(OUTCOME_WIDTH) + "  ".repeat(depth) + description + (why?.let { ": $it" } ?: ""))
+        val under = " ".repeat(OUTCOME_WIDTH) + "  ".repeat(depth + 1)
+        failure?.let(::detailLines)?.forEach { out.appendLine(under + it) }
     }
 }
 
-/** What is printed when an execution ends: the verdict, the failure's code and message, and where the output is. */
+/**
+ * What is printed when an execution ends: the verdict, the failure's code and message, the failure's detail when
+ * it has one, and where the output is.
+ */
 internal fun resultLines(result: FlowExecutionResult, outputDir: Path): List<String> =
-    listOfNotNull(
-        result.verdict.name,
-        result.failure?.let { "${it.code}: ${it.message}" },
-        "Output: $outputDir",
-    )
+    listOf(result.verdict.name) +
+        result.failure?.let { listOf("${it.code}: ${it.message}") + detailLines(it).map { line -> "  $line" } }.orEmpty() +
+        "Output: $outputDir"
+
+/** The lines of a failure's detail, without the blank ones. A failure with no detail, or a blank one, has none. */
+private fun detailLines(failure: Failure): List<String> =
+    failure.detail?.lines()?.filter { it.isNotBlank() }?.map { it.trimEnd() }.orEmpty()
