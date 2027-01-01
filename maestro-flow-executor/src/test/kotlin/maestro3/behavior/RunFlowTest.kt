@@ -328,7 +328,8 @@ class RunFlowTest {
         val bothHold = FakeDevice()
         val offerStillThere =
             FakeDevice(offer to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
-        val noCookies = FakeDevice(cookies to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
+        val noCookies =
+            FakeDevice(cookies to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
 
         val executed = execute(flow, bothHold)
         val skippedForTheSecond = execute(flow, offerStillThere)
