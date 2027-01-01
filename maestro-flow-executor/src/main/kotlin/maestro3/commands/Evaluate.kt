@@ -24,8 +24,9 @@ internal sealed interface Evaluated<out T> {
  *
  * @property step what to do on the device.
  * @property description the command described with its values filled in.
+ * @property optional whether a failed expectation of this occurrence becomes a warning.
  */
-internal class EvaluatedStep(val step: DeviceStep, val description: String)
+internal class EvaluatedStep(val step: DeviceStep, val description: String, val optional: Boolean)
 
 /**
  * Turns the fields of a command, as written, into values. It is the only code that reads an [Expr]. It knows
@@ -49,8 +50,9 @@ internal class Evaluator(private val scripts: Scripts) {
             is LaunchAppCommand -> LaunchAppStep(command.appId?.let { app -> values.app(app) { return it } } ?: scope.appId)
             is TakeScreenshotCommand -> TakeScreenshotStep(values.of(command.fileName, "name") { return it })
         }
+        val optional = values.of(command.common.optional, "optional") { return it }
         command.common.description?.let { description -> values.of(description, "description") { return it } }
-        return Evaluated.Ok(EvaluatedStep(step, describe(command, values)), values.printed)
+        return Evaluated.Ok(EvaluatedStep(step, describe(command, values), optional), values.printed)
     }
 
     /** The value of one field of a command. */

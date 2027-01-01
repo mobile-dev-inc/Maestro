@@ -7,11 +7,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runInterruptible
+import maestro.flowexecutor.contract.AppCrashed
+import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.CommandIds.FlowList
+import maestro.flowexecutor.contract.DeviceUnavailable
+import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
+import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.DeviceCommand
 import maestro.flowexecutor.maestro3.commands.DeviceStep
@@ -36,8 +41,8 @@ import maestro.utils.artifacts.ArtifactKind
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `runFlow`, `repeat`, `retry` and `runScript` each fail as "not built", and `optional` and the
- * hooks are not read.
+ * Not built yet: `runFlow`, `repeat`, `retry` and `runScript` each fail as "not built", and the hooks are not
+ * read.
  *
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
  */
@@ -72,13 +77,15 @@ internal class StepExecutor(
     /** One occurrence of [command]: one step, whatever comes of it. */
     suspend fun executeStep(command: FlowCommand, commandId: String, scope: Scope, parentStepId: Int?): StepOutcome =
         when (command) {
-            is DeviceCommand ->
-                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { stepId, step ->
+            is DeviceCommand -> {
+                val evaluate = { evaluator.step(command, scope) }
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { stepId, step ->
                     val performed = device.perform(step.step)
                     Ended(withItsScreenshotKept(stepId, step.step, performed), performed.evidence)
                 }
+            }
             is RunFlowCommand, is RepeatCommand, is RetryCommand, is RunScriptCommand ->
-                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }) { _, _ ->
+                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }, { false }) { _, _ ->
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }
         }
@@ -106,6 +113,7 @@ internal class StepExecutor(
      * @param evaluate the command's values. It is where the step's scripts are evaluated, so it is called
      * through [scriptCall].
      * @param description what to call the step, from what was evaluated.
+     * @param optional whether the command's `optional` key, as evaluated, is true.
      */
     private suspend fun <T> reported(
         command: FlowCommand,
@@ -113,6 +121,7 @@ internal class StepExecutor(
         parentStepId: Int?,
         evaluate: () -> Evaluated<T>,
         description: (T) -> String,
+        optional: (T) -> Boolean,
         body: suspend (stepId: Int, T) -> Ended,
     ): StepOutcome {
         val evaluated = unlessItThrows(command, { Evaluated.Bad(it) }) { scriptCall(evaluate) }
@@ -124,11 +133,24 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
+                val ended = unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
+                Ended(applyOptional(ended.outcome, optional(evaluated.value)), ended.evidence)
             }
         }
         events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console)
         return ended.outcome
+    }
+
+    /**
+     * The one absorb rule of `optional`: a failed expectation of a step that is [optional] is a warning, which
+     * keeps the failure. No other failure is absorbed, and no other outcome changes.
+     */
+    private fun applyOptional(outcome: StepOutcome, optional: Boolean): StepOutcome = when (outcome) {
+        is StepOutcome.Failed -> when (val failure = outcome.failure) {
+            is ExpectationFailed -> if (optional) StepOutcome.Warned(failure) else outcome
+            is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError -> outcome
+        }
+        is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> outcome
     }
 
     /**
