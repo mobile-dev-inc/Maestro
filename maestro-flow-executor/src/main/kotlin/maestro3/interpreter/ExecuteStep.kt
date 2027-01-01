@@ -48,7 +48,7 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `repeat`, `retry` and `runScript` each fail as "not built".
+ * Not built yet: `retry` and `runScript` each fail as "not built".
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -152,7 +152,13 @@ internal class StepExecutor(
                     Ended(runFlow(command, commandId, runFlow, scope, stepId))
                 }
             }
-            is RepeatCommand, is RetryCommand, is RunScriptCommand ->
+            is RepeatCommand -> {
+                val evaluate = { evaluator.repeat(command, scope) }
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { stepId, repeat ->
+                    repeat(command, commandId, repeat.times, scope, stepId)
+                }
+            }
+            is RetryCommand, is RunScriptCommand ->
                 reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }, { false }) { _, _ ->
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }
@@ -177,6 +183,52 @@ internal class StepExecutor(
                 }
             }
         }
+
+    /**
+     * The passes of a `repeat`, each a step for every command inside it, under [stepId]. The loop ends when
+     * [times] passes are done or when the `while` condition does not hold, whichever comes first, and it ends
+     * at a pass that failed, with that failure.
+     *
+     * @param times how many passes at most, as it was when the loop started, or null for no count.
+     */
+    private suspend fun repeat(command: RepeatCommand, commandId: String, times: Int?, scope: Scope, stepId: Int): Ended {
+        val printed = mutableListOf<String>()
+        var passes = 0
+        var ended: StepOutcome? = null
+        while (ended == null && (times == null || passes < times)) {
+            ended = pass(command, commandId, scope, stepId, printed)
+            passes++
+        }
+        return Ended(ended ?: StepOutcome.Passed, console = printed)
+    }
+
+    /**
+     * One pass of a `repeat`: its `while` condition, evaluated and asked now, and then its commands.
+     *
+     * @param printed what the condition's scripts print is added to it.
+     * @return how the loop ended, or null when it goes on.
+     */
+    private suspend fun pass(command: RepeatCommand, commandId: String, scope: Scope, stepId: Int, printed: MutableList<String>): StepOutcome? {
+        val condition = command.whileCondition?.let { written ->
+            val evaluated = scriptCall { evaluator.condition(written, scope) }
+            printed += evaluated.console
+            when (evaluated) {
+                is Evaluated.Ok -> evaluated.value
+                is Evaluated.Bad -> return StepOutcome.Failed(evaluated.failure)
+            }
+        }
+        return when (val asked = ask(condition)) {
+            is Asked.CouldNotTell -> StepOutcome.Failed(asked.failure)
+            is Asked.DoesNotHold -> StepOutcome.Passed
+            is Asked.Holds -> {
+                val idOf = { index: Int -> CommandIds.subcommand(commandId, index) }
+                when (val outcome = executeList(command.commands, idOf, scope, stepId)) {
+                    is StepOutcome.Failed -> outcome
+                    is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> null
+                }
+            }
+        }
+    }
 
     /**
      * Whether [condition] holds. A command without one is not held back. The device is asked only when nothing
@@ -245,10 +297,10 @@ internal class StepExecutor(
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
                 val ended = unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(stepId, evaluated.value) }
-                Ended(applyOptional(ended.outcome, optional(evaluated.value)), ended.evidence)
+                Ended(applyOptional(ended.outcome, optional(evaluated.value)), ended.evidence, ended.console)
             }
         }
-        events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console)
+        events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console + ended.console)
         return ended.outcome
     }
 
@@ -294,8 +346,12 @@ internal class StepExecutor(
         class CouldNotTell(val failure: Failure) : Asked
     }
 
-    /** How a step's body ended, with what the device found on the way. */
-    private class Ended(val outcome: StepOutcome, val evidence: StepEvidence? = null)
+    /**
+     * How a step's body ended, with what the device found on the way.
+     *
+     * @property console what the scripts evaluated in the body printed, a line each.
+     */
+    private class Ended(val outcome: StepOutcome, val evidence: StepEvidence? = null, val console: List<String> = emptyList())
 }
 
 /**

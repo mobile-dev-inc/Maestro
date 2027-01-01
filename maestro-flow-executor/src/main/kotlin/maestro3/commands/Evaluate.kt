@@ -55,6 +55,16 @@ internal class EvaluatedRunFlow(
 )
 
 /**
+ * One occurrence of a `repeat`, with the values it has when the loop starts. Its `while` condition is not one
+ * of them: it is evaluated again before every pass.
+ *
+ * @property times how many passes at most, or null when the flow does not give `times`.
+ * @property description the command described with its values filled in.
+ * @property optional whether a failed expectation inside this occurrence becomes a warning.
+ */
+internal class EvaluatedRepeat(val times: Int?, val description: String, val optional: Boolean)
+
+/**
  * Turns the fields of a command, as written, into values. It is the only code that reads an [Expr]. It knows
  * nothing of the device, of control flow or of files.
  *
@@ -87,6 +97,20 @@ internal class Evaluator(private val scripts: Scripts) {
         val env = values.variables(command.env) { return it }
         val optional = values.common(command) { return it }
         return Evaluated.Ok(EvaluatedRunFlow(condition, env, describe(command, values), optional), values.printed)
+    }
+
+    /** The values one occurrence of [command] has in [scope] when the loop starts. */
+    fun repeat(command: RepeatCommand, scope: Scope): Evaluated<EvaluatedRepeat> {
+        val values = Values(scope)
+        val times = command.times?.let { written -> values.of(written, "times") { return it } }
+        val optional = values.common(command) { return it }
+        return Evaluated.Ok(EvaluatedRepeat(times, describe(command, values), optional), values.printed)
+    }
+
+    /** [condition] with its values as they are in [scope] now. */
+    fun condition(condition: Condition, scope: Scope): Evaluated<EvaluatedCondition> {
+        val values = Values(scope)
+        return Evaluated.Ok(values.condition(condition) { return it }, values.printed)
     }
 
     /**
