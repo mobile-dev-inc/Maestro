@@ -195,11 +195,14 @@ internal class GraalScripts(
     /**
      * Starts GraalJS with nothing of the host allowed: no file or socket, no Java class, no thread, process or
      * native code, no process env, and of a host object only the methods marked [HostAccess.Export].
+     *
+     * Looking up a Java class is refused by not being allowed: the builder is not told a rule for it. Telling it
+     * one, even a rule that refuses every class, makes GraalJS give a script `Java`, `Packages` and the names of
+     * Java's top packages.
      */
     private fun start(): Started {
         val context = Context.newBuilder(JS)
             .allowHostAccess(HostAccess.newBuilder().allowAccessAnnotatedBy(HostAccess.Export::class.java).build())
-            .allowHostClassLookup { false }
             .allowHostClassLoading(false)
             .allowIO(IOAccess.NONE)
             .allowCreateThread(false)
@@ -288,16 +291,15 @@ internal class GraalScripts(
 
         /**
          * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
-         * other code, the ones that print, and the ones that name Java. Then it adds what a script is given
-         * that is not a host object. `faker` and `relativePoint` are there to say they are not built.
+         * other code, the ones that print, and the one that tells about the engine. Then it adds what a script is
+         * given that is not a host object. `faker` and `relativePoint` are there to say they are not built.
          *
          * A variable nobody declared reads as `undefined` and is not an error, so `NAME || "default"` works: the
          * global object's prototype says it has every name.
          */
         val SET_UP = """
             (function (notBuilt, platform) {
-                for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
-                                    "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
+                for (const name of ["load", "loadWithNewGlobal", "print", "printErr", "Graal"]) {
                     delete globalThis[name]
                 }
                 Object.setPrototypeOf(globalThis, new Proxy(Object.prototype, { has() { return true } }))
