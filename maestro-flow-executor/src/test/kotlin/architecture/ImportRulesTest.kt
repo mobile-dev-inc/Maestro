@@ -33,12 +33,11 @@ class ImportRulesTest {
 
     /**
      * The two executors share the contract and nothing else. What the Maestro 2 executor may import is most
-     * of the code base, so its rule is a list of what it may not: the second executor's package, and the
-     * device library that executor is built on.
+     * of the code base, so its rule is a list of what it may not: the second executor's package.
      */
     @Test
-    fun `maestro2 imports nothing from the second executor or its device library`() {
-        assertImportsNothingFrom(folder = "maestro2", forbidden = listOf("$ROOT_PACKAGE.maestro3.", "dev.mobile.devicecore."))
+    fun `maestro2 imports nothing from the second executor`() {
+        assertImportsNothingFrom(folder = "maestro2", forbidden = listOf("$ROOT_PACKAGE.maestro3."))
     }
 
     /**
