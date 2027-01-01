@@ -134,7 +134,8 @@ internal class FlowExecution(
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. It is never empty:
      * a flow that does not load has a line for that, and the last line of every log is how the flow ended. A
-     * failure to finish the artifacts comes after the log is written, and is in the result and not in the log.
+     * failure to finish the artifacts comes after the log is written, and is in the result and not in the log. Writing that last line asks the clock, which is a port: a throw there
+     * is a failure like any other where no step is open.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -158,8 +159,13 @@ internal class FlowExecution(
             null
         }
         val cancelled = job?.isCancelled == true
-        val failed = executed.then(closed).then(captured)
-        log.line(endedLine(decidingFailure(cancelled, failed)))
+        val flowEnded = executed.then(closed).then(captured)
+        val failed = flowEnded.then(
+            unlessItThrows("writing the log's last line", { it }) {
+                log.line(endedLine(decidingFailure(cancelled, flowEnded)))
+                null
+            },
+        )
         writer.beforeManifest {
             writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
         }
