@@ -5,7 +5,16 @@ import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
+import org.graalvm.polyglot.Context
+import org.graalvm.polyglot.EnvironmentAccess
+import org.graalvm.polyglot.HostAccess
+import org.graalvm.polyglot.PolyglotAccess
+import org.graalvm.polyglot.PolyglotException
+import org.graalvm.polyglot.Value
+import org.graalvm.polyglot.io.IOAccess
+import java.io.ByteArrayOutputStream
 import java.net.URI
 
 /**
@@ -14,7 +23,8 @@ import java.net.URI
  * Constructing one starts nothing and cannot throw: no JavaScript engine exists and no proxy is checked until
  * the first call, so the execution builds it before it is ready to catch anything.
  *
- * Not built yet: every script parses, and evaluating or executing one fails as "not built".
+ * It keeps no variable from one call to the next. What lasts as long as the engine is `output`, and nothing
+ * else a script can write to.
  *
  * @param proxy the proxy a script's HTTP requests go through, or null for none.
  * @param platform what a script reads as `maestro.platform`.
@@ -28,16 +38,95 @@ internal class GraalScripts(
     private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,
 ) : Scripts {
 
+    /** What `console.log` printed during the call that is executing. */
+    private val printed = ByteArrayOutputStream()
+    private val started = lazy { start() }
+
     override fun syntaxError(source: String): String? = null
 
-    override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = notBuilt()
+    override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = call(source, scope)
 
-    override fun run(script: String, scope: ScriptScope): ScriptOutcome = notBuilt()
+    override fun run(script: String, scope: ScriptScope): ScriptOutcome = call(script, scope)
 
     override fun stop() = Unit
 
-    override fun close() = Unit
+    override fun close() {
+        if (started.isInitialized()) started.value.context.close(true)
+    }
 
-    private fun notBuilt(): ScriptOutcome =
-        ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, "not built"), console = emptyList())
+    private fun call(source: String, scope: ScriptScope): ScriptOutcome {
+        val js = started.value
+        printed.reset()
+        return try {
+            ScriptOutcome.Returned(js.scriptValue(js.evaluate.execute(source)), console())
+        } catch (thrown: PolyglotException) {
+            ScriptOutcome.Threw(ScriptFailed(FailureCodes.SCRIPT_THREW, thrown.message ?: "the script threw"), console())
+        }
+    }
+
+    private fun console(): List<String> = printed.toString(Charsets.UTF_8).removeSuffix("\n").lines().filter { it.isNotEmpty() }
+
+    /**
+     * Starts GraalJS with nothing of the host allowed: no file or socket, no Java class, no thread, process or
+     * native code, no process env, and of a host object only the methods marked [HostAccess.Export].
+     */
+    private fun start(): Started {
+        val context = Context.newBuilder(JS)
+            .allowHostAccess(HostAccess.newBuilder().allowAccessAnnotatedBy(HostAccess.Export::class.java).build())
+            .allowHostClassLookup { false }
+            .allowHostClassLoading(false)
+            .allowIO(IOAccess.NONE)
+            .allowCreateThread(false)
+            .allowCreateProcess(false)
+            .allowNativeAccess(false)
+            .allowEnvironmentAccess(EnvironmentAccess.NONE)
+            .allowPolyglotAccess(PolyglotAccess.NONE)
+            .allowExperimentalOptions(false)
+            .option("engine.WarnInterpreterOnly", "false")
+            .option("js.strict", "true")
+            .out(printed)
+            .build()
+        context.eval(JS, SET_UP)
+        return Started(
+            context = context,
+            evaluate = context.eval(JS, EVALUATE),
+            isUndefined = context.eval(JS, "(value) => value === undefined"),
+        )
+    }
+
+    /** A JavaScript engine that has started. */
+    private class Started(val context: Context, val evaluate: Value, private val isUndefined: Value) {
+
+        /** What [value] is, by its own kind. Nothing is coerced. */
+        fun scriptValue(value: Value): ScriptValue = when {
+            value.isString -> ScriptValue.Text(value.asString())
+            value.isBoolean -> ScriptValue.Bool(value.asBoolean())
+            value.isNumber && value.fitsInDouble() -> ScriptValue.Number(value.asDouble())
+            value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
+            value.hasArrayElements() -> ScriptValue.ListOf(List(value.arraySize.toInt()) { scriptValue(value.getArrayElement(it.toLong())) })
+            value.canExecute() -> ScriptValue.Other("a function")
+            else -> ScriptValue.Other("an object")
+        }
+    }
+
+    private companion object {
+        const val JS = "js"
+
+        /**
+         * Takes away the globals GraalJS gives that reach outside the script: the ones that load and evaluate
+         * other code, the ones that print, and the ones that name Java.
+         */
+        val SET_UP = """
+            for (const name of ["load", "loadWithNewGlobal", "require", "print", "printErr", "Graal",
+                                "Java", "Packages", "java", "javafx", "javax", "com", "org", "edu"]) {
+                delete globalThis[name]
+            }
+        """.trimIndent()
+
+        /**
+         * Evaluates the text it is given and gives what its last statement gave. What the text declares is
+         * gone when the function returns.
+         */
+        const val EVALUATE = "(function () { return eval(arguments[0]) })"
+    }
 }
