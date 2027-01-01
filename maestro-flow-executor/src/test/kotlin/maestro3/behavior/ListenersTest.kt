@@ -461,7 +461,8 @@ class ListenersTest {
 
     /**
      * The cancel lands while the device is asked for the screen the flow left, after the last step and after
-     * everything was stopped. It is a cancel like one anywhere else, and the screenshot was not taken.
+     * everything was stopped. It is a cancel like one anywhere else, and the screenshot was not taken. The cap on
+     * a capture is longer than the harness waits, so only the cancel can end the call.
      */
     @Test
     fun `a cancel during the screenshot at the end ends the execution cancelled, with no screenshot at the end`() {
@@ -480,7 +481,9 @@ class ListenersTest {
             ScreenCapture(PNG_1X1, "{}")
         }
 
-        val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) }, cancel = cancel)
+        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val caps = Caps(captureMs = LONGER_THAN_THE_HARNESS_WAITS_MS)
+        val execution = execute(flow, device, options = everyStep, caps = caps, cancel = cancel)
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
         assertThat(device.captures).isEqualTo(2)
