@@ -42,10 +42,14 @@ internal object CommandSpecs {
     val all: List<CommandSpec> = emptyList()
 
     /** Each command 2.x had and 3.0 has not, with what to use in its place. */
-    val removedCommands: Map<String, String> = emptyMap()
+    val removedCommands: Map<String, String> = mapOf("extendedWaitUntil" to "use `assertVisible` with a `timeout`")
 
     /** The commands of 3.0 that are not built yet. */
-    val notBuilt: Set<String> = emptySet()
+    val notBuilt: Set<String> = setOf(
+        "doubleTapOn", "longPressOn", "eraseText", "copyTextFrom", "assertNotVisible", "wait", "swipe", "drag",
+        "swipeUntilVisible", "clearState", "clearKeychain", "setPermissions", "addFile", "addMedia", "travel",
+        "setLocation",
+    )
 
     /** The keys that are not built yet, by command. */
     val notBuiltKeys: Map<String, Set<String>> = emptyMap()
