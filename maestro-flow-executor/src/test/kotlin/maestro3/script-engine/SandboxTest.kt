@@ -140,6 +140,28 @@ class SandboxTest {
         }
     }
 
+    /**
+     * GraalJS reads its options from the JVM's system properties unless it is told not to. For the length of the
+     * case the two properties that turn its shell globals on are set, from before the engine starts. `quit` ends
+     * the engine for every later script, and `read` and `readbuffer` are the shell's way to a file.
+     */
+    @Test
+    fun `the JVM's polyglot system properties do not change what a script is given`() {
+        val settings = mapOf("polyglot.engine.AllowExperimentalOptions" to "true", "polyglot.js.shell" to "true")
+        val before = settings.keys.associateWith { System.getProperty(it) }
+        settings.forEach { (name, value) -> System.setProperty(name, value) }
+
+        val kinds = try {
+            GraalScripts(proxy = null, platform = null) { _, _ -> null }
+                .use { it.evaluate("[typeof console, typeof quit, typeof read, typeof readbuffer]", scope()) }
+        } finally {
+            before.forEach { (name, value) -> if (value == null) System.clearProperty(name) else System.setProperty(name, value) }
+        }
+
+        val expected = listOf("object", "undefined", "undefined", "undefined").map { ScriptValue.Text(it) }
+        assertThat(kinds).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
     @Test
     fun `a plain expression still evaluates`() = inAnEngine { scripts ->
         assertThat(scripts.evaluate("1 + 1", scope())).isEqualTo(returned(ScriptValue.Number(2.0)))
