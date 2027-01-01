@@ -20,7 +20,8 @@ import maestro.utils.artifacts.ArtifactKind
  * Every listener hears the events in one order: each event reaches every listener before the next is sent, also
  * when a listener caused that next one. It is used by one coroutine at a time.
  *
- * A listener decides nothing: what one throws is written to the log and the event goes on to the next listener.
+ * A listener decides nothing: the type of what one throws is written to the log, without its message, which can
+ * repeat a step's description, and the event goes on to the next listener.
  * An event that has started to be sent reaches every listener, also when the execution is cancelled meanwhile.
  * So a listener that never returns holds the execution, whatever cap it is inside: a call to one is never cut off.
  *
@@ -125,7 +126,7 @@ internal class Events(
             try {
                 event.call(listener)
             } catch (thrown: Exception) {
-                log("A listener threw from ${event.method}, which changes nothing: $thrown")
+                log("A listener threw from ${event.method}, which changes nothing: ${thrown.javaClass.name}")
             } catch (thrown: Error) {
                 error = error ?: thrown
             }
