@@ -2,6 +2,7 @@ package maestro.flowexecutor.maestro3.executor
 
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowStarted
+import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepStarted
 
 /**
@@ -17,4 +18,10 @@ internal class MaestroLogListener(private val log: ExecutionLog) : FlowListener 
 
     override suspend fun onStepStarted(event: StepStarted) =
         log.line("Step ${event.stepId} started: ${event.description} (${event.file.fileName}:${event.startLine})")
+
+    /** A step that failed or ended with a warning has its failure's code and message on the line. */
+    override suspend fun onStepFinished(event: StepFinished) {
+        val why = event.failure?.let { ", ${it.code}: ${it.message}" }.orEmpty()
+        log.line("Step ${event.stepId} finished: ${event.outcome::class.simpleName}$why")
+    }
 }
