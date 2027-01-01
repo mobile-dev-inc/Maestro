@@ -2,7 +2,7 @@ package maestro.utils.artifacts
 
 /** Superset across local + cloud; wire form is the enum name (SCREAMING_SNAKE_CASE). */
 enum class ArtifactKind {
-    SCREENSHOT,             // per-step screenshots (all steps when captureFullArtifacts, else failed step only)
+    SCREENSHOT,             // per-step screenshots (all steps when captureFullArtifacts, else failed and warned steps only)
     TAKE_SCREENSHOT,        // takeScreenshot command output
     SCREENSHOT_DIFF,        // assertScreenshot failure diffs
     SCREEN_RECORDING,       // full-run recording, flag-gated
@@ -13,7 +13,7 @@ enum class ArtifactKind {
     DEVICE_LOG,             // metadata["source"] = simulator | xctest | emulator
     CRASH_REPORT,
     ANR_REPORT,
-    AI_ANALYSIS,            // reserved; not emitted yet
+    AI_ANALYSIS,            // screenshot an AI assertion found defects in; metadata["defectCount"]
 }
 
 /** Concrete on-disk format of an artifact's bytes. ZIP is a download *view*, not a kind. */
