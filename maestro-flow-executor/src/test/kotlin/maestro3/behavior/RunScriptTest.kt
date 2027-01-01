@@ -20,6 +20,7 @@ import maestro.flowexecutor.maestro3.commands.element
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
@@ -280,6 +281,10 @@ class RunScriptTest {
         }
     }
 
+    /**
+     * An upload that was broken for any reason would pass the second half, so the first half sends one: the same
+     * script, through a link that points at a file inside the workspace.
+     */
     @Test
     fun `an upload through a link that points outside the workspace fails the script`() {
         val flow = """
@@ -289,26 +294,65 @@ class RunScriptTest {
         """
         val files = mapOf(
             "scripts/up.js" to """output.status = http.post(URL, {multipartForm: {data: {filePath: "linked.txt"}}}).status""",
+            "data/inside.txt" to "inside the workspace",
         )
 
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(200))
+            server.enqueue(MockResponse().setResponseCode(200))
+            val env = mapOf("URL" to server.url("/upload").toString())
 
+            val toInside = mapOf("scripts/linked.txt" to Path.of("../data/inside.txt"))
+
+            val inside = execute(flow, files = files, env = env, links = toInside)
             val execution = inWorkspace(mapOf("secret.txt" to "outside the workspace")) { outside ->
-                execute(
-                    flow,
-                    files = files,
-                    env = mapOf("URL" to server.url("/upload").toString()),
-                    links = mapOf("scripts/linked.txt" to outside.resolve("secret.txt")),
-                )
+                execute(flow, files = files, env = env, links = mapOf("scripts/linked.txt" to outside.resolve("secret.txt")))
             }
 
+            assertThat(inside.steps.map { it.outcome }).containsExactly(Passed)
+            assertThat(server.takeRequest(1, TimeUnit.SECONDS)?.body?.readUtf8()).contains("inside the workspace")
             assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("runScript")
             assertThat(execution.steps.map { it.outcome }).containsExactly(Failed)
             val uploadFailure = execution.events.filterIsInstance<StepFinished>().map { it.failure }.single()
             assertThat(uploadFailure).isInstanceOf(ScriptFailed::class.java)
             assertThat(execution.verdict).isEqualTo(Verdict.Failed)
-            assertThat(server.requestCount).isEqualTo(0)
+            assertThat(server.requestCount).isEqualTo(1)
+        }
+    }
+
+    /**
+     * `..` is not what is refused: `../data.txt` climbs out of the script's folder, stays in the workspace and is
+     * sent. The path that climbs out of the workspace is the one that fails.
+     */
+    @Test
+    fun `an upload by a path that climbs out of the workspace fails the script`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: scripts/up.js
+        """
+        val upload = """output.status = http.post(URL, {multipartForm: {data: {filePath: "%s"}}}).status"""
+
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200))
+            server.enqueue(MockResponse().setResponseCode(200))
+            val env = mapOf("URL" to server.url("/upload").toString())
+
+            val staysInside =
+                mapOf("scripts/up.js" to upload.format("../data.txt"), "data.txt" to "inside the workspace")
+
+            val inside = execute(flow, files = staysInside, env = env)
+            val execution = inWorkspace(mapOf("secret.txt" to "outside the workspace")) { outside ->
+                execute(flow, files = mapOf("scripts/up.js" to upload.format("../../${outside.fileName}/secret.txt")), env = env)
+            }
+
+            assertThat(inside.steps.map { it.outcome }).containsExactly(Passed)
+            assertThat(server.takeRequest(1, TimeUnit.SECONDS)?.body?.readUtf8()).contains("inside the workspace")
+            assertThat(execution.steps.map { it.outcome }).containsExactly(Failed)
+            val uploadFailure = execution.events.filterIsInstance<StepFinished>().map { it.failure }.single()
+            assertThat(uploadFailure).isInstanceOf(ScriptFailed::class.java)
+            assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+            assertThat(server.requestCount).isEqualTo(1)
         }
     }
 }
