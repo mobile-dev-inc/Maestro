@@ -1,0 +1,97 @@
+package maestro.flowexecutor.maestro3.commands
+
+import dev.mobile.devicecore.prototype.api.PresentState
+import dev.mobile.devicecore.prototype.api.Ratio
+import dev.mobile.devicecore.prototype.api.ScreenPoint
+import dev.mobile.devicecore.prototype.api.Selector
+import dev.mobile.devicecore.prototype.api.SelectorWithState
+import dev.mobile.devicecore.prototype.api.visible
+
+/**
+ * Which element, as written. Every key that is set has to match. Evaluated, it is device-core's [Selector].
+ *
+ * @property text matches the shown text, the accessibility label or the placeholder.
+ * @property visibleText matches the shown text only.
+ * @property accessibilityLabel matches the accessibility label only.
+ * @property placeholder matches the placeholder only.
+ * @property id matches the element's id.
+ */
+data class ElementSelector(
+    val text: Expr<String>?,
+    val visibleText: Expr<String>?,
+    val accessibilityLabel: Expr<String>?,
+    val placeholder: Expr<String>?,
+    val id: Expr<String>?,
+)
+
+/**
+ * An element and how to wait for it, as written. Evaluated, it is device-core's [SelectorWithState].
+ *
+ * @property timeout how long to wait for the element, in milliseconds.
+ * @property stable whether the element has to stop moving.
+ */
+data class Element(val selector: ElementSelector, val timeout: Expr<Long>, val stable: Expr<Boolean>)
+
+/** A point on the screen, as written. Evaluated, it is device-core's [ScreenPoint]. */
+data class Point(val at: Expr<ScreenPoint>)
+
+/** What a command such as `tapOn` acts on. */
+sealed interface ElementOrPoint {
+    /** The command acts on an element. */
+    data class OnElement(val element: Element) : ElementOrPoint
+
+    /** The command acts on a place on the screen. */
+    data class AtPoint(val point: Point) : ElementOrPoint
+}
+
+/**
+ * What has to hold for a command to execute, or for a loop to go on. Every part that is set has to hold.
+ *
+ * @property visible an element that has to be on screen.
+ * @property notVisible an element that has to be off screen.
+ * @property isTrue the `true:` key.
+ */
+data class Condition(val visible: Element?, val notVisible: Element?, val isTrue: Expr<Boolean>?)
+
+/**
+ * The device-core selector for the keys given. Every text key is a pattern and ignores case. Several keys
+ * combine so that all of them have to match.
+ *
+ * Not built yet: it gives a selector that matches nothing a flow can write.
+ *
+ * @throws IllegalArgumentException when no key is given.
+ */
+@Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
+fun selector(
+    text: String? = null,
+    visibleText: String? = null,
+    accessibilityLabel: String? = null,
+    placeholder: String? = null,
+    id: String? = null,
+): Selector = NOT_BUILT
+
+/**
+ * The selector for the keys given, with how long to wait for the element and whether it has to stop moving.
+ *
+ * Not built yet: it looks once for a selector that matches nothing a flow can write.
+ */
+@Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
+fun element(
+    text: String? = null,
+    visibleText: String? = null,
+    accessibilityLabel: String? = null,
+    placeholder: String? = null,
+    id: String? = null,
+    timeoutMs: Long = Defaults.ELEMENT_TIMEOUT_MS,
+    stable: Boolean = Defaults.ELEMENT_STABLE,
+): SelectorWithState<PresentState> = NOT_BUILT.visible()
+
+/**
+ * The point that is [xPercent] of the way across the screen and [yPercent] of the way down.
+ *
+ * Not built yet: it gives the top left corner.
+ */
+@Suppress("UnusedParameter") // Not built yet. The parameters are the function's final ones.
+fun point(xPercent: Double, yPercent: Double): ScreenPoint = ScreenPoint(Ratio(0.0), Ratio(0.0))
+
+private val NOT_BUILT: Selector = Selector.Key("not built")

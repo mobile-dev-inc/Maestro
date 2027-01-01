@@ -1,0 +1,5 @@
+Bounds(x: Int, y: Int, width: Int, height: Int)
+ElementEvidence(bounds: Bounds, tapPoint: Point?, attached: Boolean?, visible: Boolean?, enabled: Boolean?, hittable: Boolean?, stable: Boolean?)
+Point(x: Int, y: Int)
+StepEvidence(element: ElementEvidence?, waitedMs: Long, notFoundReason: String?)
+failureCodes: app_id_missing, app_launch_failed, artifact_name_invalid, command_unsupported, device_transport_failed, element_blocked, element_not_found, element_still_visible, option_not_built, screen_unreadable, script_api_not_built, script_proxy_unusable, teardown_timed_out, value_invalid

@@ -1,0 +1,71 @@
+package maestro.flowexecutor.maestro3.commands
+
+import maestro.flowexecutor.contract.Diagnostic
+import java.nio.file.Path
+
+/**
+ * A flow file after loading: typed and checked, with no `${...}` evaluated yet. It does not change.
+ *
+ * @property files every file the flow depends on, itself not included.
+ * @property mentioningFile the flow file, as what a path written in it is resolved from.
+ */
+class Flow(
+    val header: FlowHeader,
+    val commands: List<FlowCommand>,
+    val files: List<WorkspaceFile>,
+    val mentioningFile: MentioningFile,
+)
+
+/**
+ * What a flow file says before its commands. It is a value on the [Flow] and never a command.
+ *
+ * @property appId the app the flow tests, or null when the file names none.
+ * @property name the flow's name, or null when the file gives none.
+ * @property file the flow file.
+ */
+class FlowHeader(
+    val appId: Expr<String>?,
+    val name: String?,
+    val tags: List<String>,
+    val env: Map<String, Expr<String>>,
+    val onFlowStart: List<FlowCommand>,
+    val onFlowComplete: List<FlowCommand>,
+    val file: Path,
+)
+
+/**
+ * A flow and every flow it reaches through `runFlow`.
+ *
+ * @property subflows each flow file a `runFlow` names, by its checked real path. A subflow is not copied into
+ * the flow that uses it.
+ * @property warnings problems that did not stop the flow loading.
+ */
+class LoadedFlow(val flow: Flow, val subflows: Map<Path, Flow>, val warnings: List<Diagnostic>)
+
+/**
+ * The flow file a `runFlow` names.
+ *
+ * @property path the checked real path, which is a key of [LoadedFlow.subflows].
+ * @property written the path as the flow writes it.
+ */
+data class SubflowRef(val path: Path, val written: String)
+
+/**
+ * The script file a `runScript` names, read at load.
+ *
+ * @property path the checked real path.
+ * @property written the path as the flow writes it.
+ * @property source the file's text.
+ * @property mentioningFile the script file, as what a path its code writes is resolved from.
+ */
+data class ScriptFile(val path: Path, val written: String, val source: String, val mentioningFile: MentioningFile)
+
+/** A file in the workspace that a flow depends on, by its checked real path. */
+data class WorkspaceFile(val path: Path)
+
+/**
+ * A file of the workspace, as the file that mentions a path: what the path is resolved from. Nothing here can
+ * be read from it. The loader's workspace files make one and are the only code that can open one, so a path
+ * cannot be resolved anywhere else.
+ */
+interface MentioningFile
