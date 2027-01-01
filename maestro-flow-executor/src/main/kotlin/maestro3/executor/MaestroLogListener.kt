@@ -14,6 +14,7 @@ import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
+import maestro.utils.artifacts.ArtifactKind
 
 /**
  * The shipped listener that writes what happened in the flow to the executor's own log, a line for each event.
@@ -22,7 +23,8 @@ import maestro.flowexecutor.contract.StepStarted
  *
  * The log is a file of the bundle, which is kept and passed on, so it never holds a value the flow evaluated. A
  * step is named by its id, its command's id and its command's name, and never by its description. A failure is
- * its type and its code, and never its message or its detail. What a script printed is not written.
+ * its type and its code, and never its message or its detail. What a script printed is not written, and neither
+ * is the path of a file a command names.
  *
  * @param log the log of the execution, which whoever ends the execution writes as the Maestro log.
  */
@@ -49,7 +51,12 @@ internal class MaestroLogListener(private val log: ExecutionLog) : FlowListener 
         log.line("Step ${event.stepId} finished: ${commandOf.remove(event.stepId)}: $ended")
     }
 
-    override suspend fun onArtifactWritten(event: ArtifactWritten) = log.line("Wrote ${event.relativePath}")
+    /** A file a command names has no path on its line: the name is a value the flow evaluated. */
+    override suspend fun onArtifactWritten(event: ArtifactWritten) {
+        val ofStep = event.stepId?.let { " for step $it" }.orEmpty()
+        val where = if (event.kind == ArtifactKind.TAKE_SCREENSHOT) "under the name the flow gave it" else event.relativePath
+        log.line("Wrote ${event.kind.name}$ofStep: $where")
+    }
 }
 
 /** A failure as the log has it: its type and its code. Its message and its detail can repeat a value the flow evaluated. */
