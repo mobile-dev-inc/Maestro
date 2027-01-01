@@ -133,8 +133,8 @@ internal class FlowExecution(
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. It is never empty:
-     * a flow that does not load has a line for that, and the last line of every log is how the execution ended,
-     * as far as it had come when the log was written. A failure to finish the artifacts comes after it.
+     * a flow that does not load has a line for that, and the last line of every log is how the flow ended. A
+     * failure to finish the artifacts comes after the log is written, and is in the result and not in the log.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -306,9 +306,12 @@ private fun notLoadedLine(diagnostics: List<Diagnostic>): String {
     return "The flow does not load: ${diagnostics.size} problems, at $places"
 }
 
-/** The log's last line: the verdict [deciding] gives and, when something failed, the failure's type and code. */
+/**
+ * The log's last line: the verdict [deciding] gives and, when something failed, the failure's type and code. It
+ * is how the flow ended, and says nothing of the artifacts, which are finished after the log is written.
+ */
 private fun endedLine(deciding: Failure?): String =
-    "Execution ended: ${verdictOf(deciding)}" + deciding?.let { ", ${typeAndCode(it)}" }.orEmpty()
+    "Flow ended: ${verdictOf(deciding)}" + deciding?.let { ", ${typeAndCode(it)}" }.orEmpty()
 
 /** The name of the Maestro log, without its extension. The artifact writer decides where it goes. */
 private const val MAESTRO_LOG_NAME = "maestro"
