@@ -154,10 +154,11 @@ internal fun execute(
         val outputDir = Files.createDirectories(outputParent.resolve(OUTPUT_DIR))
         val before = snapshot(workspace)
         val running = CoroutineScope(Dispatchers.Default + Job())
-        cancel.bind { running.cancel() }
         val ended = CompletableDeferred<Result<FlowExecutionResult>>()
         val collector = CollectingListener { event -> if (cancelAt?.invoke(event) == true) running.cancel() }
         val execution = running.launch(start = CoroutineStart.LAZY) {
+            // Bound here, where the execution has started: a coroutine cancelled before it starts never runs at all.
+            cancel.bind { running.cancel() }
             ended.complete(
                 runCatching {
                     val flowExecution = FlowExecution(
