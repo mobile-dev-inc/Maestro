@@ -112,7 +112,10 @@ private fun positioned(node: Node, file: Path): Positioned {
 private fun value(node: ScalarNode, file: Path): PositionedValue =
     PositionedValue(scalar(node), node.value, location(node.startMark.orElse(null), file), endLine(node))
 
-/** The value of [node], by the type the YAML 1.2 core schema gave it. A number the schema reads and Kotlin does not stays text. */
+/**
+ * The value of [node], by the type the library gave it. With its default settings that is YAML 1.2's JSON
+ * schema: `true`, `false`, `null`, an empty value and a JSON number are typed, and everything else is text.
+ */
 private fun scalar(node: ScalarNode): ScriptValue = when (node.tag) {
     Tag.NULL -> ScriptValue.Null
     Tag.BOOL -> ScriptValue.Bool(node.value.toBoolean())
