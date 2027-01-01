@@ -179,6 +179,7 @@ The second is a spike call that follows what 2.x's code does.
 | A variable nobody set gives nothing, and a number field fails the step saying which key and which script | Syntax doc, Types | ExprTest | `an unset variable gives nothing, and a number field says so` |
 | A variable nobody set is undefined and not an error, so a script can give it a default | 2.x, decided on purpose: an undeclared variable in a script is `undefined` | ExprTest | `an unset variable can be defaulted` |
 | A property that is not there gives undefined, which a text field refuses: nothing is typed | Syntax doc, Types | ExprTest | `a missing property types nothing` |
+| A script that gives `null`, or an object, gives a text field nothing it takes: the step fails `value_invalid` and nothing is typed, the word `null` and `[object Object]` included | Syntax doc, Types | ExprTest | `a script that gives null or an object types nothing` |
 | A script that throws is a `ScriptFailed` with the code `script_threw`, and the device sees nothing | Design, Failures | ExprTest | `a script that throws is a script failure` |
 | When evaluation fails, `StepStarted` has the description as written and `StepFinished` follows at once | Design, The contract | ExprTest | `an evaluation failure starts the step as written and finishes it at once` |
 | `StepStarted` is sent after evaluation, with the values filled into the description | Design, The contract | ExprTest | `a step's description has its values filled in` |
@@ -336,23 +337,12 @@ The second is a spike call that follows what 2.x's code does.
 | Script HTTP goes through the proxy when the caller gives one | Design, Scope and scripts | HttpApiTest | `requests go through the proxy when one is given` |
 | The engine does not open an uploaded file; it sends what the read function it was given returns | Design, Scope and scripts | HttpApiTest | `a file upload sends what the read function gives` |
 | An upload the read function refuses fails the script. The case holds the failure to its type and to no code: none is chosen yet | Design, Scope and scripts | HttpApiTest | `an upload the read function refuses fails the script` |
-| A JS string comes back as text | Syntax doc, Types | ScriptValuesTest | `a string comes back as Text` |
-| A JS number comes back as a number | Syntax doc, Types | ScriptValuesTest | `a number comes back as Number` |
-| A JS boolean comes back as a boolean | Syntax doc, Types | ScriptValuesTest | `a boolean comes back as Bool` |
-| A JS array comes back as a list | Syntax doc, Types | ScriptValuesTest | `an array comes back as ListOf` |
-| JS `undefined` comes back as undefined, never as the word | Syntax doc, Types | ScriptValuesTest | `undefined comes back as Undefined` |
-| JS `null` comes back as null | Syntax doc, Types | ScriptValuesTest | `null comes back as Null` |
-| Any other JS value comes back as a kind no field accepts | Syntax doc, Types | ScriptValuesTest | `an object comes back as Other` |
 | A variable nobody declared is `undefined`, not an error | 2.x, decided on purpose: an undeclared variable in a script is `undefined` | ScriptValuesTest | `an undeclared variable is undefined` |
 | The engine holds no variable state: each evaluation is given its env, which is gone on the next | Design, Scope and scripts | ScriptValuesTest | `env is visible as variables and gone on the next call` |
 | `output` is one object that lasts for the execution | Design, Scope and scripts | ScriptValuesTest | `output survives from one call to the next` |
 | What a script prints with `console.log` comes back with that evaluation | Design, The contract | ScriptValuesTest | `console log is returned with the call` |
 | `faker` is not built yet, and says so with its own code | Spike call: `faker` and `relativePoint` are left out of the spike, and fail saying so | ScriptValuesTest | `faker says it is not built` |
 | `relativePoint` is not built yet, and says so with its own code | Spike call: `faker` and `relativePoint` are left out of the spike, and fail saying so | ScriptValuesTest | `relativePoint says it is not built` |
-| The engine's syntax check names the problem in an expression that does not parse | Design, Loader | ScriptValuesTest | `syntaxError names the problem in 1 +` |
-| The engine's syntax check gives nothing for an expression that parses | Design, Loader | ScriptValuesTest | `syntaxError is null for 1 + 1` |
-| A running script can be stopped from outside, which is what a cancel relies on | Design, Interpreter | ScriptValuesTest | `stop ends a script that never returns` |
-| Closing the engine twice is harmless; teardown may close it after a failure | Design, Interpreter | ScriptValuesTest | `close can be called twice` |
 | A tap on an element is one device-core tap on that element | Design, Device adapter | DeviceCoreAdapterTest | `a tap on an element` |
 | A tap at a point is one device-core tap at that point | Design, Device adapter | DeviceCoreAdapterTest | `a tap at a point` |
 | An assertion waits in device-core for the element; the adapter does no waiting of its own | Design, Device adapter | DeviceCoreAdapterTest | `an assertion waits for the element` |

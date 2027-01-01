@@ -94,6 +94,25 @@ class ExprTest {
         assertThat(device.steps).isEmpty()
     }
 
+    /** Neither is text, and neither becomes the word for it: `null` and `[object Object]` are never typed. */
+    @Test
+    fun `a script that gives null or an object types nothing`() {
+        listOf("null", "output").forEach { script ->
+            val flow = """
+                appId: com.example
+                ---
+                - inputText: ${'$'}{$script}
+            """
+            val device = FakeDevice()
+
+            val execution = execute(flow, device)
+
+            assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("inputText")
+            assertThat(execution.steps.map { it.outcome to it.failureCode }).containsExactly(Failed to VALUE_INVALID)
+            assertThat(device.steps).isEmpty()
+        }
+    }
+
     @Test
     fun `a script that throws is a script failure`() {
         val flow = """
