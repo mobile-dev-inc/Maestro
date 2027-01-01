@@ -35,7 +35,10 @@ import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
 import maestro.flowexecutor.maestro3.interpreter.StepEvidence
 import maestro.utils.artifacts.ArtifactKind
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The listeners the executor ships (evidence capture, the Maestro log, the step trace) and the rules it
@@ -477,6 +480,85 @@ class ListenersTest {
     }
 
     @Test
+    fun `the Maestro log has a line for the start of the flow, with its name`() {
+        val flow = """
+            appId: com.example
+            name: Checkout
+            ---
+            - tapOn: A
+        """
+
+        val log = maestroLogOf(flow)
+
+        assertThat(log.filter { it.contains("flow started", ignoreCase = true) && it.contains("Checkout") }).hasSize(1)
+    }
+
+    @Test
+    fun `the Maestro log has a line for each step that starts, with its description and where it is written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+
+        val log = maestroLogOf(flow)
+
+        val started = log.filter { it.contains("started", ignoreCase = true) && it.contains("tapOn") }
+        assertThat(started).hasSize(2)
+        assertThat(started[0]).contains("""tapOn "A"""")
+        assertThat(started[0]).contains("flow.yaml:3")
+        assertThat(started[1]).contains("""tapOn "B"""")
+        assertThat(started[1]).contains("flow.yaml:4")
+    }
+
+    @Test
+    fun `the Maestro log has a line for each step that finishes, with how it ended and why`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn:
+                text: B
+                optional: true
+            - tapOn: C
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "B")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "nothing matched B")),
+            TapOnStep(element(text = "C")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "nothing matched C")),
+        )
+
+        val log = maestroLogOf(flow, device)
+
+        val finished = log.filter { it.contains("finished", ignoreCase = true) && it.contains("step", ignoreCase = true) }
+        assertThat(finished).hasSize(3)
+        assertThat(finished[0]).ignoringCase().contains("passed")
+        assertThat(finished[1]).ignoringCase().contains("warned")
+        assertThat(finished[1]).contains(ELEMENT_NOT_FOUND)
+        assertThat(finished[1]).contains("nothing matched B")
+        assertThat(finished[2]).ignoringCase().contains("failed")
+        assertThat(finished[2]).contains(ELEMENT_NOT_FOUND)
+        assertThat(finished[2]).contains("nothing matched C")
+    }
+
+    /** The log is the last file written, so it can name every file but itself. */
+    @Test
+    fun `the Maestro log has a line for each file written before it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - takeScreenshot: home
+        """
+
+        val execution = execute(flow)
+        val log = maestroLogOf(flow)
+
+        val written = execution.events.filterIsInstance<ArtifactWritten>().filter { it.kind != ArtifactKind.MAESTRO_LOG }.map { it.relativePath }
+        assertThat(written).hasSize(1)
+        assertThat(log.filter { it.contains(written.single()) }).hasSize(1)
+    }
+
+    @Test
     fun `a listener that throws does not change the verdict and later listeners still get the event`() {
         val flow = """
             appId: com.example
@@ -650,6 +732,24 @@ class ListenersTest {
                     """"error":{"type":"element_not_found","message":"no element matched"}}""",
             ),
         )
+    }
+
+    /**
+     * The lines of the Maestro log of an execution of [flow]. The harness deletes the output directory before it
+     * returns, so the file is read by a listener of the caller's, when it is announced: it is complete then.
+     */
+    private fun maestroLogOf(flow: String, device: FakeDevice = FakeDevice()): List<String> {
+        val outputDir = AtomicReference<Path>()
+        val text = AtomicReference("")
+        val reader = object : FlowListener {
+            override suspend fun onArtifactWritten(event: ArtifactWritten) {
+                if (event.kind == ArtifactKind.MAESTRO_LOG) text.set(Files.readString(outputDir.get().resolve(event.relativePath)))
+            }
+        }
+
+        execute(flow, device, options = { options -> options.also { outputDir.set(it.outputDir) } }, listeners = listOf(reader))
+
+        return text.get().lines()
     }
 
     /** Notes each event it is given in a list it shares with another, under its own name. */
