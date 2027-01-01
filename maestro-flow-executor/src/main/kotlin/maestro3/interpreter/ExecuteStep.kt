@@ -73,9 +73,9 @@ internal class StepExecutor(
     suspend fun executeStep(command: FlowCommand, commandId: String, scope: Scope, parentStepId: Int?): StepOutcome =
         when (command) {
             is DeviceCommand ->
-                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { stepId, evaluated ->
-                    val performed = device.perform(evaluated.step)
-                    Ended(withItsScreenshotKept(stepId, evaluated.step, performed), performed.evidence)
+                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { stepId, step ->
+                    val performed = device.perform(step.step)
+                    Ended(withItsScreenshotKept(stepId, step.step, performed), performed.evidence)
                 }
             is RunFlowCommand, is RepeatCommand, is RetryCommand, is RunScriptCommand ->
                 reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }) { _, _ ->
