@@ -11,6 +11,7 @@ import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.CANCELLED
 import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowEvent
 import maestro.flowexecutor.contract.FlowFinished
@@ -23,7 +24,9 @@ import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Skipped
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
+import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
@@ -804,6 +807,97 @@ class ListenersTest {
         execute(flow, device, options = { options -> options.also { outputDir.set(it.outputDir) } }, listeners = listOf(reader))
 
         return text.get().lines()
+    }
+
+    /** The bounds are 30 by 40 from (10, 20), so their middle is (25, 40). */
+    @Test
+    fun `the step trace's chosen element has the middle of its bounds where the step did not tap`() {
+        val flow = """
+            appId: com.example
+            ---
+            - assertVisible: A
+        """
+        val device = FakeDevice()
+        device.evidence = { StepEvidence(ElementEvidence(Bounds(10, 20, 30, 40), null, true, true, null, null, true), 120, null) }
+        val trace = StringBuilder()
+
+        execute(flow, device, listeners = listOf(stepTraceListener(trace)))
+
+        val json = ObjectMapper()
+        val lines = trace.lines().filter { it.isNotBlank() }
+        assertThat(lines).hasSize(1)
+        assertThat(json.readTree(lines.single())).isEqualTo(
+            json.readTree(
+                """{"stepIndex":0,"backendId":"maestro3","command":{"type":"assertVisible"},"verdict":"PASS",""" +
+                    """"chosenElement":{"x":10,"y":20,"width":30,"height":40,"centerX":25,"centerY":40}}""",
+            ),
+        )
+    }
+
+    /** Neither is the app's doing: the device went away, or Maestro itself threw. */
+    @Test
+    fun `the step trace's verdict is ERROR for a device that is gone and for a failure inside Maestro`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val gone = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(DeviceUnavailable(DEVICE_UNAVAILABLE, "the device is gone")),
+        )
+        val throwing = FakeDevice { error("boom") }
+        val traceOfGone = StringBuilder()
+        val traceOfThrowing = StringBuilder()
+
+        execute(flow, gone, listeners = listOf(stepTraceListener(traceOfGone)))
+        execute(flow, throwing, listeners = listOf(stepTraceListener(traceOfThrowing)))
+
+        val json = ObjectMapper()
+        val ofGone = json.readTree(traceOfGone.lines().single { it.isNotBlank() })
+        val ofThrowing = json.readTree(traceOfThrowing.lines().single { it.isNotBlank() })
+        assertThat(ofGone["verdict"].asText()).isEqualTo("ERROR")
+        assertThat(ofGone["error"]["type"].asText()).isEqualTo(DEVICE_UNAVAILABLE)
+        assertThat(ofThrowing["verdict"].asText()).isEqualTo("ERROR")
+        assertThat(ofThrowing["error"]["type"].asText()).isEqualTo(INTERNAL_ERROR)
+    }
+
+    /** The flow goes on after both, so neither is a `FAIL`. The warned step still says what it did not find. */
+    @Test
+    fun `the step trace's verdict is PASS for a skipped step and for a warned one, which keeps its error`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                when:
+                  visible: Cookies
+                commands:
+                  - tapOn: Accept
+            - tapOn:
+                text: A
+                optional: true
+        """
+        val look = AssertVisibleStep(element(text = "Cookies", timeoutMs = 0, stable = false))
+        val device = FakeDevice(
+            look to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        val trace = StringBuilder()
+
+        val execution = execute(flow, device, listeners = listOf(stepTraceListener(trace)))
+
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Skipped, Warned).inOrder()
+        val json = ObjectMapper()
+        val lines = trace.lines().filter { it.isNotBlank() }
+        assertThat(lines).hasSize(2)
+        assertThat(json.readTree(lines[0])).isEqualTo(
+            json.readTree("""{"stepIndex":0,"backendId":"maestro3","command":{"type":"runFlow"},"verdict":"PASS"}"""),
+        )
+        assertThat(json.readTree(lines[1])).isEqualTo(
+            json.readTree(
+                """{"stepIndex":1,"backendId":"maestro3","command":{"type":"tapOn"},"verdict":"PASS",""" +
+                    """"error":{"type":"element_not_found","message":"no element matched"}}""",
+            ),
+        )
     }
 
     /** Notes each event it is given in a list it shares with another, under its own name. */
