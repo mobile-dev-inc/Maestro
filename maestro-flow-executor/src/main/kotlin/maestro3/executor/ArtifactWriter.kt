@@ -36,6 +36,7 @@ internal class ArtifactWriter(
     private val root by lazy { outputDir.toFile().canonicalFile.toPath() }
     private val collector by lazy { ArtifactCollector(root) }
     private val actionsBeforeManifest = mutableListOf<suspend () -> Unit>()
+    private var finished: ArtifactManifest? = null
 
     /** Registers what has to be complete before the manifest is written, such as the log. */
     fun beforeManifest(action: suspend () -> Unit) {
@@ -58,10 +59,14 @@ internal class ArtifactWriter(
         return ArtifactWrite.Written(relativePath)
     }
 
-    /** Does what was registered, in the order it was registered, then writes the manifest. */
+    /**
+     * Does what was registered, in the order it was registered, then writes the manifest. Once that is done,
+     * another call does none of it again and gives the manifest that was written.
+     */
     override suspend fun finish(): ArtifactManifest {
+        finished?.let { return it }
         actionsBeforeManifest.forEach { it() }
-        return writeManifestOnly()
+        return writeManifestOnly().also { finished = it }
     }
 
     /**
