@@ -1314,6 +1314,30 @@ class LoadTest {
         }
     }
 
+    /** `1d`, `0x1p3`, ` 5`, `NaN` and `Infinity` are numbers to Java and not to YAML. `1e3` and `1.5` are no `!!int`. */
+    @Test
+    fun `a tagged number is a number as YAML writes one, and not as Java reads one`() {
+        val timeout = { written: String -> "appId: com.example\n---\n- assertVisible: {text: A, timeout: $written}" }
+        val honoured = listOf("!!int 100", "!!int -0", "!!float 100", "!!float 1e3", "!!float 5.", "!!float 100.0")
+        val refused = mapOf(
+            "!!float 1d" to "!!float",
+            "!!float 0x1p3" to "!!float",
+            "!!float NaN" to "!!float",
+            "!!float Infinity" to "!!float",
+            "!!int ' 5'" to "!!int",
+            "!!int 1e3" to "!!int",
+            "!!int 1.5" to "!!int",
+        )
+
+        val problems = { written: String -> load(timeout(written)).map { it.message } }
+        val notHonoured = honoured.associateWith(problems).filterValues { it.isNotEmpty() }
+        val notRefused = refused.filter { (written, tag) -> problems(written).singleOrNull()?.contains(tag) != true }
+
+        assertThat(notHonoured).isEmpty()
+        assertThat(notRefused).isEmpty()
+        assertThat(theOnly(load(timeout("!!float 1d"))).line).isEqualTo(3)
+    }
+
     /**
      * The first list is what the syntax doc's "Every command, before and after" adds or changes. The second is
      * every command of 2.x that the doc does not mention, which its "Commands that don't change" keeps as it is.
