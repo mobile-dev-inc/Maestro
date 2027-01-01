@@ -13,7 +13,6 @@ import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.Failure
-import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
@@ -28,8 +27,9 @@ import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.flowName
 
 /**
- * Executes a loaded flow from its first event to its last: the starting scope, `FlowStarted`, the commands,
- * what is stopped and checked after them, the manifest and `FlowFinished`.
+ * Executes a loaded flow: the starting scope, `FlowStarted`, the commands, and what is stopped and checked
+ * after them. Whoever built the ports ends the execution: it closes the script engine, finishes the artifacts
+ * and sends `FlowFinished`.
  *
  * Not built yet: a cancel.
  */
@@ -54,9 +54,9 @@ internal class Interpreter(
      * Each of the two is cut off at its cap, which is a failure that comes after those of the steps.
      *
      * @param baseEnv the variables the executor sets.
-     * @return the result `FlowFinished` carried.
+     * @return the flow's failure, or null when nothing failed.
      */
-    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>): FlowExecutionResult {
+    suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>): Failure? {
         val flow = loaded.flow
         val scope = scriptCall { startingScope(flow, options, baseEnv, evaluator) }
         val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, currentCoroutineContext().job, caps)
@@ -76,10 +76,7 @@ internal class Interpreter(
             is Evaluated.Ok -> capped(caps.crashCheckMs) { CrashCheck(device.crash(scope.value.appId)) }
         }
         val checkCutOff = cutOffUnless(check, "The check for a crash of the app", caps.crashCheckMs)
-        val failure = check?.found?.copy(stepFailure = ofSteps) ?: steps.crashed ?: ofSteps ?: stopCutOff ?: checkCutOff
-        val result = FlowExecutionResult(verdictOf(failure), failure, artifacts.finish())
-        events.flowFinished(result)
-        return result
+        return check?.found?.copy(stepFailure = ofSteps) ?: steps.crashed ?: ofSteps ?: stopCutOff ?: checkCutOff
     }
 }
 

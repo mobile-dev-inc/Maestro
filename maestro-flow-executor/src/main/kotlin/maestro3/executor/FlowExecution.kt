@@ -87,21 +87,19 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        return when (val loaded = Loader(ports.scripts).load(flowFile)) {
+        val failure = when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv())
-            is LoadResult.Invalid -> {
-                val failure = FlowInvalid(
-                    code = FailureCodes.FLOW_INVALID,
-                    message = "The flow does not load",
-                    detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
-                    diagnostics = loaded.diagnostics,
-                )
-                val result = FlowExecutionResult(verdictOf(failure), failure, ports.artifacts.finish())
-                events.flowFinished(result)
-                result
-            }
+            is LoadResult.Invalid -> FlowInvalid(
+                code = FailureCodes.FLOW_INVALID,
+                message = "The flow does not load",
+                detail = loaded.diagnostics.joinToString("\n") { "${it.file}:${it.line}: ${it.message}" },
+                diagnostics = loaded.diagnostics,
+            )
         }
+        val result = FlowExecutionResult(verdictOf(failure), failure, ports.artifacts.finish())
+        events.flowFinished(result)
+        return result
     }
 
     /** The variables the executor sets: the flow file's name, without its extension. */
