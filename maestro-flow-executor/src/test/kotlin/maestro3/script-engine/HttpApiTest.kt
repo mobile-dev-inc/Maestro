@@ -47,6 +47,24 @@ class HttpApiTest {
     }
 
     @Test
+    fun `a response kept in output is read as data by the next evaluation`() = withServer { server ->
+        server.enqueue(MockResponse().setResponseCode(CREATED).setBody("hello").setHeader("X-Kind", "greeting"))
+
+        val read = newEngine().use { scripts ->
+            scripts.run("output.response = http.get(URL)", scope(server.url(PATH).toString()))
+            scripts.evaluate("""(() => { const r = output.response; return [r.status, r.ok, r.body, r.headers["x-kind"]] })()""", scope(NOWHERE))
+        }
+
+        val expected = listOf(
+            ScriptValue.Number(CREATED.toDouble()),
+            ScriptValue.Bool(true),
+            ScriptValue.Text("hello"),
+            ScriptValue.Text("greeting"),
+        )
+        assertThat(read).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
+    @Test
     fun `post sends a body and headers`() = withServer { server ->
         server.enqueue(MockResponse().setResponseCode(OK))
 

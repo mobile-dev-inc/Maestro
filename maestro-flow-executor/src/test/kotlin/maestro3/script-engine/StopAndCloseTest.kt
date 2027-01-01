@@ -6,6 +6,7 @@ import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.maestro3.commands.MentioningFile
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
+import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -51,6 +52,24 @@ class StopAndCloseTest {
 
         assertWithMessage("close returned").that(ends(close)).isTrue()
         assertStopped(outcome)
+    }
+
+    /**
+     * A promise's job waits for the script that queued it to return, and a stopped script never does. The job
+     * is not left for the next evaluation to execute.
+     */
+    @Test
+    fun `a job a stopped script left queued does not execute in the next evaluation`() = inAnEngine { scripts ->
+        val stopped = onAnotherThread { scripts.evaluate("Promise.resolve().then(() => { output.late = true }); $SAY_STARTED; while (true) {}", scope()) }
+        awaitStarted()
+        scripts.stop()
+        assertStopped(stopped)
+
+        val next = scripts.evaluate("1 + 1", scope())
+        val late = scripts.evaluate("typeof output.late", scope())
+
+        assertThat(next).isEqualTo(ScriptOutcome.Returned(ScriptValue.Number(2.0), console = emptyList()))
+        assertThat(late).isEqualTo(ScriptOutcome.Returned(ScriptValue.Text("undefined"), console = emptyList()))
     }
 
     @Test

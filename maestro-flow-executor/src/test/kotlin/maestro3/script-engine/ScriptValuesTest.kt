@@ -1,6 +1,7 @@
 package maestro.flowexecutor.maestro3.scriptengine
 
 import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.SCRIPT_API_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.MentioningFile
@@ -8,7 +9,9 @@ import maestro.flowexecutor.maestro3.commands.ScriptOutcome
 import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.Scripts
+import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestFactory
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 
@@ -43,6 +46,61 @@ class ScriptValuesTest {
 
         assertThat(made).isEqualTo(returned(ScriptValue.Text("here")))
         assertThat(next).isEqualTo(returned(ScriptValue.Undefined))
+    }
+
+    /**
+     * Each is something a script does to its globals or to what it is given, and then what a later script reads
+     * of it, which is the same as on an engine no script has touched.
+     */
+    @TestFactory
+    fun `what a script does to its globals and built-ins does not reach the next evaluation`(): List<DynamicTest> = listOf(
+        Left("a global defined as not listed", NOT_LISTED, "typeof sticky", ScriptValue.Text("undefined")),
+        Left("a global under a symbol", "globalThis[Symbol.for('key')] = 1", "typeof globalThis[Symbol.for('key')]", ScriptValue.Text("undefined")),
+        Left("output, assigned a number,", "output = 5", "typeof output", ScriptValue.Text("object")),
+        Left("output, deleted,", "delete globalThis.output", "typeof output", ScriptValue.Text("object")),
+        Left("the platform maestro gives, assigned,", "maestro.platform = 'changed'", "maestro.platform", ScriptValue.Text("unknown")),
+        Left("json, replaced,", "json = () => 'replaced'", """json('{"a": 1}').a""", ScriptValue.Number(1.0)),
+        Left("a method of a JavaScript built-in, replaced,", "JSON.parse = () => 'replaced'", "JSON.parse('1')", ScriptValue.Number(1.0)),
+        Left("the prototype of every object, added to,", "Object.prototype.leak = 'x'", "typeof ({}).leak", ScriptValue.Text("undefined")),
+    ).map { left ->
+        DynamicTest.dynamicTest("${left.what} is as it was on the next evaluation") {
+            inAnEngine { scripts ->
+                assertThat(scripts.run(left.script, scope())).isInstanceOf(ScriptOutcome.Returned::class.java)
+
+                assertThat(scripts.evaluate(left.read, scope())).isEqualTo(returned(left.expected))
+            }
+        }
+    }
+
+    /**
+     * What a script left behind for the next one to trip over.
+     *
+     * @property what the words for it in the case's name.
+     * @property read what the next script evaluates, which gives [expected] on an engine no script has touched.
+     */
+    private class Left(val what: String, val script: String, val read: String, val expected: ScriptValue)
+
+    /** A frozen global object takes no new variable. The next evaluation has one of its own, with its env in it. */
+    @Test
+    fun `a script that freezes the global object leaves the next evaluation working`() = inAnEngine { scripts ->
+        val froze = scripts.run("Object.freeze(globalThis)", scope())
+        val next = scripts.evaluate("""NAME + (1 + 1)""", scope(env = mapOf("NAME" to "Ann")))
+
+        assertThat(froze).isInstanceOf(ScriptOutcome.Returned::class.java)
+        assertThat(next).isEqualTo(returned(ScriptValue.Text("Ann2")))
+    }
+
+    /** A global defined as not configurable cannot be deleted. The next evaluation does not have it. */
+    @Test
+    fun `a global that cannot be deleted leaves the next evaluation working`() = inAnEngine { scripts ->
+        val script = "Object.defineProperty(globalThis, 'stuck', {value: 1, enumerable: true, configurable: false}); stuck"
+
+        val defined = scripts.evaluate(script, scope(env = mapOf("A" to "a", "Z" to "z")))
+        val next = scripts.evaluate("[typeof stuck, typeof A, typeof Z, NAME]", scope(env = mapOf("NAME" to "Ann")))
+
+        assertThat(defined).isEqualTo(returned(ScriptValue.Number(1.0)))
+        val expected = listOf("undefined", "undefined", "undefined", "Ann").map { ScriptValue.Text(it) }
+        assertThat(next).isEqualTo(returned(ScriptValue.ListOf(expected)))
     }
 
     /**
@@ -91,6 +149,72 @@ class ScriptValuesTest {
 
         assertThat(set).isInstanceOf(ScriptOutcome.Returned::class.java)
         assertThat(read).isEqualTo(returned(ScriptValue.Text("Ann")))
+    }
+
+    /** The script that put the function there does not fail, as in 2.x. The function is not there for the next. */
+    @Test
+    fun `output keeps data from one evaluation to the next, and a function in it is dropped`() = inAnEngine { scripts ->
+        val set = scripts.run("""output.user = {name: "Ann", tags: ["a", "b"], age: 30, none: null}; output.greet = () => "hi"""", scope())
+        val read = scripts.evaluate(
+            "[output.user.name, output.user.tags[1], output.user.age, output.user.none, typeof output.greet]",
+            scope(),
+        )
+
+        assertThat(set).isInstanceOf(ScriptOutcome.Returned::class.java)
+        val expected = listOf(
+            ScriptValue.Text("Ann"),
+            ScriptValue.Text("b"),
+            ScriptValue.Number(THIRTY),
+            ScriptValue.Null,
+            ScriptValue.Text("undefined"),
+        )
+        assertThat(read).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
+    /**
+     * In turn: `output` that contains itself, a BigInt in it, and an `output` that says it is to be written as
+     * a number. None can be written as the data of an object, so the script that left it fails, and `output` is
+     * what it was before that script.
+     */
+    @Test
+    fun `a script that leaves in output what cannot be kept as data fails, and output is as it was before`() {
+        listOf("output.self = output", "output.big = 1n", "output.toJSON = () => 5").forEach { leaves ->
+            inAnEngine { scripts ->
+                scripts.run("""output.before = "kept"""", scope())
+
+                val left = scripts.run("output.during = 1; $leaves", scope())
+                val read = scripts.evaluate("[output.before, typeof output.during]", scope())
+
+                assertWithMessage(leaves).that(left).isInstanceOf(ScriptOutcome.Threw::class.java)
+                assertWithMessage(leaves).that((left as ScriptOutcome.Threw).failure.code).isEqualTo(SCRIPT_THREW)
+                assertWithMessage(leaves).that(left.failure.message).contains("output")
+                val expected = listOf(ScriptValue.Text("kept"), ScriptValue.Text("undefined"))
+                assertWithMessage(leaves).that(read).isEqualTo(returned(ScriptValue.ListOf(expected)))
+            }
+        }
+    }
+
+    @Test
+    fun `what a script put in output before it threw is kept`() = inAnEngine { scripts ->
+        val threw = scripts.run("""output.before = "kept"; throw new Error("after")""", scope())
+        val read = scripts.evaluate("output.before", scope())
+
+        assertThat(threw).isInstanceOf(ScriptOutcome.Threw::class.java)
+        assertThat(read).isEqualTo(returned(ScriptValue.Text("kept")))
+    }
+
+    /** Nothing but a script sets it in the spike: `copyTextFrom` is not built. Text is kept, and nothing else is. */
+    @Test
+    fun `maestro copiedText keeps text from one evaluation to the next`() = inAnEngine { scripts ->
+        val before = scripts.evaluate("maestro.copiedText", scope())
+        scripts.run("""maestro.copiedText = "copied"""", scope())
+        val text = scripts.evaluate("maestro.copiedText", scope())
+        scripts.run("maestro.copiedText = {not: 'text'}", scope())
+        val notText = scripts.evaluate("maestro.copiedText", scope())
+
+        assertThat(before).isEqualTo(returned(ScriptValue.Null))
+        assertThat(text).isEqualTo(returned(ScriptValue.Text("copied")))
+        assertThat(notText).isEqualTo(returned(ScriptValue.Null))
     }
 
     @Test
@@ -182,4 +306,11 @@ class ScriptValuesTest {
     private fun scope(env: Map<String, String> = emptyMap()) = ScriptScope(env, mentioningFile = object : MentioningFile {})
 
     private fun returned(value: ScriptValue) = ScriptOutcome.Returned(value, console = emptyList())
+
+    private companion object {
+        const val THIRTY = 30.0
+
+        /** A global the global object does not list among its members. */
+        const val NOT_LISTED = "Object.defineProperty(globalThis, 'sticky', {value: 'x', enumerable: false, configurable: true})"
+    }
 }
