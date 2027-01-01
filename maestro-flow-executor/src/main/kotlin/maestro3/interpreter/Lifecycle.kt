@@ -63,7 +63,7 @@ internal class Interpreter(
      */
     suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>, executionJob: Job): Failure? {
         val flow = loaded.flow
-        val scope = scriptCall { startingScope(flow, options, baseEnv, evaluator) }
+        val scope = scriptCall(scripts) { startingScope(flow, options, baseEnv, evaluator) }
         val steps = StepExecutor(device, evaluator, scripts, artifacts, events, loaded.subflows, executionJob, caps)
         val ofSteps = when (scope) {
             is Evaluated.Bad -> scope.failure

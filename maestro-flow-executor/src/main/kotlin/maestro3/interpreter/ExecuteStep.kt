@@ -6,9 +6,13 @@ import dev.mobile.devicecore.prototype.api.AppId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
@@ -107,7 +111,7 @@ internal class StepExecutor(
         val inFlow = if (headerEnvInScope) {
             inFile
         } else {
-            when (val env = scriptCall { evaluator.variables(flow.header.env, inFile.script) }) {
+            when (val env = scriptCall(scripts) { evaluator.variables(flow.header.env, inFile.script) }) {
                 is Evaluated.Ok -> inFile.child(env.value)
                 is Evaluated.Bad -> return StepOutcome.Failed(env.failure)
             }
@@ -222,7 +226,7 @@ internal class StepExecutor(
      */
     private suspend fun runScript(command: RunScriptCommand, env: Map<String, String>, scope: Scope): Ended {
         val inScript = scope.child(env).script.copy(mentioningFile = command.script.mentioningFile)
-        val script = scriptCall { scripts.run(command.script.source, inScript) }
+        val script = scriptCall(scripts) { scripts.run(command.script.source, inScript) }
         val outcome = when (script) {
             is ScriptOutcome.Returned -> StepOutcome.Passed
             is ScriptOutcome.Threw -> StepOutcome.Failed(script.failure)
@@ -256,7 +260,7 @@ internal class StepExecutor(
      */
     private suspend fun pass(command: RepeatCommand, commandId: String, scope: Scope, stepId: Int, printed: MutableList<String>): StepOutcome? {
         val condition = command.whileCondition?.let { written ->
-            val evaluated = scriptCall { evaluator.condition(written, scope) }
+            val evaluated = scriptCall(scripts) { evaluator.condition(written, scope) }
             printed += evaluated.console
             when (evaluated) {
                 is Evaluated.Ok -> evaluated.value
@@ -361,7 +365,7 @@ internal class StepExecutor(
         optional: (T) -> Boolean,
         body: suspend (stepId: Int, T) -> Ended,
     ): StepOutcome {
-        val evaluated = unlessItThrows("`${command.name}`", { Evaluated.Bad(it) }) { scriptCall(evaluate) }
+        val evaluated = unlessItThrows("`${command.name}`", { Evaluated.Bad(it) }) { scriptCall(scripts, evaluate) }
         if (cancelled) return StepOutcome.Failed(cancelledByCaller())
         val stepId = nextStepId++
         val ended = when (evaluated) {
@@ -445,10 +449,21 @@ internal class StepExecutor(
  * The one way into the script port while a flow executes: every call that can evaluate a script is made
  * through it.
  *
- * A script blocks the thread it is evaluated on, so [call] is made on a thread that may block. A cancel
- * interrupts that thread, which ends the script that is executing on it, a script that never returns included.
+ * A script blocks the thread it is evaluated on, so [call] is made on a thread that may block. When what waits
+ * for it is cancelled, by the caller or by a cap, that thread is interrupted and [scripts] is told to stop: the
+ * interrupt ends a script that is executing its own code, a script that never returns included, and the stop
+ * ends one that waits for an answer to a request, which an interrupt does not reach. This returns once the
+ * script has ended.
  */
-internal suspend fun <T> scriptCall(call: () -> T): T = runInterruptible(Dispatchers.IO) { call() }
+internal suspend fun <T> scriptCall(scripts: Scripts, call: () -> T): T = coroutineScope {
+    val evaluating = async(Dispatchers.IO) { runInterruptible { call() } }
+    try {
+        evaluating.await()
+    } catch (cutOff: CancellationException) {
+        withContext(NonCancellable + Dispatchers.IO) { scripts.stop() }
+        throw cutOff
+    }
+}
 
 /**
  * The one function that builds the starting scope: the variables the flow starts with, and the app it tests.
