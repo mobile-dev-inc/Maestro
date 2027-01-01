@@ -37,7 +37,8 @@ enum class ConformanceScenario {
 
     /**
      * At least three top-level commands. The first passes, the second fails and nothing absorbs the failure,
-     * and the rest do not execute.
+     * and the rest do not execute. The first command may have a failed step inside it, such as the first attempt
+     * of a retry, as long as the command passes.
      *
      * The second command must be one that touches the device, such as an assertion or a tap, and must hold no
      * other commands. The executor tries to capture a screenshot when a step fails, so the fake device must be

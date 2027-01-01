@@ -440,14 +440,10 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a failed step has a screenshot`() {
         val execution = execute(ConformanceScenario.SecondStepFails)
+        checkFailingCommandHoldsNothing(execution)
 
         val scenario = execution.scenario
-        val stepsOfCommand = execution.stepsStarted.filter { it.commandId == FAILING_COMMAND }.map { it.stepId }.toSet()
-        val failedSteps = execution.events.filterIsInstance<StepFinished>().filter { finished ->
-            val failure = (finished.outcome as? StepOutcome.Failed)?.failure
-            // A step that finishes with a Cancelled did not fail: the caller stopped it.
-            finished.stepId in stepsOfCommand && failure != null && failure !is Cancelled
-        }.map { it.stepId }
+        val failedSteps = failedStepsOfFailingCommand(execution).map { it.stepId }
         assertWithMessage(
             "$scenario: the steps of the second command ($FAILING_COMMAND) that finish Failed, with a failure that is not a Cancelled. " +
                 "There must be at least one",
@@ -461,25 +457,24 @@ abstract class FlowExecutorConformanceTest<Device> {
         ).that(stepsWithScreenshot.intersect(failedSteps.toSet())).isNotEmpty()
     }
 
+    /**
+     * Read from the first step of the second command that finishes `Failed`. A step of the first command may
+     * fail before that without ending the flow, such as the first attempt of a retry that then passes.
+     */
     @Test
     fun `a failure stops the commands after it`() {
         val execution = execute(ConformanceScenario.SecondStepFails)
+        checkFailingCommandHoldsNothing(execution)
 
-        val failedAt = execution.events.indexOfFirst { event ->
-            val failure = ((event as? StepFinished)?.outcome as? StepOutcome.Failed)?.failure
-            failure != null && failure !is Cancelled
-        }
-        // With no failed step there is nothing to read this from, and the screenshot test says so.
-        if (failedAt < 0) return
-        val failedStep = (execution.events[failedAt] as StepFinished).stepId
-        val failedCommand = execution.stepsStarted.firstOrNull { it.stepId == failedStep }?.commandId ?: return
+        // With no failed step of the second command there is nothing to read this from, and the screenshot test says so.
+        val failed = failedStepsOfFailingCommand(execution).firstOrNull() ?: return
         // A hook may still execute after a failure. Another step of the failed command may start too.
-        val startedAfter = execution.events.drop(failedAt + 1).filterIsInstance<StepStarted>().filter { step ->
+        val startedAfter = execution.events.drop(execution.events.indexOf(failed) + 1).filterIsInstance<StepStarted>().filter { step ->
             val inTheCommands = step.commandId.startsWith("/${CommandIds.FlowList.Commands.field}/")
-            inTheCommands && step.commandId != failedCommand && !step.commandId.startsWith("$failedCommand/")
+            inTheCommands && step.commandId != FAILING_COMMAND && !step.commandId.startsWith("$FAILING_COMMAND/")
         }
         assertWithMessage(
-            "${execution.scenario}: the steps of other commands that started after step $failedStep ($failedCommand) failed. " +
+            "${execution.scenario}: the steps of other commands that started after step ${failed.stepId} ($FAILING_COMMAND) failed. " +
                 "Nothing absorbs the failure, so the commands after it must not execute",
         ).that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
     }
@@ -517,13 +512,58 @@ abstract class FlowExecutorConformanceTest<Device> {
         ).that(notCancelled).isEmpty()
     }
 
+    /**
+     * Read from the events alone, so it does not depend on when the suite's cancel arrived: once a step has
+     * finished with a `Cancelled` failure, the executor knows of the cancel, and no step may start.
+     */
     @Test
     fun `no step starts after a cancel`() {
         val execution = execute(ConformanceScenario.WaitsUntilCancelled)
 
-        val afterCancel = execution.events.drop(checkNotNull(execution.eventsBeforeCancel))
-        assertWithMessage("${execution.scenario}: the steps that started after the suite cancelled the execution")
-            .that(afterCancel.filterIsInstance<StepStarted>().map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+        val cancelledAt = execution.events.indexOfFirst {
+            ((it as? StepFinished)?.outcome as? StepOutcome.Failed)?.failure is Cancelled
+        }
+        // With no step that finishes as cancelled there is nothing to read this from, and the cancelled-step test says so.
+        if (cancelledAt < 0) return
+        val cancelledStep = (execution.events[cancelledAt] as StepFinished).stepId
+        val startedAfter = execution.events.drop(cancelledAt + 1).filterIsInstance<StepStarted>()
+        assertWithMessage("${execution.scenario}: the steps that started after step $cancelledStep finished with a Cancelled failure")
+            .that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+    }
+
+    /**
+     * The `StepFinished` events of the second command's steps in [ConformanceScenario.SecondStepFails] that say
+     * `Failed`, in the order they arrived. A step that finishes with a `Cancelled` did not fail: the caller
+     * stopped it.
+     */
+    private fun failedStepsOfFailingCommand(execution: Execution): List<StepFinished> {
+        val stepsOfCommand = execution.stepsStarted.filter { it.commandId == FAILING_COMMAND }.map { it.stepId }.toSet()
+        return execution.events.filterIsInstance<StepFinished>().filter { finished ->
+            val failure = (finished.outcome as? StepOutcome.Failed)?.failure
+            finished.stepId in stepsOfCommand && failure != null && failure !is Cancelled
+        }
+    }
+
+    /**
+     * The tests that read the second command of [ConformanceScenario.SecondStepFails] need it to hold no other
+     * commands, so that the step that fails is a step of that command. A flow whose second command is a loop
+     * or runs a subflow is the harness's mistake, and is reported as one.
+     */
+    private fun checkFailingCommandHoldsNothing(execution: Execution) {
+        val flow = try {
+            harness.executor.readFlow(execution.flowFile)
+        } catch (ignored: InvalidFlowException) {
+            // A readFlow that throws for a flow that must load is the command id tests' to report.
+            return
+        }
+        val second = flow.commands.getOrNull(1) ?: return
+        if (second.subcommands.isNotEmpty() || second.subflow != null) {
+            fail(
+                "${execution.scenario.label}: the second command of the harness's flow must hold no other commands, but readFlow gives " +
+                    "the command at ${second.place} ${if (second.subflow != null) "a subflow" else "subcommands"}. " +
+                    "The suite reads the failure and its screenshot from the steps of that command itself",
+            )
+        }
     }
 
     private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {

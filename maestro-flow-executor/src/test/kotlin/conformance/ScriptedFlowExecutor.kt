@@ -276,6 +276,13 @@ enum class Fault {
 
     /** Reports the step that failed as `Failed` with a `Cancelled` failure, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsCancelled,
+
+    /**
+     * Leaves the executor as it is. The harness's `SecondStepFails` flow starts with a command that retries:
+     * its first attempt fails, its second passes, and the command passes. This is not a fault: a failed step
+     * inside a command that passes does not end the flow.
+     */
+    FirstCommandRetries,
 }
 
 /**
@@ -287,6 +294,8 @@ enum class Fault {
  * - `pass`: a step that passes.
  * - `fail`: a step that fails.
  * - `wait`: a step that waits on the device until the execution is cancelled.
+ * - `retry`: a command that passes at its second attempt. It has a step of its own, which passes, and inside
+ *   it a step for each attempt, with the command's id: the first fails and has a screenshot, the second passes.
  * - `loop <n> <command>`: executes the command n times, one step per pass.
  * - `run <file>`: runs another script as a subflow. The file is relative to the script's own directory.
  *
@@ -373,7 +382,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     }
 }
 
-private enum class Action { Pass, Fail, Wait, Loop, Run }
+private enum class Action { Pass, Fail, Wait, Retry, Loop, Run }
 
 private class Script(val file: Path, val commands: List<ScriptCommand>, val files: List<Path>) {
     val name: String get() = file.fileName.toString().substringBeforeLast('.')
@@ -469,6 +478,7 @@ private class ScriptLoader(private val flowFile: FlowFile, private val fault: Fa
             text == "pass" -> ScriptCommand(id, Action.Pass, text, file, line)
             text == "fail" -> ScriptCommand(id, Action.Fail, text, file, line)
             text == "wait" -> ScriptCommand(id, Action.Wait, text, file, line)
+            text == "retry" -> ScriptCommand(id, Action.Retry, text, file, line)
             words[0] == "loop" && words.size == 3 && words[1].toIntOrNull() != null -> {
                 val inside = parse(words[2], CommandIds.subcommand(id, 0), file, line, open)
                 inside?.let { ScriptCommand(id, Action.Loop, text, file, line, passes = words[1].toInt(), subcommands = listOf(it)) }
@@ -747,14 +757,17 @@ private class ScriptRun(
     private suspend fun captureFailure(command: ScriptCommand, commandId: String, stepId: Int, failure: Failure?) {
         when (fault) {
             Fault.ReportsFailedStepAsPassed, Fault.ReportsFailedStepAsWarned, Fault.ReportsFailedStepAsCancelled -> Unit
-            Fault.FailingCommandHasTwoSteps -> {
-                val attempt = nextStepId()
-                emit(StepStarted(flowId, attempt, stepId, commandId, command.name, command.text, command.file, command.line, Instant.now()))
-                takeFailureScreenshot(attempt)
-                emit(stepFinished(attempt, failure))
-            }
+            Fault.FailingCommandHasTwoSteps -> attempt(command, commandId, stepId, failure)
             else -> takeFailureScreenshot(stepId)
         }
+    }
+
+    /** One more step of a command, inside the command's own step, for one attempt at it. A failed attempt has a screenshot. */
+    private suspend fun attempt(command: ScriptCommand, commandId: String, parentStepId: Int?, failure: Failure?) {
+        val attempt = nextStepId()
+        emit(StepStarted(flowId, attempt, parentStepId, commandId, command.name, command.text, command.file, command.line, Instant.now()))
+        if (failure != null) takeFailureScreenshot(attempt)
+        emit(stepFinished(attempt, failure))
     }
 
     /** Sends a `StepFinished`. The fault holds a nested step's back until the next one has been sent. */
@@ -796,6 +809,13 @@ private class ScriptRun(
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
         Action.Wait -> {
             device.waitUntilCancelled()
+            null
+        }
+        Action.Retry -> {
+            val firstAttempt =
+                ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "The first attempt at line ${command.line} fails")
+            attempt(command, commandId, stepId, firstAttempt)
+            attempt(command, commandId, stepId, failure = null)
             null
         }
         Action.Loop -> (1..command.passes).firstNotNullOfOrNull {

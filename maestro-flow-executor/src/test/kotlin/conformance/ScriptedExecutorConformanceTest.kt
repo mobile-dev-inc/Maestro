@@ -6,7 +6,7 @@ class ScriptedExecutorConformanceTest : FlowExecutorConformanceTest<FakeDevice>(
 }
 
 /** The scripted executor's flow for each scenario, in its line-based script. */
-class ScriptedHarness(fault: Fault) : ConformanceHarness<FakeDevice> {
+class ScriptedHarness(private val fault: Fault) : ConformanceHarness<FakeDevice> {
 
     override val executor = ScriptedFlowExecutor(fault)
 
@@ -14,7 +14,8 @@ class ScriptedHarness(fault: Fault) : ConformanceHarness<FakeDevice> {
 
     override fun flow(scenario: ConformanceScenario): ScenarioFlow = when (scenario) {
         ConformanceScenario.Passes -> single("pass\npass\n")
-        ConformanceScenario.SecondStepFails -> single("pass\nfail\npass\n")
+        // The first command may retry, as long as it passes.
+        ConformanceScenario.SecondStepFails -> single(if (fault == Fault.FirstCommandRetries) "retry\nfail\npass\n" else "pass\nfail\npass\n")
         ConformanceScenario.LoopOfThreePasses -> single("loop 3 pass\n")
         ConformanceScenario.SubflowUsedTwice -> ScenarioFlow(
             files = mapOf(

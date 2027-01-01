@@ -194,7 +194,21 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.ReportsFailedStepAsPassed to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsWarned to setOf(SCREENSHOT),
         Fault.ReportsFailedStepAsCancelled to setOf(SCREENSHOT),
+        // Nothing fails, and nothing should. The first command passes, so the failed attempt inside it does not
+        // end the flow, and the second command still executes.
+        Fault.FirstCommandRetries to emptySet(),
     )
+
+    @Test
+    fun `a failing command that holds other commands is reported as the scenario's`() {
+        val run = runSuite(Fault.None, nestedFailure = true)
+
+        assertThat(run.failures.keys).containsExactly(SCREENSHOT, STOPS_AFTER_FAILURE)
+        for ((test, message) in run.failures) {
+            assertWithMessage("The failure message of \"$test\"").that(message)
+                .startsWith("Scenario `SecondStepFails`: the second command of the harness's flow must hold no other commands")
+        }
+    }
 
     @Test
     fun `a readFlow that throws for a flow that must load is reported with its diagnostics`() {
@@ -246,7 +260,7 @@ class ConformanceSuiteCatchesFaultsTest {
     /** The outcome of running [FaultyExecutorConformanceSuite]: the tests that ran, and the failed ones' messages. */
     private class SuiteRun(val tests: List<String>, val failures: Map<String, String>)
 
-    private fun runSuite(fault: Fault, mistakenScenario: ConformanceScenario? = null): SuiteRun {
+    private fun runSuite(fault: Fault, mistakenScenario: ConformanceScenario? = null, nestedFailure: Boolean = false): SuiteRun {
         val tests = mutableListOf<String>()
         val failures = mutableMapOf<String, String>()
         val listener = object : TestExecutionListener {
@@ -265,11 +279,13 @@ class ConformanceSuiteCatchesFaultsTest {
 
         System.setProperty(FaultyExecutorConformanceSuite.FAULT_PROPERTY, fault.name)
         mistakenScenario?.let { System.setProperty(FaultyExecutorConformanceSuite.MISTAKEN_SCENARIO_PROPERTY, it.name) }
+        if (nestedFailure) System.setProperty(FaultyExecutorConformanceSuite.NESTED_FAILURE_PROPERTY, "true")
         try {
             LauncherFactory.create().execute(request, listener)
         } finally {
             System.clearProperty(FaultyExecutorConformanceSuite.FAULT_PROPERTY)
             System.clearProperty(FaultyExecutorConformanceSuite.MISTAKEN_SCENARIO_PROPERTY)
+            System.clearProperty(FaultyExecutorConformanceSuite.NESTED_FAILURE_PROPERTY)
         }
         assertWithMessage("The launcher ran no tests for $fault").that(tests).isNotEmpty()
         return SuiteRun(tests, failures)

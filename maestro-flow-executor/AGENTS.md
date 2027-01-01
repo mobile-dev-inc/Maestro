@@ -15,7 +15,7 @@ The module's root package is `maestro.flowexecutor`. Folders leave that prefix o
 
 **The `contract` package imports only the Kotlin and Java standard libraries (`kotlin.*`, `java.*`), itself, and `maestro.utils.artifacts`.** That package of `maestro-utils` holds the artifact manifest types. The contract takes them from there because `Orchestra` uses them and can't depend on the module that wraps it. `maestro-utils` is the module both executors may import, and this one package is all of it the contract may. Everything in this module compiles together, so the compiler will not stop the contract from importing an executor or one of an executor's dependencies. `ImportRulesTest` does, by reading the import lines of the files under `src/main/kotlin/contract/`. A new package gets its own rule there, as one more test.
 
-Three more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. Every Kotlin file is under `src/main/kotlin`, because Gradle would also compile one in `src/main/java`, where the rules do not read. And the main sources hold no Java file. The rules read `import` lines, several to a line included. A name written out in full in the code, with no import, is not seen.
+Three more tests there keep the import rules honest. Every main source file declares the package its folder says (`maestro.flowexecutor` plus the folder), so a file in another folder cannot join the `contract` package and be used without an import. Every Kotlin file is under `src/main/kotlin`, because Gradle would also compile one in `src/main/java`, where the rules do not read. And the main sources hold no Java file. The rules read `import` lines, several to a line included, and take comments out first, so an import behind a comment or with a comment inside it is seen. A name written out in full in the code, with no import, is not seen.
 
 ## The contract
 
@@ -34,7 +34,7 @@ The KDoc on each type says what an executor must do with it. `FlowFile.id` is an
 
 ## The event schema
 
-The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. The four manifest types (`ArtifactManifest`, `ArtifactEntry`, `ArtifactKind`, `ArtifactFormat`) are pinned too, though they live in `maestro-utils`. So adding an `ArtifactKind` changes the golden file, on purpose: the backend has to support a kind before an executor writes it. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The golden file renders a class from its primary constructor, so another test there requires that a schema class has no property anywhere else. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`. It stays 1 until version 1 has been released. After that it is increased with every such change. The build does not check that: the test's failure message says so, and the version is the first line of the golden file, so a reviewer sees whether it moved.
+The events and every type they carry are pinned by `src/test/resources/flow-event-schema.golden.txt`. `FlowInfo` and `CommandInfo` are pinned there too: a command id is a JSON Pointer made of their field names (`/commands/1/subflow/commands/0`), so renaming one of those fields changes the ids events carry. The four manifest types (`ArtifactManifest`, `ArtifactEntry`, `ArtifactKind`, `ArtifactFormat`) are pinned too, though they live in `maestro-utils`. So adding an `ArtifactKind` changes the golden file, on purpose: the backend has to support a kind before an executor writes it. A change to any of them fails `FlowEventSchemaTest` until the golden file is updated. The golden file renders a class from its primary constructor, so another test there requires that a schema class has no property anywhere else. A third requires that a schema class declares no function: one named `getX()` or `isX()` would be a property to a serialiser that reads Java beans, and the golden file would not show it. The schema also has a version, `FLOW_EVENT_SCHEMA_VERSION`. It stays 1 until version 1 has been released. After that it is increased with every such change. The build does not check that: the test's failure message says so, and the version is the first line of the golden file, so a reviewer sees whether it moved.
 
 ## The conformance suite
 
@@ -70,7 +70,7 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 | Scenario | The flow |
 |---|---|
 | `Passes` | At least two top-level commands, none of which holds other commands. Every step passes and has no parent |
-| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
+| `SecondStepFails` | At least three top-level commands. The first passes, the second fails and nothing absorbs the failure, the rest do not execute. The first command may have a failed step inside it, such as the first attempt of a retry, as long as the command passes. The second command must be one that touches the device, such as an assertion or a tap, and must hold no other commands. The executor tries to capture a screenshot when it fails, so the fake device must be able to take one |
 | `LoopOfThreePasses` | One top-level command, a loop, with one command inside it, which executes three times. Every step passes. The loop command has at least one step of its own, and each of the three steps inside has one of those as its parent |
 | `SubflowUsedTwice` | Two top-level commands that each run the same subflow file. The subflow has at least one command. Every step passes. Each of the two commands has at least one step of its own, and each of that use's subflow steps has one of those as its parent |
 | `WaitsUntilCancelled` | The first step waits on the fake device for longer than a test would (minutes), so the suite can cancel during it. The suite expects that step to finish `Failed` with a `Cancelled` failure, and no step to start after the cancel |
@@ -78,7 +78,7 @@ A "top-level command" is a command in the flow's own list of commands, not one i
 
 A flow may nest deeper than its scenario asks, such as a loop inside the subflow. That is welcome: the suite checks the parent of every step in every scenario, however deep. The scripted executor's `SubflowUsedTwice` subflow holds a loop for that reason.
 
-Before it checks a rule, the suite checks that the flow did what its scenario asks: the three passing scenarios must end with the verdict `Passed`, `SecondStepFails` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. A flow that does not is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
+Before it checks a rule, the suite checks that the flow did what its scenario asks: the three passing scenarios must end with the verdict `Passed`, `SecondStepFails` with `Failed`, and `readFlow` must throw `InvalidFlowException` for `DoesNotLoad`. The two tests that read the second command of `SecondStepFails` also check that `readFlow` gives it no subcommands and no subflow. A flow that does not do what its scenario asks is reported with a message that starts with ``Scenario `<name>`:``, which points at the harness and not at the executor.
 
 In `WaitsUntilCancelled` the suite waits up to 30 seconds for the first `StepStarted`, cancels the execution, and waits up to 30 seconds for it to end. In every other scenario it waits up to 30 seconds for the execution to end. An executor that hangs fails the test, with a message that names the scenario, instead of hanging the build.
 
@@ -111,8 +111,8 @@ The suite's listener suspends before it records each event, as a listener that w
 | A failed step has its screenshot | `a failed step has a screenshot` | In `SecondStepFails` only: at least one step of the second command (`/commands/1`) finishes `Failed` with a failure other than `Cancelled`, and at least one such step has an `ArtifactWritten` of kind `SCREENSHOT` with its step id. The command may have several steps, and one with a screenshot is enough. Nothing is asked of other commands' steps or of other scenarios |
 | An announcement is true to the manifest | `an announcement names a step that started and the kind of its entry` | In every scenario, a step id on an `ArtifactWritten` is the id of a step that started, before or after the announcement. The event's kind is the kind of the manifest entry that lists its file |
 | A cancel ends the steps | `a step that is open when the flow is cancelled finishes as cancelled` | In `WaitsUntilCancelled`, every step that started has a `StepFinished`, and each step that was open when the suite cancelled finishes `Failed` with a `Cancelled` failure |
-| | `no step starts after a cancel` | In `WaitsUntilCancelled`, no `StepStarted` arrives after the suite cancelled |
-| A failure stops the commands after it | `a failure stops the commands after it` | In `SecondStepFails`, after the first step that finishes `Failed`, no step of another command in the flow's commands starts. Another step of the failed command may, and so may a hook's |
+| | `no step starts after a cancel` | In `WaitsUntilCancelled`, no `StepStarted` arrives after the first `StepFinished` whose failure is a `Cancelled`. This is read from the events alone, so it does not depend on when the suite's cancel arrived |
+| A failure stops the commands after it | `a failure stops the commands after it` | In `SecondStepFails`, after the first step of the second command (`/commands/1`) that finishes `Failed`, no step of another command in the flow's commands starts. Another step of the failed command may, and so may a hook's. A step of the first command that fails earlier is not read: a retry's first attempt may fail in a command that passes |
 | A failed flow says why | `a failed flow carries the failure that decided it` | In `SecondStepFails`, the result `FlowFinished` carries has the verdict `Failed` and a failure |
 
 Two things follow from how these are checked:
@@ -140,6 +140,9 @@ An executor has to cover these in its own tests:
 - What an executor does when the output directory does not exist or is not empty. The suite always gives a new, empty one that exists.
 - That the `contract` package imports only the four manifest types. The import rule admits the whole `maestro.utils.artifacts` package, which also holds the collector and the writer. The golden file is what keeps the schema to the four types.
 - Which failure gives which verdict, and the failure codes.
+- `FlowOptions`, `FlowFile` and the manifest's metadata keys. The golden file pins what the events, `FlowInfo` and `CommandInfo` reach, and these are not among it.
+- A listed file that is only written after `FlowFinished`. The suite reads the output directory once the execution has ended.
+- A step that starts after the caller's cancel and before the open step finishes as cancelled. The cancel test reads from the first `StepFinished` with a `Cancelled` failure.
 - That `StepStarted.description` has values filled in.
 - Step outcomes, and that `StepFinished.failure` agrees with the outcome.
 - Hooks: that a hook gets no step of its own, and which parent a hook's commands have. No scenario has hooks.
@@ -168,6 +171,8 @@ ArtifactManifestWriter.write(options.outputDir, manifest)
 listener.onFlowFinished(FlowFinished(flowId, FlowExecutionResult(verdict, failure, manifest), Instant.now()))
 ```
 
+Allocate every file through the collector, under the folder constant `BundleLayout` has for its kind. The collector lists some kinds (`SCREENSHOT`, `SCREEN_HIERARCHY`, `TAKE_SCREENSHOT`, `SCREENSHOT_DIFF`, `START_SCREEN_RECORDING`) as one entry: the kind's folder, with a count of the files it allocated for that kind, wherever they went. So a file of such a kind that is allocated somewhere else, a file of another kind put in that folder, or a file written there without the collector makes the count and the folder disagree, and "everything is listed" fails.
+
 After a cancel, send these events from where the cancel cannot interrupt them (`withContext(NonCancellable)`).
 
 To read `manifest.json` with Jackson, use the Kotlin module and allow unknown properties, because the file starts with `$schema`. Nothing else needs configuring: `Bundle.readManifest` in the suite does it.
@@ -179,10 +184,11 @@ The contract does not say these yet, and the suite checks none of them:
 - What an executor does when a listener throws a `CancellationException`. The contract says a listener that throws is logged and changes nothing. It does not say whether a cancellation thrown by a listener is one of those or a cancel of the execution.
 - The fields of `StepFinished.evidence`. The event has no such field yet.
 - What an executor does with a `scriptHttpProxy` it cannot use.
+- Whether a retry's attempt that fails, when a later attempt passes, finishes `Failed` or `Warned`.
 
 ### How the suite itself is tested
 
-`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Two versions are not broken, and no test may fail for them: one gives a loop a step per pass, and one gives the failing command two steps, with the screenshot on the inner one. The contract allows both.
+`ScriptedFlowExecutor`, in this module's tests, is a small executor for a line-based script. It follows the contract, and it can be told to break it in one way at a time. `ConformanceSuiteCatchesFaultsTest` runs the suite against each broken version and checks exactly which tests fail. Three versions are not broken, and no test may fail for them: one gives a loop a step per pass, one gives the failing command two steps, with the screenshot on the inner one, and one starts the `SecondStepFails` flow with a command whose first attempt fails and whose second passes. The contract allows all three.
 
 Every test has been seen failing for at least one broken version. Not every assertion inside a test has. These have no broken version of their own yet:
 
@@ -194,7 +200,7 @@ Every test has been seen failing for at least one broken version. Not every asse
 - The loop and subflow parent tests: a count of loops or subflow uses other than expected.
 - `every file in the output directory is listed and every listed file exists`: an entry whose folder does not exist, and a link that leads nowhere.
 - `the manifest is written and is the result's artifacts`: a `manifest.json` that changes after `FlowFinished`.
-- `a failure stops the commands after it`: a failed step with no `StepStarted`.
+- The check that the second command of `SecondStepFails` holds no other commands: a second command that runs a subflow. A loop has been seen failing.
 - `a failed step has a screenshot`: a screenshot announced with another kind.
 - `the workspace is unchanged`: a file that is deleted, and a directory that appears. `BundleTest` covers the directory in the snapshot itself.
 - The 30-second limits, and a scenario flow whose main file is missing.
