@@ -14,6 +14,8 @@ import maestro.orchestra.ArtifactKind
 import maestro.orchestra.ArtifactManifest
 import maestro.orchestra.MaestroCommand
 import maestro.orchestra.Orchestra
+import maestro.utils.artifacts.ArtifactCollector
+import maestro.utils.artifacts.BundleLayout
 import okio.Buffer
 import okio.sink
 import org.slf4j.LoggerFactory
@@ -211,7 +213,9 @@ internal class ArtifactsGenerator(
             // reads, so commands.json can't drift and each attempt keeps its own shot.
             debugOutput.executedSteps.forEach { step ->
                 step.artifacts.clear()
-                step.artifacts.addAll(collector.artifactsForStep(step.sequenceNumber))
+                step.artifacts.addAll(
+                    collector.artifactsForStep(step.sequenceNumber).map { CommandArtifact(it.kind, it.relativePath) }
+                )
             }
             try {
                 TestOutputWriter.saveCommands(

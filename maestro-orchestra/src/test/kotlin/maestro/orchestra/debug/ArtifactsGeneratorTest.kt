@@ -26,6 +26,7 @@ import maestro.orchestra.MaestroCommand
 import maestro.orchestra.debug.CommandArtifact
 import maestro.orchestra.RepeatCommand
 import maestro.orchestra.ScrollCommand
+import maestro.utils.artifacts.BundleLayout
 import okio.Buffer
 import okio.Sink
 import org.junit.jupiter.api.Test

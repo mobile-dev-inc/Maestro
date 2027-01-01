@@ -49,8 +49,6 @@ import maestro.js.JsEngine
 import maestro.orchestra.ArtifactKind
 import maestro.orchestra.ArtifactManifest
 import maestro.orchestra.debug.ArtifactsGenerator
-import maestro.orchestra.debug.BundleLayout
-import maestro.orchestra.debug.ArtifactCollector
 import maestro.orchestra.debug.CommandOutcome
 import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.debug.OrchestraListener
@@ -69,6 +67,9 @@ import maestro.utils.Insights
 import maestro.utils.MaestroTimer
 import maestro.utils.NoopInsights
 import maestro.utils.StringUtils.toRegexSafe
+import maestro.utils.artifacts.ArtifactCollector
+import maestro.utils.artifacts.BundleLayout
+import maestro.utils.artifacts.InvalidArtifactPathException
 import okhttp3.OkHttpClient
 import okio.Buffer
 import okio.Sink
@@ -1263,12 +1264,12 @@ class Orchestra(
     }
 
     private suspend fun takeScreenshotCommand(command: TakeScreenshotCommand): Boolean {
-        ArtifactCollector.validateCommandPath(command.path, "takeScreenshot")
+        asInvalidCommand { ArtifactCollector.validateCommandPath(command.path, "takeScreenshot") }
         // Generator owns the bundle path and records the file; null means no bundle (write CWD-relative).
         @Suppress("ForbiddenMethodCall") // Artifact output path, not a flow file path resolved through FileAccessScope.
-        val outFile = artifactsGenerator
-            .allocateCommandArtifact(ArtifactKind.TAKE_SCREENSHOT, "${command.path}.png", "takeScreenshot")
-            ?: File("${command.path}.png")
+        val outFile = asInvalidCommand {
+            artifactsGenerator.allocateCommandArtifact(ArtifactKind.TAKE_SCREENSHOT, "${command.path}.png", "takeScreenshot")
+        } ?: File("${command.path}.png")
         val fileSink = artifactSink(outFile, command.path, "takeScreenshot")
 
         val cropOn = command.cropOn
@@ -1290,17 +1291,25 @@ class Orchestra(
     }
 
     private suspend fun startRecordingCommand(command: StartRecordingCommand): Boolean {
-        ArtifactCollector.validateCommandPath(command.path, "startRecording")
+        asInvalidCommand { ArtifactCollector.validateCommandPath(command.path, "startRecording") }
         // Recorded at start; the file is finalized at stopRecording.
         @Suppress("ForbiddenMethodCall") // Artifact output path, not a flow file path resolved through FileAccessScope.
-        val outFile = artifactsGenerator
-            .allocateCommandArtifact(ArtifactKind.START_SCREEN_RECORDING, "${command.path}.mp4", "startRecording")
-            ?: File("${command.path}.mp4")
+        val outFile = asInvalidCommand {
+            artifactsGenerator.allocateCommandArtifact(ArtifactKind.START_SCREEN_RECORDING, "${command.path}.mp4", "startRecording")
+        } ?: File("${command.path}.mp4")
         // Null when a recording is already running (this flow's, or the full-run one).
         maestro.startScreenRecordingInto(artifactSink(outFile, command.path, "startRecording"), outFile)
             ?.let { screenRecording = it }
         return false
     }
+
+    /** The shared collector reports a bad output path with its own exception. A flow sees the InvalidCommand it always has. */
+    private inline fun <T> asInvalidCommand(block: () -> T): T =
+        try {
+            block()
+        } catch (e: InvalidArtifactPathException) {
+            throw MaestroException.InvalidCommand(e.message.orEmpty())
+        }
 
     /** A raw IOException here reads as infra and gets retried, so a failed write is reported as a flow error. */
     private fun artifactSink(file: File, path: String, commandName: String) = try {

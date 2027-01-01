@@ -1,12 +1,11 @@
-package maestro.orchestra.debug
+package maestro.utils.artifacts
 
 /**
  * The producer's private layout of the artifacts bundle: the relative paths core
  * writes, all resolved against the artifacts folder (the dir holding [MANIFEST_JSON]).
- * Module-internal on purpose — only the bundle's writers (the collector, the
- * generator, Orchestra's command output) need these. Consumers read each
- * artifact's location from the manifest's `relativePath` at runtime, so the
- * layout is no inter-module contract and stays here, not in -models.
+ * Shared by every executor that writes a bundle, and still not a promise to
+ * readers: they take each artifact's location from the manifest's
+ * `relativePath` at runtime.
  *
  * Layout under the artifacts folder:
  * ```
@@ -25,7 +24,7 @@ package maestro.orchestra.debug
  *   ai-analysis/              ← screenshots an AI command analyzed (with defects)
  * ```
  */
-internal object BundleLayout {
+object BundleLayout {
     const val MANIFEST_JSON = "manifest.json"
 
     const val COMMANDS_JSON = "commands.json"
