@@ -32,6 +32,16 @@ class ScriptValuesTest {
         assertThat(without).isEqualTo(returned(ScriptValue.Undefined))
     }
 
+    /** The script that makes the global reads it back, so what is gone on the next call was there. */
+    @Test
+    fun `a global a script makes is gone on the next call`() = inAnEngine { scripts ->
+        val made = scripts.evaluate("""globalThis.made = "here"; made""", scope())
+        val next = scripts.evaluate("made", scope())
+
+        assertThat(made).isEqualTo(returned(ScriptValue.Text("here")))
+        assertThat(next).isEqualTo(returned(ScriptValue.Undefined))
+    }
+
     @Test
     fun `output survives from one call to the next`() = inAnEngine { scripts ->
         val set = scripts.run("""output.name = "Ann"""", scope())
