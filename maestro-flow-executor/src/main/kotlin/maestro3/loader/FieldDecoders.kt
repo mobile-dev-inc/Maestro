@@ -389,17 +389,39 @@ private fun partsOf(text: String): List<Part> {
     return parts
 }
 
-/** Where the brace that closes a script is, counting the braces the script itself opens, or -1. */
+/**
+ * Where the brace that closes a script is, or -1 when nothing closes it. The braces the script itself opens
+ * are counted. A brace inside a JavaScript string is not one: a string in single quotes, in double quotes or in
+ * backticks is read to the quote that ends it, and a backslash takes the character after it. A `${` inside a
+ * template literal opens code of its own, which ends at its own brace.
+ *
+ * Nothing else of JavaScript is read, so a brace in a comment or in a regular expression still counts.
+ */
 private fun closingBrace(text: String, from: Int): Int {
-    var depth = 0
-    for (index in from until text.length) {
-        when (text[index]) {
-            '{' -> depth++
-            '}' -> if (depth == 0) return index else depth--
+    // What is open, innermost last: a brace, or the quote a string started with.
+    val open = ArrayDeque<Char>()
+    var index = from
+    while (index < text.length) {
+        val char = text[index]
+        val quote = open.lastOrNull()?.takeIf { it in QUOTES }
+        when {
+            quote != null && char == '\\' -> index++
+            quote != null && char == quote -> open.removeLast()
+            quote == '`' && text.startsWith("\${", index) -> {
+                open.addLast('{')
+                index++
+            }
+            quote != null -> Unit
+            char in QUOTES || char == '{' -> open.addLast(char)
+            char == '}' -> if (open.isEmpty()) return index else open.removeLast()
         }
+        index++
     }
     return -1
 }
+
+/** What starts and ends a JavaScript string. A backtick is a template literal. */
+private const val QUOTES = "'\"`"
 
 /** `${S}000` as `${S * 1000}`: one script with only zeros after it, which 2.x joined up and read as a number. */
 private fun multiplied(parts: List<Part>): String? {
