@@ -2,17 +2,21 @@ package maestro.flowexecutor.maestro3.behavior
 
 import com.google.common.truth.Truth.assertThat
 import dev.mobile.devicecore.prototype.api.AppId
+import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
+import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
 import maestro.flowexecutor.maestro3.commands.LaunchAppStep
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.TapAtPointStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
@@ -178,6 +182,65 @@ class ExprTest {
         execute(flow, device)
 
         assertThat(device.steps).containsExactly(InputTextStep("2"))
+    }
+
+    /** Only what a script gives goes through the conversion table. What a flow writes for text is that text. */
+    @Test
+    fun `a number or a boolean written for text is typed as it is written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: 007
+            - inputText: 1.50
+            - inputText: true
+            - inputText: 1e3
+            - launchApp: 1.50
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(
+            InputTextStep("007"),
+            InputTextStep("1.50"),
+            InputTextStep("true"),
+            InputTextStep("1e3"),
+            LaunchAppStep(AppId("1.50")),
+        ).inOrder()
+    }
+
+    @Test
+    fun `a script that is never closed is typed as the text it is`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: "costs ${'$'}{5"
+            - inputText: "${'$'}{A} and ${'$'}{B"
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, env = mapOf("A" to "one"))
+
+        assertThat(device.steps).containsExactly(InputTextStep("costs ${'$'}{5"), InputTextStep("one and ${'$'}{B")).inOrder()
+    }
+
+    @Test
+    fun `a quoted true or false is a boolean`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                optional: "true"
+                stable: "false"
+        """
+        val notStable = TapOnStep(element(text = "A", stable = false))
+        val device = FakeDevice(notStable to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
+
+        val execution = execute(flow, device)
+
+        assertThat(device.steps).containsExactly(notStable)
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Warned)
     }
 
     @Test

@@ -34,6 +34,43 @@ class LaunchAppTest {
         assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.example")))
     }
 
+    /** A colon with nothing after it is the command's name alone, on every command. */
+    @Test
+    fun `launchApp with a colon and no value launches the flow's app`() {
+        val flow = """
+            appId: com.example
+            ---
+            - launchApp: com.other
+            - launchApp:
+        """
+        val device = FakeDevice()
+
+        execute(flow, device)
+
+        assertThat(device.steps).containsExactly(LaunchAppStep(AppId("com.other")), LaunchAppStep(AppId("com.example"))).inOrder()
+    }
+
+    @Test
+    fun `a script sits anywhere in an app id`() {
+        val flow = """
+            appId: com.${'$'}{X}
+            ---
+            - launchApp
+            - launchApp: ${'$'}{X}.app
+            - launchApp:
+                appId: com.${'$'}{X}.two
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, env = mapOf("X" to "example"))
+
+        assertThat(device.steps).containsExactly(
+            LaunchAppStep(AppId("com.example")),
+            LaunchAppStep(AppId("example.app")),
+            LaunchAppStep(AppId("com.example.two")),
+        ).inOrder()
+    }
+
     @Test
     fun `launchApp can name another app`() {
         val flow = """

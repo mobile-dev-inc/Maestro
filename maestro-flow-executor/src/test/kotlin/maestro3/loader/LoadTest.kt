@@ -12,25 +12,15 @@ import maestro.flowexecutor.maestro3.behavior.execute
 import maestro.flowexecutor.maestro3.behavior.inWorkspace
 import maestro.flowexecutor.maestro3.behavior.load
 import maestro.flowexecutor.maestro3.behavior.read
-import maestro.flowexecutor.maestro3.commands.ElementOrPoint
-import maestro.flowexecutor.maestro3.commands.Flow
-import maestro.flowexecutor.maestro3.commands.InputTextCommand
-import maestro.flowexecutor.maestro3.commands.LaunchAppCommand
-import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_UNKNOWN
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.KEY_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_ID_MISSING
-import maestro.flowexecutor.maestro3.commands.ScriptSyntax
-import maestro.flowexecutor.maestro3.commands.TapOnCommand
-import maestro.flowexecutor.maestro3.commands.TextTemplate
-import maestro.flowexecutor.maestro3.commands.TextTemplate.Part
 import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
-import org.junit.jupiter.api.fail
 import java.nio.file.Files
 import java.time.Duration
 
@@ -845,61 +835,6 @@ class LoadTest {
     }
 
     @Test
-    fun `a text field takes a number or a boolean as it is written`() {
-        val flow = """
-            appId: com.example
-            ---
-            - inputText: 007
-            - inputText: 1.50
-            - inputText: true
-            - inputText: 1e3
-            - launchApp: 1.50
-        """
-
-        val commands = loaded(flow).commands
-
-        assertThat(commands.filterIsInstance<InputTextCommand>().map { it.text })
-            .containsExactly(Literal("007"), Literal("1.50"), Literal("true"), Literal("1e3"))
-            .inOrder()
-        assertThat(commands.filterIsInstance<LaunchAppCommand>().map { it.appId }).containsExactly(Literal("1.50"))
-    }
-
-    @Test
-    fun `launchApp with no value is the app the flow tests`() {
-        val flow = """
-            appId: com.example
-            ---
-            - launchApp: com.other
-            - launchApp
-            - launchApp:
-        """
-
-        val apps = loaded(flow).commands.map { (it as LaunchAppCommand).appId }
-
-        assertThat(apps).containsExactly(Literal("com.other"), null, null).inOrder()
-    }
-
-    @Test
-    fun `a script sits anywhere in text that must not be blank`() {
-        val flow = """
-            appId: com.${'$'}{X}
-            ---
-            - launchApp: com.${'$'}{X}
-            - launchApp:
-                appId: com.${'$'}{X}
-        """
-
-        val read = loaded(flow)
-
-        val apps = listOf(read.header.appId) + read.commands.map { (it as LaunchAppCommand).appId }
-        assertThat(apps.map { (it as? TextTemplate)?.parts }).containsExactly(
-            listOf(Part.Text("com."), Part.Code("X")),
-            listOf(Part.Text("com."), Part.Code("X")),
-            listOf(Part.Text("com."), Part.Code("X")),
-        )
-    }
-
-    @Test
     fun `a key written twice in one map is a problem at the second one`() {
         val underACommand = """
             appId: com.example
@@ -933,23 +868,6 @@ class LoadTest {
             assertSays(problem.message, "twice")
             assertThat(problem.line).isEqualTo(line)
         }
-    }
-
-    @Test
-    fun `a quoted true or false is a boolean`() {
-        val flow = """
-            appId: com.example
-            ---
-            - tapOn:
-                text: A
-                optional: "true"
-                stable: "false"
-        """
-
-        val tap = loaded(flow).commands.single() as TapOnCommand
-
-        assertThat(tap.common.optional).isEqualTo(Literal(true))
-        assertThat((tap.target as ElementOrPoint.OnElement).element.stable).isEqualTo(Literal(false))
     }
 
     @Test
@@ -1079,21 +997,6 @@ class LoadTest {
             assertSays(problem.message, says)
             assertWithMessage(written).that(problem.line).isEqualTo(2)
         }
-    }
-
-    @Test
-    fun `a script that is never closed is text`() {
-        val flow = """
-            appId: com.example
-            ---
-            - inputText: "costs ${'$'}{5"
-            - inputText: "${'$'}{A} and ${'$'}{B"
-        """
-
-        val texts = loaded(flow).commands.map { (it as InputTextCommand).text }
-
-        assertThat(texts.first()).isEqualTo(Literal("costs ${'$'}{5"))
-        assertThat((texts.last() as? TextTemplate)?.parts).containsExactly(Part.Code("A"), Part.Text(" and ${'$'}{B")).inOrder()
     }
 
     @Test
@@ -1436,6 +1339,24 @@ class LoadTest {
         }
     }
 
+    /** What each of these gives the device is held where the flow is executed. Here, only that they load. */
+    @Test
+    fun `text and booleans written every way the syntax allows load`() {
+        val flow = listOf(
+            "appId: com.\${X}",
+            "---",
+            "- inputText: 007",
+            "- inputText: true",
+            "- inputText: \"costs \${5\"",
+            "- launchApp",
+            "- launchApp:",
+            "- launchApp: com.\${X}",
+            "- tapOn: {text: A, optional: \"true\", stable: \"false\"}",
+        ).joinToString("\n")
+
+        assertThat(load(flow)).isEmpty()
+    }
+
     @Test
     fun `a list item that is not one command says what a command is`() {
         val items = listOf("- [tapOn, Login]", "- {}", "- tapOn: Login\n  optional: true")
@@ -1636,18 +1557,6 @@ class LoadTest {
             invalid.diagnostics
         }
     }
-
-    /**
-     * The flow as the loader gives it, with no script checked. It fails, with every message, when the flow does
-     * not load.
-     */
-    private fun loaded(flow: String, files: Map<String, String> = emptyMap()): Flow =
-        inWorkspace(files + ("flow.yaml" to flow)) { root ->
-            when (val result = Loader(ScriptSyntax { null }).load(FlowFile(root.resolve("flow.yaml"), root))) {
-                is LoadResult.Loaded -> result.flow.flow
-                is LoadResult.Invalid -> fail("the flow does not load: ${result.diagnostics.map { "${it.line}: ${it.message}" }}")
-            }
-        }
 
     /** Holds [message] to [words], ignoring case and backticks. */
     private fun assertSays(message: String, words: String) {
