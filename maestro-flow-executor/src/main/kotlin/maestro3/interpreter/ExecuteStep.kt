@@ -160,7 +160,7 @@ internal class StepExecutor(
             }
             is RetryCommand -> {
                 val evaluate = { evaluator.retry(command, scope) }
-                reported(command, commandId, parentStepId, evaluate, { it.description }, { false }) { stepId, retry ->
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { stepId, retry ->
                     Ended(retry(command, commandId, retry.maxRetries, scope, stepId))
                 }
             }
