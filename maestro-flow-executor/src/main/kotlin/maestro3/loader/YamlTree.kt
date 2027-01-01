@@ -6,6 +6,8 @@ import maestro.flowexecutor.maestro3.commands.ScriptValue
 import maestro.flowexecutor.maestro3.commands.SourceLocation
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Compose
+import org.snakeyaml.engine.v2.api.lowlevel.Parse
+import org.snakeyaml.engine.v2.events.Event
 import org.snakeyaml.engine.v2.exceptions.Mark
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException
@@ -15,6 +17,8 @@ import org.snakeyaml.engine.v2.nodes.ScalarNode
 import org.snakeyaml.engine.v2.nodes.SequenceNode
 import org.snakeyaml.engine.v2.nodes.Tag
 import java.nio.file.Path
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * A node of a YAML document, with where it is written.
@@ -63,22 +67,98 @@ internal sealed interface YamlParse {
 /**
  * Reads [text] as YAML 1.2. It is the only code that knows the YAML library.
  *
+ * A file is held to two limits before anything walks it, so that text which is cheap to write cannot cost
+ * the memory or the stack of whoever reads it: how deep it nests, and how many values it stands for once every
+ * alias is written out.
+ *
  * @param file the file the text is from, for the position of each node.
  */
 internal fun parseYaml(text: String, file: Path): YamlParse =
     try {
-        val documents = Compose(LoadSettings.builder().build()).composeAllFromString(text).toList()
-        val unreadable = documents.firstNotNullOfOrNull(::unreadable)
-        if (unreadable == null) {
-            YamlParse.Documents(documents.map { positioned(it, file) })
+        val settings = LoadSettings.builder().build()
+        val tooDeep = Parse(settings).parseString(text).firstOrNull(Nesting()::isTooDeepAt)
+        if (tooDeep == null) {
+            composed(Compose(settings).composeAllFromString(text).toList(), file)
         } else {
-            YamlParse.Problem(problem(unreadable.why, unreadable.node.startMark.orElse(null), file))
+            YamlParse.Problem(problem(TOO_DEEP, tooDeep.startMark.orElse(null), file))
         }
     } catch (malformed: YamlEngineException) {
         val marked = malformed as? MarkedYamlEngineException
         val why = marked?.problem ?: malformed.message
         YamlParse.Problem(problem("the YAML does not parse: $why", marked?.problemMark?.orElse(null), file))
     }
+
+private fun composed(documents: List<Node>, file: Path): YamlParse {
+    val sizes = documents.map(::sizeOf)
+    val unreadable = documents.firstNotNullOfOrNull(::unreadable)
+    val first = documents.firstOrNull()?.startMark?.orElse(null)
+    return when {
+        sizes.any { it.depth > MOST_NESTING } -> YamlParse.Problem(problem(TOO_DEEP, first, file))
+        sizes.sumOf { it.values } > MOST_VALUES -> YamlParse.Problem(problem(TOO_LARGE, first, file))
+        unreadable != null -> YamlParse.Problem(problem(unreadable.why, unreadable.node.startMark.orElse(null), file))
+        else -> YamlParse.Documents(documents.map { positioned(it, file) })
+    }
+}
+
+/** How deep the lists and maps of a file are open, counted as the file is read and before anything is built. */
+private class Nesting {
+    private var open = 0
+
+    /** Whether [event] opens a list or a map deeper than a flow can go. */
+    fun isTooDeepAt(event: Event): Boolean {
+        when (event.eventId) {
+            Event.ID.SequenceStart, Event.ID.MappingStart -> open++
+            Event.ID.SequenceEnd, Event.ID.MappingEnd -> open--
+            else -> Unit
+        }
+        return open > MOST_NESTING
+    }
+}
+
+/**
+ * How much a node stands for once every alias in it is written out.
+ *
+ * @property values how many values, lists and maps, counted up to one past the limit.
+ * @property depth how deep it nests.
+ */
+private class Size(val values: Long, val depth: Int)
+
+/**
+ * The size of [root] with its aliases written out, found without writing them out: a node that is used many
+ * times is measured once. It is a loop and not a function that calls itself, because aliases can make a tree
+ * deeper than the text is. An anchor inside itself counts as nothing here. It is reported as its own problem.
+ */
+private fun sizeOf(root: Node): Size {
+    val sizes = IdentityHashMap<Node, Size>()
+    val open = Collections.newSetFromMap(IdentityHashMap<Node, Boolean>())
+    val toMeasure = ArrayDeque(listOf(root))
+    while (toMeasure.isNotEmpty()) {
+        val node = toMeasure.last()
+        val inside = inside(node)
+        val notMeasured = inside.filter { it !in sizes && it !in open }
+        when {
+            node in sizes -> toMeasure.removeLast()
+            notMeasured.isEmpty() -> {
+                val measured = inside.mapNotNull { sizes[it] }
+                val values = (1 + measured.sumOf { it.values }).coerceAtMost(MOST_VALUES + 1)
+                sizes[node] = Size(values, 1 + (measured.maxOfOrNull { it.depth } ?: 0))
+                open.remove(node)
+                toMeasure.removeLast()
+            }
+            else -> {
+                open.add(node)
+                toMeasure.addAll(notMeasured)
+            }
+        }
+    }
+    return sizes.getValue(root)
+}
+
+private fun inside(node: Node): List<Node> = when (node) {
+    is MappingNode -> node.value.flatMap { listOf(it.keyNode, it.valueNode) }
+    is SequenceNode -> node.value
+    else -> emptyList()
+}
 
 /** A node a flow cannot be read from, and why. */
 private class Unreadable(val node: Node, val why: String)
@@ -153,3 +233,13 @@ private fun Mark?.line(): Int = if (this == null) 1 else line + 1
 
 /** The column of [this], counted from 1, or null for a position the library did not give. */
 private fun Mark?.column(): Int? = this?.let { it.column + 1 }
+
+/** How many lists and maps deep a flow file may go: about 25 commands inside each other. */
+private const val MOST_NESTING = 100
+
+/** How many values, lists and maps a flow file may stand for once every alias is written out. */
+private const val MOST_VALUES = 200_000L
+
+private const val TOO_DEEP = "the YAML is nested too deep: a flow file goes at most $MOST_NESTING lists and maps deep"
+private const val TOO_LARGE =
+    "the YAML is too large: with every alias written out it stands for more than $MOST_VALUES values"
