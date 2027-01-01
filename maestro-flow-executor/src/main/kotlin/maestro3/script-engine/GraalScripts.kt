@@ -44,7 +44,12 @@ internal class GraalScripts(
     private val http = lazy { ScriptHttp(proxy) }
     private val started = lazy { start() }
 
-    override fun syntaxError(source: String): String? = null
+    override fun syntaxError(source: String): String? = try {
+        started.value.context.parse(JS, source)
+        null
+    } catch (thrown: PolyglotException) {
+        thrown.message ?: "the script does not parse"
+    }
 
     override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = call(source, scope)
 
