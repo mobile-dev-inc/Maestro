@@ -68,6 +68,10 @@ internal class StepExecutor(
     /** Whether the caller has cancelled the execution. */
     private val cancelled: Boolean get() = executionJob.isCancelled
 
+    /** The first step that ended as a crash of the app, when one did. A crash fails every step around it, so it fails the flow. */
+    var crashed: AppCrashed? = null
+        private set
+
     /**
      * A flow file, the top-level one and every one a `runFlow` names: its `onFlowStart`, its commands, which are
      * skipped when `onFlowStart` failed, and then its `onFlowComplete`, whatever came before.
@@ -360,6 +364,7 @@ internal class StepExecutor(
             }
         }
         events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console + ended.console)
+        crashed = crashed ?: ((ended.outcome as? StepOutcome.Failed)?.failure as? AppCrashed)
         return ended.outcome
     }
 
