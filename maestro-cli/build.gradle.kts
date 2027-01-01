@@ -224,6 +224,8 @@ dependencies {
 
 tasks.named<Test>("test") {
     useJUnitPlatform()
+    // Tests run commands from their arguments to their exit code, and must not send analytics while they do.
+    environment("MAESTRO_CLI_NO_ANALYTICS", "1")
 }
 
 val mcpViewerDir = layout.projectDirectory.dir("mcp-viewer")

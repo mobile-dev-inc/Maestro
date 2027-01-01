@@ -1,8 +1,6 @@
 package maestro.cli.runner.resultview
 
-import maestro.cli.runner.CommandState
 import maestro.orchestra.debug.CommandStatus
-import maestro.orchestra.CompositeCommand
 import maestro.utils.Insight
 import maestro.utils.chunkStringByWordCount
 
@@ -56,21 +54,18 @@ class PlainTextResultView: ResultView {
         }
     }
 
-    private fun renderCommandsPlainText(commands: List<CommandState>, indent: Int = 0, prefix: String = "") {
+    private fun renderCommandsPlainText(commands: List<CommandRow>, indent: Int = 0, prefix: String = "") {
         for ((index, command) in commands.withIndex()) {
             renderCommandPlainText(command, indent, "$prefix:$index")
         }
     }
 
-    private fun renderCommandPlainText(command: CommandState, indent: Int, key: String) {
-        val c = command.command.asCommand()
-        if (c?.visible() == false) return
-
-        val desc = c?.description() ?: "Unknown command"
+    private fun renderCommandPlainText(command: CommandRow, indent: Int, key: String) {
+        val desc = command.description
         val pad = "  ".repeat(indent)
 
-        when (c) {
-            is CompositeCommand -> {
+        when {
+            command.subCommands != null -> {
                 // Print start line once when command begins
                 if (command.status != CommandStatus.PENDING) {
                     printOnce("$key:start") { println("$pad$desc...") }
@@ -83,9 +78,7 @@ class PlainTextResultView: ResultView {
                 }
 
                 // The actual sub-commands of the composite
-                command.subCommands?.let { cmds ->
-                    renderCommandsPlainText(cmds, indent + 1, "$key:sub")
-                }
+                renderCommandsPlainText(command.subCommands, indent + 1, "$key:sub")
 
                 // onFlowComplete hooks
                 command.subOnCompleteCommands?.let { cmds ->

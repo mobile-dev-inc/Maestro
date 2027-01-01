@@ -200,7 +200,7 @@ class AndroidDeviceConnection private constructor(
     /**
      * True once this connection is finished — explicitly [close]d, or any transport death recorded by
      * [markDead] (a gRPC-plane DeviceServerDied/Unreachable or a dadb-plane Unreachable). The sole
-     * consumer (TestRunner) uses it to decide whether a caught exception is a real flow error or just a
+     * consumer (the CLI, when it shows a run) uses it to decide whether a caught exception is a real flow error or just a
      * consequence of the connection dying. The gRPC channel only ever shuts down inside [close] — which
      * already sets DEAD — so [state] is the single source of truth.
      */
