@@ -151,8 +151,9 @@ private const val OUTCOME_WIDTH = 9
 
 /**
  * A listener that writes one line to [out] for each finished step: how it ended, then its description, indented
- * by its depth. A step whose failure has a detail gets the detail on the lines after its own, one level deeper
- * than the step.
+ * by its depth. A step that warned gets its failure's detail on the lines after its own, one level deeper than
+ * the step, since that failure is not the result's and nothing else prints it. A step that failed gets no detail
+ * here: the result prints it, once.
  */
 internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {
     private val open = mutableMapOf<Int, Pair<Int, String>>()
@@ -164,27 +165,41 @@ internal fun stepLines(out: Appendable): FlowListener = object : FlowListener {
 
     override suspend fun onStepFinished(event: StepFinished) {
         val (depth, description) = open.remove(event.stepId) ?: return
-        val (word, why, failure) = when (val outcome = event.outcome) {
+        val (word, why, warning) = when (val outcome = event.outcome) {
             StepOutcome.Passed -> Triple("passed", null, null)
             is StepOutcome.Skipped -> Triple("skipped", outcome.reason, null)
             is StepOutcome.Warned -> Triple("warned", "${outcome.failure.code}: ${outcome.failure.message}", outcome.failure)
-            is StepOutcome.Failed -> Triple("failed", "${outcome.failure.code}: ${outcome.failure.message}", outcome.failure)
+            is StepOutcome.Failed -> Triple("failed", "${outcome.failure.code}: ${outcome.failure.message}", null)
         }
         out.appendLine(word.padEnd(OUTCOME_WIDTH) + "  ".repeat(depth) + description + (why?.let { ": $it" } ?: ""))
         val under = " ".repeat(OUTCOME_WIDTH) + "  ".repeat(depth + 1)
-        failure?.let(::detailLines)?.forEach { out.appendLine(under + it) }
+        warning?.let(::detailLines)?.forEach { out.appendLine(under + it) }
     }
 }
 
 /**
  * What is printed when an execution ends: the verdict, the failure's code and message, the failure's detail when
- * it has one, and where the output is.
+ * it has one, and where the output is. It is the one place the detail of the result's failure is printed.
  */
 internal fun resultLines(result: FlowExecutionResult, outputDir: Path): List<String> =
     listOf(result.verdict.name) +
         result.failure?.let { listOf("${it.code}: ${it.message}") + detailLines(it).map { line -> "  $line" } }.orEmpty() +
         "Output: $outputDir"
 
-/** The lines of a failure's detail, without the blank ones. A failure with no detail, or a blank one, has none. */
-private fun detailLines(failure: Failure): List<String> =
-    failure.detail?.lines()?.filter { it.isNotBlank() }?.map { it.trimEnd() }.orEmpty()
+/** How many lines of a failure's detail are printed. An app crash has its whole crash report as its detail. */
+private const val DETAIL_LINES = 40
+
+/**
+ * The lines of a failure's detail, without the blank ones. A failure with no detail, or a blank one, has none.
+ * A detail of more than [DETAIL_LINES] lines has that many, then a line that says how many were left out. That
+ * line names no file: the executor writes a failure's detail to no file of the output directory.
+ */
+private fun detailLines(failure: Failure): List<String> {
+    val lines = failure.detail?.lines()?.filter { it.isNotBlank() }?.map { it.trimEnd() }.orEmpty()
+    val leftOut = lines.size - DETAIL_LINES
+    return when {
+        leftOut <= 0 -> lines
+        leftOut == 1 -> lines.take(DETAIL_LINES) + "(1 more line of detail is not shown)"
+        else -> lines.take(DETAIL_LINES) + "($leftOut more lines of detail are not shown)"
+    }
+}
