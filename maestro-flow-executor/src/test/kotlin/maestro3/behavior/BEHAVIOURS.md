@@ -63,11 +63,14 @@ The spike builds the commands and keys the design's "The spike" table names. Any
 relations such as `below` and `childOf`, its `index`, `enabled` and `selected`, and so on) has no
 case of its own here: it is covered by the two "not built yet" load cases until it is built.
 
-Two env orders, both on purpose. At the top level, the env given from outside wins over the
-flow's own `env` (`external env wins over the flow's env`). In a subflow it is the other way
-round: the file's own `env` is applied on top of the `env` its `runFlow` passes (`a subflow's own
-env is applied on top of runFlow's env`). The first is the design's rule for the starting scope.
-The second is a spike call that follows what 2.x's code does.
+One env order, at the top level and in a subflow: the env given from outside wins over the
+file's own `env` (`external env wins over the flow's env`, `external env wins over a subflow's own
+env, as it does at the top level`). A subflow's variables are, each winning over the one before:
+what the `runFlow` step could read, the `env` its `runFlow` passes, the file's own `env` (`a
+subflow's own env is applied on top of runFlow's env`), and the env given from outside. The first
+is the design's rule for the starting scope. The rest is a spike call: the file's own `env` over
+the `runFlow`'s follows what 2.x's code does, and external env on top is the top level's rule
+applied to every flow file.
 
 | Rule | Where it comes from | Test class | Case |
 |---|---|---|---|
@@ -319,12 +322,14 @@ The second is a spike call that follows what 2.x's code does.
 | An `appId` written as several scripts whose results are blank together is `FlowInvalid` too, though no one script gave the blank text | Spike call: a blank app id is `FlowInvalid` however it was put together. It has the code `value_invalid` | LaunchAppTest | `an app id that scripts put together and that comes out blank is the flow's mistake too` |
 | A `launchApp` whose app is written as several scripts and comes out blank fails the step, saying `appId` and that it is blank, and launches nothing | Spike call: a blank app id is `FlowInvalid` however it was put together. It has the code `value_invalid` | LaunchAppTest | `launchApp refuses an app that scripts put together and that comes out blank` |
 | A launch that fails is an `ExpectationFailed`, which `optional` absorbs | 2.x, decided on purpose: a launch that fails, such as a wrong app id, is the flow's failure and not infrastructure | LaunchAppTest | `a failed launch is an expectation failure that optional absorbs` |
-| External env wins over the flow's `env`. In a subflow the order is the other way round, on purpose (see the note above the table) | Design, Scope and scripts | EnvTest | `external env wins over the flow's env` |
+| External env wins over the flow's `env` | Design, Scope and scripts | EnvTest | `external env wins over the flow's env` |
 | The flow's `env` is used when nothing external sets the key | Design, Scope and scripts | EnvTest | `the flow's env is used when nothing external sets it` |
 | A value in the flow's `env` is evaluated, and can read external env | 2.x, decided on purpose: a flow's `env` values are evaluated against the env given from outside | EnvTest | `the flow's env can read external env` |
 | The values of the flow's `env` are evaluated in the order written, and each can read the ones before it | Spike call: a header value can read the header values written before it. 2.x evaluates them all against the env given from outside only | EnvTest | `a value in the flow's env can read one written before it` |
 | A value of the flow's `env` reads a variable as the flow's scripts will: where external env sets a name the header also sets, the value reads the external one | Spike call: the header is evaluated against the env the flow will start with so far, in which external env wins | EnvTest | `a value in the flow's env reads external env over one written before it` |
 | A value of the flow's `env` that cannot be evaluated ends the flow with that failure before any step. `FlowStarted` does not fire; `FlowFinished` does | Spike call: a header value that cannot be evaluated is treated like an app id that cannot, and like a flow that does not load | EnvTest | `a value in the flow's env that cannot be evaluated ends the flow before it starts` |
+| External env wins over a subflow's own header `env`, as it does over the top-level flow's, and over the `env` its `runFlow` passes: a subflow's variables are what it was given, the `runFlow`'s `env`, the file's own `env`, and external env on top | Spike call: the design gives the order for the starting scope only; in a subflow external env is applied on top of the file's own `env` as at the top level | EnvTest | `external env wins over a subflow's own env, as it does at the top level` |
+| A value of a subflow's `env` reads a variable as the subflow's scripts will: where external env sets a name the header also sets, the value reads the external one | Spike call: a subflow's header is evaluated as the top-level flow's is | EnvTest | `a value in a subflow's env reads external env over one written before it` |
 | `MAESTRO_FILENAME` is the flow file's name without its extension | 2.x, decided on purpose: `MAESTRO_FILENAME` is set for every flow | EnvTest | `MAESTRO_FILENAME is set` |
 | The executor reads nothing from the process: what is not passed in is not set | Design, Behaviour dropped or changed from 2.x | EnvTest | `the executor adds nothing else from the process` |
 | `runFlow` of a file gets a step, and the file's commands are steps under it, with ids through `subflow` | Contract, Command ids and step ids. Spike call: the description of a `runFlow` of a file, `runFlow <file>`, with the path as the flow writes it. The design leaves how a description is rendered to the builder | RunFlowTest | `runFlow of a file executes its commands under the runFlow step` |
@@ -346,7 +351,7 @@ The second is a spike call that follows what 2.x's code does.
 | `runFlow` with `env` makes a child scope, which is gone when it returns | Design, Scope and scripts | RunFlowTest | `runFlow env is visible inside and gone after` |
 | The values of a `runFlow`'s `env` are evaluated in the order written, and each can read the ones before it | Spike call: as for the header's `env`. 2.x evaluates each against the variables outside the `runFlow` only | RunFlowTest | `a value in runFlow's env can read one written before it` |
 | `env` on a flow or on an inline `runFlow` is not a command: it adds no step, and the command ids after it are the same as without it | Contract, Command ids and step ids | RunFlowTest | `env adds no step and shifts no command id` |
-| In a subflow, the file's own header `env` is applied on top of `runFlow`'s `env`, and can read it. This is the other way round from the top level, on purpose (see the note above the table) | Spike call: follows 2.x as read from its code, not run to confirm. The design leaves the order to the builder | RunFlowTest | `a subflow's own env is applied on top of runFlow's env` |
+| In a subflow, the file's own header `env` is applied on top of `runFlow`'s `env`, and can read it (see the note above the table for the whole order) | Spike call: follows 2.x as read from its code, not run to confirm. The design leaves the order to the builder | RunFlowTest | `a subflow's own env is applied on top of runFlow's env` |
 | A value of a subflow's own `env` that cannot be evaluated fails the `runFlow` step with that failure. Nothing of the subflow executes, its hooks included, and the commands after the `runFlow` do not execute | Spike call: as at the top level, where a header value that cannot be evaluated ends the flow before any step | RunFlowTest | `a value in a subflow's env that cannot be evaluated fails the runFlow step and nothing of the subflow executes` |
 | A `runFlow` step whose child failed is `Failed` with the child's failure, and the commands after it do not execute | Contract, Outcomes, failures and verdicts | RunFlowTest | `a failed step in a subflow fails the runFlow step with the child's failure` |
 | A subflow used twice gives two sets of command ids, one under each `runFlow` | Contract, Command ids and step ids | RunFlowTest | `a subflow used twice gives two sets of command ids` |

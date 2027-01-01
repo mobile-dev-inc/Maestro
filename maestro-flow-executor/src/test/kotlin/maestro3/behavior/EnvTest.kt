@@ -148,4 +148,49 @@ class EnvTest {
         assertThat(execution.events.filterIsInstance<FlowFinished>()).hasSize(1)
         assertThat(device.steps).isEmpty()
     }
+
+    /** The name is set in all three places a subflow's variables come from: the `runFlow`'s `env`, the file's own, and outside. */
+    @Test
+    fun `external env wins over a subflow's own env, as it does at the top level`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                file: sub.yaml
+                env:
+                  WHO: passed
+        """
+        val sub = """
+            env:
+              WHO: sub
+            ---
+            - inputText: ${'$'}{WHO}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, files = mapOf("sub.yaml" to sub), env = mapOf("WHO" to "ext"))
+
+        assertThat(device.steps).containsExactly(InputTextStep("ext"))
+    }
+
+    @Test
+    fun `a value in a subflow's env reads external env over one written before it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: sub.yaml
+        """
+        val sub = """
+            env:
+              WHO: sub
+              GREETING: "hi ${'$'}{WHO}"
+            ---
+            - inputText: ${'$'}{GREETING}
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, files = mapOf("sub.yaml" to sub), env = mapOf("WHO" to "ext"))
+
+        assertThat(device.steps).containsExactly(InputTextStep("hi ext"))
+    }
 }
