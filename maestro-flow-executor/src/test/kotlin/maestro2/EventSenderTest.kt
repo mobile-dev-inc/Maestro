@@ -15,7 +15,10 @@ import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
-/** That no event is dropped: not when the calling thread is interrupted, and not when a listener throws anything at all. */
+/**
+ * Which thread the listeners are called on, and that no event is dropped: not when that thread is interrupted,
+ * and not when a listener throws anything at all.
+ */
 class EventSenderTest {
 
     /** Suspends before it records, as a listener that writes to a file or a socket would. */
@@ -58,48 +61,49 @@ class EventSenderTest {
         assertThat(stillInterrupted).isTrue()
     }
 
+    /**
+     * The listeners are called on the thread that sends, so an interrupt of it while a listener is suspended
+     * ends that one call. The event still reaches the listeners after it, and so does every later event.
+     */
     @Test
-    fun `an interrupt of the waiting thread during a listener call drops neither that event nor a later one`() {
-        lateinit var waiting: Thread
-        val interrupter = object : FlowListener {
+    fun `an interrupt during a listener call cuts only that call short, and the thread is still interrupted afterwards`() {
+        var reachedTheEndOfTheCall = false
+        val interrupted = object : FlowListener {
             override suspend fun onFlowStarted(event: FlowStarted) {
-                waiting.interrupt()
-                // Long enough for the waiting thread to see the interrupt while this call is still going on.
-                delay(INTERRUPT_LANDS_MS)
+                Thread.currentThread().interrupt()
+                delay(LONGER_THAN_THE_TEST_MS)
+                reachedTheEndOfTheCall = true
             }
         }
         val recorder = Recorder()
-        val sender = EventSender(listOf(interrupter, recorder))
+        val sender = EventSender(listOf(interrupted, recorder))
 
         val stillInterrupted = onOwnThread {
-            waiting = Thread.currentThread()
             events.forEach { sender.sendBlocking(it) }
             Thread.currentThread().isInterrupted
         }
 
+        assertThat(reachedTheEndOfTheCall).isFalse()
         assertThat(recorder.events).containsExactlyElementsIn(events).inOrder()
         assertThat(stillInterrupted).isTrue()
     }
 
     @Test
-    fun `a listener that interrupts the thread it is called on ends only its own call`() {
-        val interrupter = object : FlowListener {
-            override suspend fun onFlowStarted(event: FlowStarted) = Thread.currentThread().interrupt()
-            override suspend fun onStepStarted(event: StepStarted) {
-                Thread.currentThread().interrupt()
-                yield()
+    fun `the listeners are called on the thread that sends`() {
+        val calledOn = CopyOnWriteArrayList<Thread>()
+        val listener = object : FlowListener {
+            override suspend fun onFlowStarted(event: FlowStarted) {
+                calledOn += Thread.currentThread()
             }
         }
-        val recorder = Recorder()
-        val sender = EventSender(listOf(interrupter, recorder))
+        val sender = EventSender(listOf(listener))
 
-        val callerInterrupted = onOwnThread {
-            events.forEach { sender.sendBlocking(it) }
-            Thread.currentThread().isInterrupted
+        val sentFrom = onOwnThread {
+            sender.sendBlocking(flowStarted)
+            Thread.currentThread()
         }
 
-        assertThat(recorder.events).containsExactlyElementsIn(events).inOrder()
-        assertThat(callerInterrupted).isFalse()
+        assertThat(calledOn).containsExactly(sentFrom)
     }
 
     @Test
@@ -130,6 +134,6 @@ class EventSenderTest {
     }
 
     private companion object {
-        const val INTERRUPT_LANDS_MS = 200L
+        const val LONGER_THAN_THE_TEST_MS = 60_000L
     }
 }
