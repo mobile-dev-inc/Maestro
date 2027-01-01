@@ -1201,6 +1201,24 @@ class LoadTest {
         assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
     }
 
+    /**
+     * Maps cost more to walk than lists, and the library's limit on aliases is for one document, so a file of
+     * many documents multiplies what one can stand for. A flow file has one document or two, so this one is
+     * refused before any of them is walked.
+     */
+    @Test
+    fun `a file of many documents of maps and aliases is one problem, and not a hang`() {
+        val levels = (1..24).joinToString("\n") { "  A$it: &a$it {l: *a${it - 1}, r: *a${it - 1}}" }
+        val flow = (1..MANY_DOCUMENTS).joinToString("\n---\n") { "env:\n  A0: &a0 {k: x}\n$levels" }
+        val small = "appId: com.example\nenv:\n  A: &a x\n  B: *a\n---\n- tapOn: Login"
+
+        assertThat(load(small)).isEmpty()
+        val problem = assertTimeoutPreemptively(NOT_A_HANG) { theOnly(load(flow)) }
+
+        assertThat(problem.file.fileName.toString()).isEqualTo("flow.yaml")
+        assertThat(problem.line).isEqualTo(1)
+    }
+
     @Test
     fun `a file nested too deep is one problem, and not a stack overflow`() {
         fun repeats(deep: Int): String = if (deep == 0) "{tapOn: A}" else "{repeat: {times: 1, commands: [${repeats(deep - 1)}]}}"
@@ -1608,6 +1626,11 @@ class LoadTest {
     }
 
     private companion object {
+        /** Far longer than refusing the file takes, and far shorter than walking what its aliases stand for. */
+        val NOT_A_HANG: Duration = Duration.ofSeconds(20)
+
+        const val MANY_DOCUMENTS = 40
+
         /** Bytes that are not UTF-8, so a file of them is there and cannot be read as text. */
         val NOT_TEXT = byteArrayOf(0xC3.toByte(), 0x28, 0xFF.toByte(), 0xFE.toByte())
     }
