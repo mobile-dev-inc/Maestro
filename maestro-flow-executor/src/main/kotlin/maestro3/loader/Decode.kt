@@ -41,7 +41,7 @@ internal fun decode(
     needsAppId: Boolean,
 ): Decoded =
     when (val parsed = parseYaml(text, file)) {
-        is YamlParse.Problem -> Decoded(null, listOf(parsed.problem))
+        is YamlParse.Unreadable -> Decoded(null, listOf(parsed.diagnostic))
         is YamlParse.Documents -> Decoding(file, scriptSyntax, mentioningFile).flow(parsed.documents, needsAppId)
     }
 

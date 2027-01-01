@@ -61,7 +61,7 @@ internal sealed interface YamlParse {
     class Documents(val documents: List<Positioned>) : YamlParse
 
     /** The file is not YAML a flow can be read from. */
-    class Problem(val problem: Diagnostic) : YamlParse
+    class Unreadable(val diagnostic: Diagnostic) : YamlParse
 }
 
 /**
@@ -80,12 +80,12 @@ internal fun parseYaml(text: String, file: Path): YamlParse =
         if (tooDeep == null) {
             composed(Compose(settings).composeAllFromString(text).toList(), file)
         } else {
-            YamlParse.Problem(problem(TOO_DEEP, tooDeep.startMark.orElse(null), file))
+            YamlParse.Unreadable(diagnostic(TOO_DEEP, tooDeep.startMark.orElse(null), file))
         }
     } catch (malformed: YamlEngineException) {
         val marked = malformed as? MarkedYamlEngineException
         val why = marked?.problem ?: malformed.message
-        YamlParse.Problem(problem("the YAML does not parse: $why", marked?.problemMark?.orElse(null), file))
+        YamlParse.Unreadable(diagnostic("the YAML does not parse: $why", marked?.problemMark?.orElse(null), file))
     }
 
 private fun composed(documents: List<Node>, file: Path): YamlParse {
@@ -93,9 +93,9 @@ private fun composed(documents: List<Node>, file: Path): YamlParse {
     val unreadable = documents.firstNotNullOfOrNull(::unreadable)
     val first = documents.firstOrNull()?.startMark?.orElse(null)
     return when {
-        sizes.any { it.depth > MOST_NESTING } -> YamlParse.Problem(problem(TOO_DEEP, first, file))
-        sizes.sumOf { it.values } > MOST_VALUES -> YamlParse.Problem(problem(TOO_LARGE, first, file))
-        unreadable != null -> YamlParse.Problem(problem(unreadable.why, unreadable.node.startMark.orElse(null), file))
+        sizes.any { it.depth > MOST_NESTING } -> YamlParse.Unreadable(diagnostic(TOO_DEEP, first, file))
+        sizes.sumOf { it.values } > MOST_VALUES -> YamlParse.Unreadable(diagnostic(TOO_LARGE, first, file))
+        unreadable != null -> YamlParse.Unreadable(diagnostic(unreadable.why, unreadable.node.startMark.orElse(null), file))
         else -> YamlParse.Documents(documents.map { positioned(it, file) })
     }
 }
@@ -257,7 +257,7 @@ private fun endLine(node: Node): Int {
 
 private fun location(mark: Mark?, file: Path): SourceLocation = SourceLocation(file, mark.line(), mark.column())
 
-private fun problem(message: String, mark: Mark?, file: Path): Diagnostic =
+private fun diagnostic(message: String, mark: Mark?, file: Path): Diagnostic =
     Diagnostic(FailureCodes.FLOW_INVALID, message, file, mark.line(), mark.column())
 
 /** The line of [this], counted from 1. A position the library did not give is the first line. */

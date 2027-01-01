@@ -36,12 +36,12 @@ internal class Reached(val path: Path, val shown: String)
  * @param decodeFile decodes the text of the flow file at a real path.
  */
 internal class Linking(private val files: WorkspaceFiles, private val decodeFile: (text: String, file: Path) -> Decoded) {
-    private val problems = mutableListOf<Diagnostic>()
+    private val reported = mutableListOf<Diagnostic>()
     private val linked = LinkedHashMap<Path, Flow>()
     private val unusable = HashSet<Path>()
 
     /** Every problem found so far, those inside the flow files reached included. */
-    val diagnostics: List<Diagnostic> get() = problems.toList()
+    val diagnostics: List<Diagnostic> get() = reported.toList()
 
     /** Every flow file reached so far that has no problem, by its real path. */
     val subflows: Map<Path, Flow> get() = linked.toMap()
@@ -89,8 +89,8 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         val path = found.realPath
         val cycle = within.chain.dropWhile { it.path != path }
         if (cycle.isNotEmpty()) {
-            val files = (cycle.map { it.shown } + named.written).joinToString(", which runs ") { "`$it`" }
-            problem(command, "this `runFlow` makes a cycle: $files")
+            val files = (cycle.map { it.shown } + named.written).joinToString(", which executes ") { "`$it`" }
+            diagnostic(command, "this `runFlow` makes a cycle: $files")
             return null
         }
         if (path !in linked && path !in unusable) read(found, command, named, within)
@@ -103,13 +103,13 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
     /** Reads, decodes and links the flow file at [found], and keeps it when it has no problem. */
     private fun read(found: Resolved.Inside, command: RunFlowCommand, named: SubflowRef, within: Within) {
         val path = found.realPath
-        val before = problems.size
+        val before = reported.size
         val text = files.read(found)
-        if (text == null) problem(command, "`${named.written}` cannot be read")
+        if (text == null) diagnostic(command, "`${named.written}` cannot be read")
         val decoded = text?.let { decodeFile(it, path) }
-        problems += decoded?.diagnostics.orEmpty()
+        reported += decoded?.diagnostics.orEmpty()
         val flow = decoded?.flow?.let { flow(it, within.chain + Reached(path, named.written)) }
-        if (flow != null && problems.size == before) linked[path] = flow else unusable.add(path)
+        if (flow != null && reported.size == before) linked[path] = flow else unusable.add(path)
     }
 
     /** The script file [command] names, read, or null when it has a problem. */
@@ -118,7 +118,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         val found = found(command, named.written, within) ?: return null
         val text = files.read(found)
         if (text == null) {
-            problem(command, "`${named.written}` cannot be read")
+            diagnostic(command, "`${named.written}` cannot be read")
             return null
         }
         within.dependsOn.add(found.realPath)
@@ -130,17 +130,17 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         when (val found = files.resolve(from = within.chain.last().path, reference = written)) {
             is Resolved.Inside -> found
             Resolved.Outside -> {
-                problem(command, "`${command.name}` names `$written`, which is outside the workspace root")
+                diagnostic(command, "`${command.name}` names `$written`, which is outside the workspace root")
                 null
             }
             Resolved.Missing -> {
-                problem(command, "`${command.name}` names `$written`, and there is no file there")
+                diagnostic(command, "`${command.name}` names `$written`, and there is no file there")
                 null
             }
         }
 
-    private fun problem(command: FlowCommand, message: String) {
-        problems += Diagnostic(FailureCodes.FLOW_INVALID, message, command.at.file, command.at.startLine, null)
+    private fun diagnostic(command: FlowCommand, message: String) {
+        reported += Diagnostic(FailureCodes.FLOW_INVALID, message, command.at.file, command.at.startLine, null)
     }
 
     /**

@@ -165,12 +165,12 @@ internal class NamedType<E : Enum<E>>(val names: List<E>) : ValueType<E>("one of
  * @param type what the key takes.
  * @param script the text between the braces, or null for a literal.
  * @param gave what was given.
- * @param refused what [type] said of it, or null to leave the reason out.
+ * @param refused what [type] said of it.
  */
-internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue, refused: Parsed.Bad? = null): String {
+internal fun valueInvalidMessage(key: String, type: ValueType<*>, script: String?, gave: ScriptValue, refused: Parsed.Bad): String {
     val takes = "`$key` takes ${type.takes}"
     val given = if (script == null) takes else "$takes, and \${$script} gave ${kind(gave)}"
-    return if (refused == null) given else "$given: ${refused.message}"
+    return "$given: ${refused.message}"
 }
 
 /** The kind of [value], in words. A script that gave `undefined` or `null` gave nothing. */

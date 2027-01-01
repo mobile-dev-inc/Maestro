@@ -155,7 +155,7 @@ class ConversionTableTest {
 
     @Test
     fun `the message for a bad value names the key, what it takes and the script that gave nothing`() {
-        val message = valueInvalidMessage("timeout", MillisType, "SECONDS", Undefined).replace("`", "").lowercase()
+        val message = valueInvalidMessage("timeout", MillisType, "SECONDS", Undefined, MillisType.from(Undefined) as Parsed.Bad).replace("`", "").lowercase()
 
         // The three parts the rule names, and no more: no document gives the sentence.
         assertThat(message).contains("timeout")
@@ -200,7 +200,7 @@ class ConversionTableTest {
         )
 
         gave.forEach { (value, says) ->
-            assertSays(valueInvalidMessage("point", PointType, "VALUE", value), says)
+            assertSays(valueInvalidMessage("point", PointType, "VALUE", value, PointType.from(value) as Parsed.Bad), says)
         }
     }
 
