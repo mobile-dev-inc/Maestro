@@ -161,3 +161,22 @@ class RecordingDevice : Device {
         )
     }
 }
+
+/**
+ * A device whose platform has built none of the members device-core lets one leave out. Each of those is
+ * device-core's own default here, which throws `NotImplementedError`: a screenshot, the elements and the crash
+ * check among them. Only the members device-core gives no default are written, and they do nothing.
+ */
+class UnbuiltDevice : Device {
+    override val screen: Screen = object : Screen {
+        override val keyboard: Keyboard = object : Keyboard {}
+
+        override suspend fun swipe(direction: FingerDirection): ActionEvidence = RecordingDevice.acted("screen")
+    }
+
+    override suspend fun launchApp(appId: AppId, options: LaunchOptions.() -> Unit) = Unit
+
+    override suspend fun openLink(url: String) = Unit
+
+    override suspend fun stopApp(appId: AppId) = Unit
+}

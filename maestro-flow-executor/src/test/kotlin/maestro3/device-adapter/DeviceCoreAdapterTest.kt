@@ -135,6 +135,15 @@ class DeviceCoreAdapterTest {
         assertThat(withoutHierarchy.hierarchyJson).isNull()
     }
 
+    /** What device-core throws for a member a platform has not built is an `Error`, and not an `Exception`. */
+    @Test
+    fun `a capture of the screen on a device that has not built it leaves both parts out and does not throw`() {
+        val capture = runBlocking { DeviceCoreAdapter(UnbuiltDevice(), platform = null).captureScreen() }
+
+        assertThat(capture.screenshotPng).isNull()
+        assertThat(capture.hierarchyJson).isNull()
+    }
+
     /** "Never throws" is about what could not be captured. A cancel is not that, and swallowing one would hide it. */
     @Test
     fun `a cancel while the screen is captured is rethrown`() {
@@ -186,6 +195,13 @@ class DeviceCoreAdapterTest {
         device.crashAnswers = { throw IllegalStateException("no report") }
 
         val crash = runBlocking { adapter.crash(AppId("com.example")) }
+
+        assertThat(crash).isNull()
+    }
+
+    @Test
+    fun `a crash check on a device that has not built it gives null`() {
+        val crash = runBlocking { DeviceCoreAdapter(UnbuiltDevice(), platform = null).crash(AppId("com.example")) }
 
         assertThat(crash).isNull()
     }
