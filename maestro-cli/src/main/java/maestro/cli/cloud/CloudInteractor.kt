@@ -11,10 +11,8 @@ import maestro.cli.api.UploadPriority
 import maestro.cli.api.UploadStatus
 import maestro.cli.auth.Auth
 import maestro.device.Platform
-import maestro.cli.insights.AnalysisDebugFiles
 import maestro.cli.model.FlowStatus
 import maestro.cli.model.TestExecutionSummary
-import maestro.cli.report.HtmlInsightsAnalysisReporter
 import maestro.cli.report.ReportFormat
 import maestro.cli.report.ReporterFactory
 import maestro.cli.util.FileUtils.isWebFlow
@@ -738,40 +736,6 @@ class CloudInteractor(
             duration = upload.totalTime?.milliseconds,
             startTime = upload.startTime
         )
-    }
-
-    fun analyze(
-        apiKey: String?,
-        debugFiles: AnalysisDebugFiles,
-        debugOutputPath: Path,
-    ): Int {
-        val authToken = auth.getAuthToken(apiKey)
-        if (authToken == null) throw CliError("Failed to get authentication token")
-
-        PrintUtils.info("\n\uD83D\uDD0E Analyzing Flow(s)...")
-
-        try {
-            val response = client.analyze(authToken, debugFiles)
-
-            if (response.htmlReport.isNullOrEmpty()) {
-                PrintUtils.info(response.output)
-                return 0
-            }
-
-            val outputFilePath = HtmlInsightsAnalysisReporter().report(response.htmlReport, debugOutputPath)
-            val os = System.getProperty("os.name").lowercase(Locale.getDefault())
-
-            val formattedOutput = response.output.replace(
-                "{{outputFilePath}}",
-                "file:${if (os.contains("win")) "///" else "//"}${outputFilePath}\n"
-            )
-
-            PrintUtils.info(formattedOutput);
-            return 0;
-        } catch (error: CliError) {
-            PrintUtils.err("Unexpected error while analyzing Flow(s): ${error.message}")
-            return 1
-        }
     }
 
     companion object {
