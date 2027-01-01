@@ -12,6 +12,7 @@ import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
 import maestro.flowexecutor.maestro3.interpreter.ScreenCapture
 import maestro.utils.artifacts.ArtifactFormat
@@ -22,7 +23,8 @@ import maestro.utils.artifacts.ArtifactKind
  * a step that failed or ended with a warning, each a file of that step. When the device could not give them, nothing is kept, and the
  * step's outcome is what it was either way.
  *
- * Nothing is captured for a step the caller cancelled, and nothing is asked of a device that is gone.
+ * Nothing is captured for a step the caller cancelled, nor for a `runScript`, which never touches the device,
+ * and nothing is asked of a device that is gone. A step around any of those that failed still gets its own.
  *
  * It is the first listener of an execution, so the device has been asked for the screen of a failed step before
  * any listener of the caller's hears that the step finished.
@@ -38,7 +40,15 @@ internal class EvidenceCaptureListener(
     private val capMs: Long,
 ) : FlowListener {
 
+    /** The steps that are open and never touch the device. */
+    private val offTheDevice = mutableSetOf<Int>()
+
+    override suspend fun onStepStarted(event: StepStarted) {
+        if (event.name == RUN_SCRIPT) offTheDevice += event.stepId
+    }
+
     override suspend fun onStepFinished(event: StepFinished) {
+        if (offTheDevice.remove(event.stepId)) return
         val wentWrong = when (val outcome = event.outcome) {
             is StepOutcome.Failed -> onScreen(outcome.failure)
             is StepOutcome.Warned -> onScreen(outcome.failure)
@@ -66,5 +76,8 @@ internal class EvidenceCaptureListener(
 
     private companion object {
         const val STEP_DIGITS = 3
+
+        /** The one command that never touches the device, so the screen says nothing about how it ended. */
+        const val RUN_SCRIPT = "runScript"
     }
 }
