@@ -9,6 +9,7 @@ import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
+import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.id
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.withoutExtension
@@ -27,6 +28,7 @@ import maestro.flowexecutor.maestro3.loader.WorkspaceFiles
 import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
 import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
+import maestro.utils.artifacts.ArtifactManifest
 
 /** The interpreter's four interfaces, for one execution. */
 internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts, val clock: Clock, val artifacts: ArtifactSink)
@@ -39,7 +41,7 @@ internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts,
  * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
  * one in the ports [execute] is given: it stamps every event and every line of the log.
  *
- * Not built yet: a throw where no step is open comes out of [execute], and a cancel is not reported.
+ * Not built yet: a cancel is not reported.
  *
  * @param listeners the caller's listeners, in the order given.
  * @param clock the clock [ports] holds.
@@ -97,13 +99,26 @@ internal class FlowExecution(
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
      * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
      *
+     * Nothing is thrown from here: a throw where no step is open is the execution's failure, an `InternalError`,
+     * and the rest of the ending follows it.
+     *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
      * and it is cut off at its cap.
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        val executed = when (val loaded = Loader(ports.scripts).load(flowFile)) {
+        val executed = unlessItThrows("executing the flow") { executed(ports, caps) }
+        val closed = unlessItThrows("closing the script engine") {
+            val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
+            cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
+        }
+        return ended(executed ?: closed, ports.artifacts, caps)
+    }
+
+    /** The flow, loaded and executed through [ports], and the failure it ended with, if any. */
+    private suspend fun executed(ports: ExecutionPorts, caps: Caps): Failure? =
+        when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
                 Interpreter(ports.device, ports.scripts, ports.artifacts, events, caps).execute(loaded.flow, options, baseEnv())
             is LoadResult.Invalid -> FlowInvalid(
@@ -113,26 +128,45 @@ internal class FlowExecution(
                 diagnostics = loaded.diagnostics,
             )
         }
-        val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
-        return ended(executed ?: cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs), ports.artifacts, caps)
-    }
 
     /**
      * The end of every execution: the artifacts are finished, which writes the manifest, and `FlowFinished` is
      * sent with the result.
      *
-     * Finishing is cut off at its cap. The manifest is written all the same, by this execution's own writer,
-     * with what was collected by then.
+     * Finishing is cut off at its cap, and it may throw. The manifest is written all the same, by this
+     * execution's own writer, with what was collected by then.
      *
      * @param failure what failed before this, which what fails here does not replace.
      */
     private suspend fun ended(failure: Failure?, artifacts: ArtifactSink, caps: Caps): FlowExecutionResult {
-        val finished = capped(caps.finishArtifactsMs) { artifacts.finish() }
-        val deciding = failure ?: cutOffUnless(finished, "Finishing the artifacts", caps.finishArtifactsMs)
+        var finished: ArtifactManifest? = null
+        val notFinished = unlessItThrows("finishing the artifacts") {
+            finished = capped(caps.finishArtifactsMs) { artifacts.finish() }
+            cutOffUnless(finished, "Finishing the artifacts", caps.finishArtifactsMs)
+        }
+        val deciding = failure ?: notFinished
         val result = FlowExecutionResult(verdictOf(deciding), deciding, finished ?: writer.writeManifestOnly())
         events.flowFinished(result)
         return result
     }
+
+    /**
+     * The failure [work] ended with, or the `InternalError` that anything it throws is. No step is open where
+     * this is used, so there is no step to fail: this is what keeps a throw there from coming out of [execute].
+     *
+     * @param doing what [work] does, for the failure's message.
+     */
+    private suspend fun unlessItThrows(doing: String, work: suspend () -> Failure?): Failure? =
+        @Suppress("TooGenericExceptionCaught") // Whatever is thrown where no step is open is this execution's failure.
+        try {
+            work()
+        } catch (thrown: Exception) {
+            InternalError(
+                code = FailureCodes.INTERNAL_ERROR,
+                message = "Maestro failed while $doing, in a way it did not expect: $thrown",
+                detail = thrown.stackTraceToString(),
+            )
+        }
 
     /** The variables the executor sets: the flow file's name, without its extension. */
     private fun baseEnv(): Map<String, String> = mapOf("MAESTRO_FILENAME" to withoutExtension(flowFile.path))
