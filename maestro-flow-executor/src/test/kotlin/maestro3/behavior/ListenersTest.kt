@@ -21,7 +21,6 @@ import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.FlowStarted
-import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -566,26 +565,65 @@ class ListenersTest {
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).isEmpty()
     }
 
-    /** The bundle's other files do not depend on this one: the log and the manifest are written all the same. */
+    /**
+     * The screenshot at the end is evidence, as a step's files are: the flow did not need it, so the verdict is
+     * what the flow earned. The line has the type of what was thrown and not its message. The bundle's other
+     * files do not depend on this one: the log and the manifest are written all the same.
+     */
     @Test
-    fun `a screenshot at the end that cannot be written is the execution's failure, and the Maestro log is still written`() {
+    fun `a screenshot at the end that cannot be written is logged and changes nothing, and the Maestro log is still written`() {
         val flow = """
             appId: com.example
             ---
             - tapOn: A
         """
-        val everyStep = { options: FlowOptions -> options.copy(screenshotEveryStep = true) }
+        val reading = ReadingTheLog()
+        val everyStep = { options: FlowOptions -> reading.options(options).copy(screenshotEveryStep = true) }
 
         val refusing = { ports: ExecutionPorts -> ports.copy(artifacts = RefusingTheFinalScreenshot(ports.artifacts)) }
-        val execution = execute(flow, options = everyStep, ports = refusing)
+        val execution = execute(flow, options = everyStep, listeners = listOf(reading), ports = refusing)
 
         assertThat(execution.returned).isNotNull()
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
-        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
-        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
-        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.failure).isNull()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
         assertThat(execution.outputFiles).contains("logs/maestro.log")
+        assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
         assertThat(execution.manifest?.entries?.map { it.relativePath }).contains("logs/maestro.log")
+        val notKept = reading.lines.filter { it.contains("screenshot at the end", ignoreCase = true) }
+        assertThat(notKept).hasSize(1)
+        assertThat(notKept.single()).contains("IOException")
+        assertThat(reading.lines.filter { it.contains("no space left") }).isEmpty()
+    }
+
+    /** As the case before this one, for a device that throws when it is asked for the screen the flow left. */
+    @Test
+    fun `a screenshot at the end that cannot be captured is logged and changes nothing`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.screen = {
+            if (device.captures == 2) throw IllegalStateException("the screen could not be read")
+            ScreenCapture(PNG_1X1, "{}")
+        }
+        val reading = ReadingTheLog()
+        val everyStep = { options: FlowOptions -> reading.options(options).copy(screenshotEveryStep = true) }
+
+        val execution = execute(flow, device, options = everyStep, listeners = listOf(reading))
+
+        assertThat(execution.returned).isNotNull()
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(device.captures).isEqualTo(2)
+        assertThat(execution.failure).isNull()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
+        val notKept = reading.lines.filter { it.contains("screenshot at the end", ignoreCase = true) }
+        assertThat(notKept).hasSize(1)
+        assertThat(notKept.single()).contains("IllegalStateException")
+        assertThat(reading.lines.filter { it.contains("could not be read") }).isEmpty()
     }
 
     @Test
