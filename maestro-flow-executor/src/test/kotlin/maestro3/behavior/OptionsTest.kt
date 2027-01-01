@@ -2,6 +2,8 @@ package maestro.flowexecutor.maestro3.behavior
 
 import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.contract.FlowFinished
+import maestro.flowexecutor.contract.FlowOptions
+import maestro.flowexecutor.contract.FlowStarted
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
@@ -94,6 +96,68 @@ class OptionsTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Errored)
         assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
         assertThat(execution.manifest).isNotNull()
+    }
+
+    /** The three options that end an execution, each as one change to the options. */
+    private val refused: List<(FlowOptions) -> FlowOptions> = listOf(
+        { it.copy(recordScreen = true) },
+        { it.copy(captureDeviceLogs = true) },
+        { it.copy(scriptHttpProxy = URI("http://proxy")) },
+    )
+
+    @Test
+    fun `an option that ends the execution sends no FlowStarted and asks nothing of the device`() {
+        refused.forEach { option ->
+            val device = FakeDevice()
+
+            val execution = execute(FLOW, device, options = option)
+
+            assertThat(execution.events.filterIsInstance<FlowStarted>()).isEmpty()
+            assertThat(device.calls).isEmpty()
+            assertThat(execution.outputFiles).containsAtLeast("manifest.json", "logs/maestro.log")
+        }
+    }
+
+    @Test
+    fun `an option that ends the execution is the failure of a flow that does not load too`() {
+        val doesNotLoad = """
+            appId: com.example
+            ---
+            - explode
+        """
+
+        refused.forEach { option ->
+            val execution = execute(doesNotLoad, options = option)
+
+            assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+            assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        }
+    }
+
+    @Test
+    fun `the failure of an option that is not built names the option`() {
+        val recording = execute(FLOW, options = { it.copy(recordScreen = true) })
+        val deviceLogs = execute(FLOW, options = { it.copy(captureDeviceLogs = true) })
+
+        assertThat(recording.failure?.message).contains("recordScreen")
+        assertThat(recording.failure?.message).doesNotContain("captureDeviceLogs")
+        assertThat(deviceLogs.failure?.message).contains("captureDeviceLogs")
+        assertThat(deviceLogs.failure?.message).doesNotContain("recordScreen")
+    }
+
+    @Test
+    fun `the failure of an unusable proxy says what is wrong with it and does not repeat the address`() {
+        val noPort = execute(FLOW, options = { it.copy(scriptHttpProxy = URI("http://proxy.example.com")) })
+        val address = URI("http://someone:hunter2@proxy.example.com:8080")
+        val withPassword = execute(FLOW, options = { it.copy(scriptHttpProxy = address) })
+
+        assertThat(noPort.failure?.message?.lowercase()).contains("scripthttpproxy")
+        assertThat(noPort.failure?.message?.lowercase()).contains("port")
+        assertThat(withPassword.failure?.message?.lowercase()).contains("password")
+        listOf(withPassword.failure?.message, withPassword.failure?.detail).forEach { text ->
+            assertThat(text.orEmpty()).doesNotContain("hunter2")
+            assertThat(text.orEmpty()).doesNotContain("proxy.example.com")
+        }
     }
 
     @Test
