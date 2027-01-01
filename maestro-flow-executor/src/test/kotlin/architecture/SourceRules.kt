@@ -329,6 +329,13 @@ object SourceRules {
     /** The folders and files directly under `src/main/kotlin` that are not the contract or one of the two executors. */
     fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.filterNot { it in TOP_LEVEL_FOLDERS }
 
+    /**
+     * What a file writes that only some files may: building a `WorkspaceFiles`, a `FlowExecution` or a
+     * `ScriptScope`, and setting `mentioningFile`. Each is `<path>: <what> on line <n> (<why>)`.
+     */
+    @Suppress("UnusedParameter", "FunctionOnlyReturningConstant") // The rule comes in the next commit.
+    fun confinedUses(file: SourceFile): List<String> = emptyList()
+
     /** The calls no file under `maestro3/` may make, as `<path>: <what> on line <n> (<why it is banned>)`. */
     fun bannedCalls(file: SourceFile): List<String> {
         if (!file.path.startsWith(MAESTRO3_FOLDER)) return emptyList()

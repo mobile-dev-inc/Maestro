@@ -109,6 +109,20 @@ class SourceRulesTest {
     }
 
     @Test
+    fun `script-engine may import ScriptScope from commands and not Scope`() {
+        val file = source(
+            "maestro3/script-engine/GraalScripts.kt",
+            """
+            import $M3.commands.ScriptScope
+            import $M3.commands.Scope
+            """,
+        )
+
+        assertThat(SourceRules.importViolations(file))
+            .containsExactly("maestro3/script-engine/GraalScripts.kt imports $M3.commands.Scope")
+    }
+
+    @Test
     fun `device-adapter importing ArtifactKind is refused`() {
         val file = source(
             "maestro3/device-adapter/DeviceCoreAdapter.kt",
@@ -1501,6 +1515,99 @@ class SourceRulesTest {
         assertThat(SourceRules.aliasedLibraryTypes(SourceFile("contract/Failure.kt", "typealias Js = org.graalvm.polyglot.Value"))).isEmpty()
     }
 
+    // ---- what only some files may write
+
+    @Test
+    fun `a WorkspaceFiles built outside the loader and the execution is refused`() {
+        val file = source(
+            "maestro3/executor/MaestroLogListener.kt",
+            """
+            val files: WorkspaceFiles = WorkspaceFiles(root)
+            val other = loader.WorkspaceFiles (root.parent)
+            """,
+        )
+
+        assertThat(SourceRules.confinedUses(file)).containsExactly(
+            "maestro3/executor/MaestroLogListener.kt: WorkspaceFiles( on line 1 ($WORKSPACE_WHY)",
+            "maestro3/executor/MaestroLogListener.kt: WorkspaceFiles( on line 2 ($WORKSPACE_WHY)",
+        )
+    }
+
+    @Test
+    fun `the loader and the execution build a WorkspaceFiles, and its own file declares it`() {
+        val building = "val files = WorkspaceFiles(flowFile.workspaceRoot)"
+
+        assertThat(SourceRules.confinedUses(source("maestro3/loader/Loader.kt", building))).isEmpty()
+        assertThat(SourceRules.confinedUses(source("maestro3/executor/FlowExecution.kt", building))).isEmpty()
+        assertThat(SourceRules.confinedUses(source("maestro3/loader/WorkspaceFiles.kt", "class WorkspaceFiles(root: Path)"))).isEmpty()
+    }
+
+    @Test
+    fun `naming WorkspaceFiles without building one is fine`() {
+        val file = source(
+            "maestro3/loader/Link.kt",
+            """
+            // WorkspaceFiles(root) in a comment
+            fun link(files: WorkspaceFiles) = "WorkspaceFiles(root)"
+            """,
+        )
+
+        assertThat(SourceRules.confinedUses(file)).isEmpty()
+    }
+
+    @Test
+    fun `a FlowExecution built outside Maestro3FlowExecutor is refused`() {
+        val building = """
+            val result = FlowExecutionResult(verdict, failure, manifest)
+            val execution = FlowExecution(flowFile, options, listeners, clock, device)
+        """
+
+        assertThat(SourceRules.confinedUses(source("maestro3/executor/Maestro3FlowExecutor.kt", building))).isEmpty()
+        assertThat(SourceRules.confinedUses(source("maestro3/executor/FlowExecution.kt", "internal class FlowExecution(\n)"))).isEmpty()
+        assertThat(SourceRules.confinedUses(source("maestro3/executor/StepTraceListener.kt", building)))
+            .containsExactly("maestro3/executor/StepTraceListener.kt: FlowExecution( on line 2 ($EXECUTION_WHY)")
+    }
+
+    @Test
+    fun `the file a script reads from is set only in ExecuteStep`() {
+        val setting = """
+            val inFlow = scope.copy(script = scope.script.copy(mentioningFile = flow.mentioningFile))
+            val made = ScriptScope(env, flow.mentioningFile)
+            val same = scope.script.mentioningFile == flow.mentioningFile
+        """
+
+        assertThat(SourceRules.confinedUses(source("maestro3/interpreter/ExecuteStep.kt", setting))).isEmpty()
+        assertThat(SourceRules.confinedUses(source("maestro3/interpreter/Lifecycle.kt", setting))).containsExactly(
+            "maestro3/interpreter/Lifecycle.kt: mentioningFile = on line 1 ($MENTIONING_WHY)",
+            "maestro3/interpreter/Lifecycle.kt: ScriptScope( on line 2 ($MENTIONING_WHY)",
+        )
+    }
+
+    @Test
+    fun `the loader puts a mentioning file on what it loads and builds no ScriptScope`() {
+        val file = source(
+            "maestro3/loader/Link.kt",
+            """
+            val flow = Flow(header, commands, files, mentioningFile = workspaceFiles.mentioningFile(path))
+            val scope = ScriptScope(emptyMap(), flow.mentioningFile)
+            """,
+        )
+
+        assertThat(SourceRules.confinedUses(file))
+            .containsExactly("maestro3/loader/Link.kt: ScriptScope( on line 2 ($MENTIONING_WHY)")
+    }
+
+    @Test
+    fun `ScriptScope is declared in commands, and a file outside maestro3 is not checked`() {
+        val declared =
+            source("maestro3/commands/Scope.kt", "data class ScriptScope(val env: Map<String, String>, val mentioningFile: MentioningFile)")
+        val outside =
+            source("maestro2/Maestro2FlowExecutor.kt", "val files = WorkspaceFiles(root); val scope = ScriptScope(env, file)")
+
+        assertThat(SourceRules.confinedUses(declared)).isEmpty()
+        assertThat(SourceRules.confinedUses(outside)).isEmpty()
+    }
+
     /** A source file whose text is [text] without its indent, so line 1 is the first line written. */
     private fun source(path: String, text: String) = SourceFile(path, text.trimIndent())
 
@@ -1544,6 +1651,9 @@ class SourceRulesTest {
         const val WRITER_WHY = "the artifact writer does not know where the workspace is"
         const val LISTENER_WHY = "a shipped listener does not know control flow"
         const val ALIAS_WHY = "a device-core, Graal or YAML type keeps its own name, so the rules can see it"
+        const val WORKSPACE_WHY = "whoever builds a WorkspaceFiles chooses the root it reads under"
+        const val EXECUTION_WHY = "an execution starts in Maestro3FlowExecutor and nowhere else"
+        const val MENTIONING_WHY = "the file a script's upload is resolved from is set in one place"
         const val OWN_NAME_WHY = "System and Thread are used by their own names, so the banned calls can be seen"
     }
 }
