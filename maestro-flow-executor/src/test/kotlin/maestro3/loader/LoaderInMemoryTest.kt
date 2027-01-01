@@ -4,11 +4,13 @@ import com.google.common.jimfs.Configuration
 import com.google.common.jimfs.Jimfs
 import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.contract.FlowFile
+import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.maestro3.behavior.writeFiles
-import maestro.flowexecutor.maestro3.commands.ScriptSyntax
+import maestro.flowexecutor.maestro3.executor.Maestro3FlowExecutor
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.fail
 
-/** The loader on a filesystem that exists only in memory: nothing it reads is on disk. */
+/** `readFlow` on a filesystem that exists only in memory: nothing it reads is on disk. */
 class LoaderInMemoryTest {
 
     @Test
@@ -32,10 +34,16 @@ class LoaderInMemoryTest {
             val root = inMemory.getPath("/workspace")
             writeFiles(root, files)
 
-            val result = Loader(ScriptSyntax { null }).load(FlowFile(root.resolve("flow.yaml"), root))
+            val info = try {
+                Maestro3FlowExecutor().readFlow(FlowFile(root.resolve("flow.yaml"), root))
+            } catch (invalid: InvalidFlowException) {
+                fail("the flow in memory does not load: ${invalid.diagnostics.map { it.message }}", invalid)
+            }
 
-            assertThat(result).isInstanceOf(LoadResult.Loaded::class.java)
-            assertThat((result as LoadResult.Loaded).flow.subflows.keys).containsExactly(root.resolve("flows/login.yaml"))
+            assertThat(info.commands.map { it.name }).containsExactly("runFlow", "runScript").inOrder()
+            assertThat(info.commands.first().subflow?.commands?.map { it.name }).containsExactly("tapOn")
+            // The subflow and the script were found and read, through the filesystem the flow's path belongs to.
+            assertThat(info.files).containsAtLeast(root.resolve("flows/login.yaml"), root.resolve("scripts/setup.js"))
         }
     }
 }
