@@ -7,6 +7,8 @@ import maestro.flowexecutor.maestro3.commands.FlowCommand
 import maestro.flowexecutor.maestro3.commands.FlowHeader
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes
 import maestro.flowexecutor.maestro3.commands.MentioningFile
+import maestro.flowexecutor.maestro3.commands.NonBlankTextType
+import maestro.flowexecutor.maestro3.commands.PointType
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 import maestro.flowexecutor.maestro3.commands.SourceLocation
 import java.nio.file.Path
@@ -60,35 +62,67 @@ internal class Decoding(val file: Path, val scriptSyntax: ScriptSyntax, val ment
         return Decoded(flow.takeIf { problems.isEmpty() }, problems.toList())
     }
 
-    @Suppress("UnusedParameter") // The header is decoded with the keys, in the next commit.
-    private fun flow(header: PositionedMap?, commands: PositionedList): Flow = Flow(
-        header = FlowHeader(null, null, emptyList(), emptyMap(), emptyList(), emptyList(), file),
-        commands = commands(commands),
-        files = emptyList(),
-        mentioningFile = mentioning(file),
-    )
+    private fun flow(header: PositionedMap?, commands: PositionedList): Flow {
+        val written = header?.entries.orEmpty()
+        val keys = FieldDecoders(this, "the header", CommandSpecs.header, written, header ?: commands)
+        val decoded = FlowHeader(
+            appId = keys.typed("appId", NonBlankTextType),
+            name = keys.plainText("name"),
+            tags = keys.plainTexts("tags"),
+            env = keys.variables("env"),
+            onFlowStart = keys.commands("onFlowStart").orEmpty(),
+            onFlowComplete = keys.commands("onFlowComplete").orEmpty(),
+            file = file,
+        )
+        keys.reportUnclaimed()
+        return Flow(decoded, commands(commands), files = emptyList(), mentioningFile = mentioning(file))
+    }
 
     /** The commands in [list]. One that has a problem is left out. */
     fun commands(list: PositionedList): List<FlowCommand> = list.items.mapNotNull(::command)
 
     private fun command(item: Positioned): FlowCommand? {
-        val name = when (item) {
-            is PositionedValue -> item
-            is PositionedMap -> item.entries.singleOrNull()?.first
+        val written = when (item) {
+            is PositionedValue -> item to null
+            is PositionedMap -> item.entries.singleOrNull()
             is PositionedList -> null
         }
-        if (name == null) {
+        if (written == null) {
             problem("a command is its name, or its name and then its keys", item.at)
             return null
         }
-        val written = name.written
-        val removed = CommandSpecs.removedCommands[written]
+        val (key, keys) = written
+        val name = key.written
+        val spec = CommandSpecs.all.firstOrNull { it.name == name }
+        val removed = CommandSpecs.removedCommands[name]
         when {
-            removed != null -> problem("`$written` is removed: $removed", item.at)
-            written in CommandSpecs.notBuilt -> problem("`$written` is not built yet", item.at, Maestro3DiagnosticCodes.COMMAND_NOT_BUILT)
-            else -> problem("there is no command `$written`", item.at, Maestro3DiagnosticCodes.COMMAND_UNKNOWN)
+            spec != null -> return command(spec, item, keys)
+            removed != null -> problem("`$name` is removed: $removed", item.at)
+            name in CommandSpecs.notBuilt -> problem("`$name` is not built yet", item.at, Maestro3DiagnosticCodes.COMMAND_NOT_BUILT)
+            else -> problem("there is no command `$name`", item.at, Maestro3DiagnosticCodes.COMMAND_UNKNOWN)
         }
         return null
+    }
+
+    /**
+     * The command [spec] declares, from what is written for it.
+     *
+     * @param item the whole command.
+     * @param written what follows the command's name, or null when nothing does.
+     */
+    private fun command(spec: CommandSpec, item: Positioned, written: Positioned?): FlowCommand? {
+        val point = spec.keys.firstOrNull { it.type === PointType }?.name
+        val entries = if (written == null) emptyList() else longForm(written, spec.mainArgument, point)
+        if (entries == null) {
+            problem("`${spec.name}` has no shorthand: write its keys", item.at)
+            return null
+        }
+        val before = problemCount
+        val laterKeys = CommandSpecs.notBuiltKeys[spec.name].orEmpty()
+        val keys = FieldDecoders(this, "`${spec.name}`", spec.keys, entries, item, spec.removedKeys, laterKeys)
+        val command = spec.build(keys)
+        keys.reportUnclaimed()
+        return command.takeIf { problemCount == before }
     }
 
     private companion object {
