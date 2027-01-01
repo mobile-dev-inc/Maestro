@@ -6,7 +6,6 @@ import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
-import java.nio.file.Path
 
 /**
  * Turns a flow file into a checked flow, or into what is wrong with it. It executes nothing and needs no
@@ -21,7 +20,10 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
      * `runScript` commands name, and theirs.
      *
      * The flow's own path is held to the workspace root like any other, whether or not it has text. A saved
-     * flow has to name the app it tests. Unsaved text need not, and neither does a file another flow runs.
+     * flow has to name the app it tests. Unsaved text need not, and neither does a file another flow executes.
+     *
+     * Every flow file finds what it names from the folder of the real file, so a flow file that is a link looks
+     * beside what the link points at, as a subflow does. The flow is still reported by the path it was given.
      */
     fun load(flowFile: FlowFile): LoadResult {
         val files = WorkspaceFiles(flowFile.workspaceRoot)
@@ -31,12 +33,12 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             Resolved.Missing -> flowFile.text
             Resolved.Outside -> null
         }
-        val decodeFile = { written: String, file: Path -> decode(written, file, scriptSyntax, files.mentioningFile(file)) }
-        val decoded = text?.let { decodeFile(it, flowFile.path) } ?: Decoded(null, listOf(problem(flowFile, notRead(found))))
+        val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
+        val decoded = text?.let { decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath)) }
+            ?: Decoded(null, listOf(problem(flowFile, notRead(found))))
         val flow = decoded.flow ?: return LoadResult.Invalid(decoded.diagnostics)
 
-        val linking = Linking(files, decodeFile)
-        val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
+        val linking = Linking(files) { written, file -> decode(written, file, scriptSyntax, files.mentioningFile(file)) }
         val linked = linking.flow(flow, chain = listOf(Reached(ownPath, flowFile.path.fileName.toString())))
         val namesNoApp = problem(flowFile, NO_APP_ID, Maestro3FailureCodes.APP_ID_MISSING)
             .takeIf { flowFile.text == null && flow.header.appId == null }

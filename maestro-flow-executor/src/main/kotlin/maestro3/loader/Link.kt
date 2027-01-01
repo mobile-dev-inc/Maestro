@@ -19,7 +19,8 @@ import java.nio.file.Path
 /**
  * A flow file on the way from the top-level flow to the one being linked.
  *
- * @property path the file's real path, or for unsaved text the path it was given.
+ * @property path the file's real path, or for unsaved text with no file behind it the path it was given. What
+ * the file names is found from here.
  * @property shown the file as a problem names it: as the `runFlow` that reached it writes it.
  */
 internal class Reached(val path: Path, val shown: String)
@@ -32,7 +33,7 @@ internal class Reached(val path: Path, val shown: String)
  * It does not stop at the first problem: a command whose file has a problem is left out and the ones beside it
  * are still linked.
  *
- * @param decodeFile decodes the text of the flow file at a path.
+ * @param decodeFile decodes the text of the flow file at a real path.
  */
 internal class Linking(private val files: WorkspaceFiles, private val decodeFile: (text: String, file: Path) -> Decoded) {
     private val problems = mutableListOf<Diagnostic>()
@@ -84,7 +85,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
 
     /** The flow file [command] names, by its real path, or null when it or anything it reaches has a problem. */
     private fun subflow(command: RunFlowCommand, named: SubflowRef, within: Within): SubflowRef? {
-        val found = found(command, named.written) ?: return null
+        val found = found(command, named.written, within) ?: return null
         val path = found.realPath
         val cycle = within.chain.dropWhile { it.path != path }
         if (cycle.isNotEmpty()) {
@@ -114,7 +115,7 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
     /** The script file [command] names, read, or null when it has a problem. */
     private fun script(command: RunScriptCommand, within: Within): ScriptFile? {
         val named = command.script
-        val found = found(command, named.written) ?: return null
+        val found = found(command, named.written, within) ?: return null
         val text = files.read(found)
         if (text == null) {
             problem(command, "`${named.written}` cannot be read")
@@ -124,9 +125,9 @@ internal class Linking(private val files: WorkspaceFiles, private val decodeFile
         return named.copy(path = found.realPath, source = text, mentioningFile = files.mentioningFile(found.realPath))
     }
 
-    /** The file [command] names as [written], found from the file the command is written in. */
-    private fun found(command: FlowCommand, written: String): Resolved.Inside? =
-        when (val found = files.resolve(from = command.at.file, reference = written)) {
+    /** The file [command] names as [written], found from the real file the command is written in. */
+    private fun found(command: FlowCommand, written: String, within: Within): Resolved.Inside? =
+        when (val found = files.resolve(from = within.chain.last().path, reference = written)) {
             is Resolved.Inside -> found
             Resolved.Outside -> {
                 problem(command, "`${command.name}` names `$written`, which is outside the workspace root")
