@@ -221,6 +221,64 @@ class RepeatTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
 
+    /** The look finds nothing the first time it is asked, so no pass is made. A command after the `repeat` still executes. */
+    @Test
+    fun `a repeat whose while condition does not hold at once is skipped, with no step under it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                while:
+                  visible: More
+                commands:
+                  - tapOn: More
+            - tapOn: Done
+        """
+        val look = AssertVisibleStep(element(text = "More", timeoutMs = 0, stable = false))
+        val device = FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")))
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat while", Skipped),
+            StepSummary("""tapOn "Done"""", Passed),
+        ).inOrder()
+        assertThat(device.steps).containsExactly(look, TapOnStep(element(text = "Done"))).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** The count and the condition are both scripts whose values are easy to find in a sentence that repeated them. */
+    @Test
+    fun `the reason a repeat was skipped is one sentence, with no evaluated value in it`() {
+        val byCount = """
+            appId: com.example
+            ---
+            - repeat:
+                times: ${'$'}{7777 - 7777}
+                commands:
+                  - tapOn: Next
+        """
+        val byCondition = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 7777
+                while:
+                  true: ${'$'}{"secret-7777" === ""}
+                commands:
+                  - tapOn: Next
+        """
+
+        val reasons = listOf(byCount, byCondition).map { flow ->
+            val finished = execute(flow).events.filterIsInstance<StepFinished>().single()
+            (finished.outcome as StepOutcome.Skipped).reason
+        }
+
+        assertThat(reasons.toSet()).hasSize(1)
+        assertThat(reasons.first()).contains("no pass")
+        assertThat(reasons.first()).doesNotContain("7777")
+    }
+
     /** The condition's script counts how often it is asked, in `output`. Asked once, it would stay true for all five passes. */
     @Test
     fun `a while condition is evaluated again before every pass`() {
