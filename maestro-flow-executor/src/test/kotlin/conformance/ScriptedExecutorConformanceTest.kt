@@ -26,6 +26,9 @@ class ScriptedHarness(private val fault: Fault) : ConformanceHarness<FakeDevice>
         )
         ConformanceScenario.WaitsUntilCancelled -> single("wait\npass\n")
         ConformanceScenario.DoesNotLoad -> single("pass\nexplode\n")
+        ConformanceScenario.CarriesOnAfterAFailure -> single("pass\nwarn\npass\n")
+        ConformanceScenario.RetryPassesAtSecondAttempt -> single("retry flaky\n")
+        ConformanceScenario.FailsInsideACommand -> single("pass\nloop 1 fail\npass\n")
     }
 
     private fun single(text: String) = ScenarioFlow(files = mapOf("flow.script" to text), main = "flow.script")

@@ -187,6 +187,9 @@ abstract class FlowExecutorConformanceTest<Device> {
             ConformanceScenario.SecondStepFails,
             ConformanceScenario.LoopOfThreePasses,
             ConformanceScenario.SubflowUsedTwice,
+            ConformanceScenario.CarriesOnAfterAFailure,
+            ConformanceScenario.RetryPassesAtSecondAttempt,
+            ConformanceScenario.FailsInsideACommand,
         )
         for (execution in scenarios.map { execute(it) }) {
             val scenario = execution.scenario
@@ -274,7 +277,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives subcommands")
             .that(loops.size).isEqualTo(1)
         val loop = loops.single()
-        val loopStep = stepOf(execution, loop, "the loop command")
+        val loopStep = onlyStepOf(execution, loop.id, "the loop command")
 
         val insideIds = loop.subcommands.map { it.id }
         val parents = execution.stepsStarted.filter { it.commandId in insideIds }.map { it.parentStepId }
@@ -292,7 +295,7 @@ abstract class FlowExecutorConformanceTest<Device> {
         assertWithMessage("$scenario: the number of top-level commands for which readFlow gives a subflow")
             .that(runners.size).isEqualTo(2)
         for ((use, runner) in runners.withIndex()) {
-            val runnerStep = stepOf(execution, runner, "the command that runs the subflow, use ${use + 1}")
+            val runnerStep = onlyStepOf(execution, runner.id, "the command that runs the subflow, use ${use + 1}")
 
             val subflow = checkNotNull(runner.subflow)
             val insideIds = (subflow.onFlowStart + subflow.commands + subflow.onFlowComplete).map { it.id }
@@ -313,8 +316,13 @@ abstract class FlowExecutorConformanceTest<Device> {
      */
     @Test
     fun `a command that executes once has one step`() {
-        val passing =
-            listOf(ConformanceScenario.Passes, ConformanceScenario.LoopOfThreePasses, ConformanceScenario.SubflowUsedTwice)
+        val passing = listOf(
+            ConformanceScenario.Passes,
+            ConformanceScenario.LoopOfThreePasses,
+            ConformanceScenario.SubflowUsedTwice,
+            ConformanceScenario.CarriesOnAfterAFailure,
+            ConformanceScenario.RetryPassesAtSecondAttempt,
+        )
         for (execution in passing.map { execute(it) }) {
             val stepsPerCommand = execution.stepsStarted.groupingBy { it.commandId }.eachCount()
             val wrong = commandsThatExecuteOnce(readFlow(execution)).filter { stepsPerCommand[it.id] != 1 }
@@ -324,12 +332,15 @@ abstract class FlowExecutorConformanceTest<Device> {
             ).that(wrong.map { "${it.id} at ${it.place} has ${stepsPerCommand[it.id] ?: 0} steps" }).isEmpty()
         }
 
-        // The flow ends at its second command, so only the first two are known to execute, once each.
-        val failing = execute(ConformanceScenario.SecondStepFails)
-        val stepsPerCommand = failing.stepsStarted.groupingBy { it.commandId }.eachCount()
-        for (command in listOf(CommandIds.inFlow(CommandIds.FlowList.Commands, 0), FAILING_COMMAND)) {
-            assertWithMessage("${failing.scenario}: the number of steps of $command, which executes once")
-                .that(stepsPerCommand[command] ?: 0).isEqualTo(1)
+        // These flows end at their second command, so only the first two are known to execute, once each.
+        for (failing in listOf(ConformanceScenario.SecondStepFails, ConformanceScenario.FailsInsideACommand).map {
+            execute(it)
+        }) {
+            val stepsPerCommand = failing.stepsStarted.groupingBy { it.commandId }.eachCount()
+            for (command in listOf(FIRST_COMMAND, SECOND_COMMAND)) {
+                assertWithMessage("${failing.scenario}: the number of steps of $command, which executes once")
+                    .that(stepsPerCommand[command] ?: 0).isEqualTo(1)
+            }
         }
     }
 
@@ -466,11 +477,11 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a failed step has a screenshot`() {
         val execution = execute(ConformanceScenario.SecondStepFails)
-        checkFailingCommandHoldsNothing(execution)
+        checkSecondCommandHoldsNothing(execution)
 
         val scenario = execution.scenario
-        val steps = execution.stepsStarted.filter { it.commandId == FAILING_COMMAND }.map { it.stepId }
-        assertWithMessage("$scenario: the steps of the second command ($FAILING_COMMAND). It executes once, so it must have exactly one")
+        val steps = execution.stepsStarted.filter { it.commandId == SECOND_COMMAND }.map { it.stepId }
+        assertWithMessage("$scenario: the steps of the second command ($SECOND_COMMAND). It executes once, so it must have exactly one")
             .that(steps).hasSize(1)
         val step = steps.single()
         assertWithMessage("$scenario: whether step $step, the second command's, finishes Failed with a failure that is not a Cancelled")
@@ -490,30 +501,279 @@ abstract class FlowExecutorConformanceTest<Device> {
     @Test
     fun `a failure stops the commands after it`() {
         val execution = execute(ConformanceScenario.SecondStepFails)
-        checkFailingCommandHoldsNothing(execution)
+        checkSecondCommandHoldsNothing(execution)
 
         // With no failed step of the second command there is nothing to read this from, and the screenshot test says so.
         val failed = failedStepOfFailingCommand(execution) ?: return
         // A hook may still execute after a failure.
         val startedAfter = execution.events.drop(execution.events.indexOf(failed) + 1).filterIsInstance<StepStarted>().filter { step ->
             val inTheCommands = step.commandId.startsWith("/${CommandIds.FlowList.Commands.field}/")
-            inTheCommands && step.commandId != FAILING_COMMAND && !step.commandId.startsWith("$FAILING_COMMAND/")
+            inTheCommands && step.commandId != SECOND_COMMAND && !step.commandId.startsWith("$SECOND_COMMAND/")
         }
         assertWithMessage(
-            "${execution.scenario}: the steps of other commands that started after step ${failed.stepId} ($FAILING_COMMAND) failed. " +
+            "${execution.scenario}: the steps of other commands that started after step ${failed.stepId} ($SECOND_COMMAND) failed. " +
                 "Nothing absorbs the failure, so the commands after it must not execute",
         ).that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
     }
 
     @Test
     fun `a failed flow carries the failure that decided it`() {
-        val execution = execute(ConformanceScenario.SecondStepFails)
+        checkFailedFlow(execute(ConformanceScenario.SecondStepFails))
+        checkFailedFlow(execute(ConformanceScenario.FailsInsideACommand))
+    }
 
+    private fun checkFailedFlow(execution: Execution) {
         // With no FlowFinished there is no result to read, and that rule's own tests say so.
         val reported = execution.reported ?: return
         assertWithMessage("${execution.scenario}: the verdict of the result FlowFinished carries").that(reported.verdict).isEqualTo(Verdict.Failed)
         assertWithMessage("${execution.scenario}: the failure of the result FlowFinished carries. A flow that failed says why")
             .that(reported.failure).isNotNull()
+        // Where the failure is inside the second command, the flow's failure is the inner step's, as it is.
+        val inner = failedStepInsideSecondCommand(execution) ?: return
+        assertWithMessage(
+            "${execution.scenario}: the failure of the result FlowFinished carries, against the failure of step ${inner.stepId}, " +
+                "which failed inside the second command. They must be equal",
+        ).that(reported.failure).isEqualTo((inner.outcome as StepOutcome.Failed).failure)
+    }
+
+    @Test
+    fun `a step whose command was told to carry on finishes Warned`() {
+        val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+        checkSecondCommandHoldsNothing(execution)
+
+        val scenario = execution.scenario
+        val step = onlyStepOf(execution, SECOND_COMMAND, "the second command")
+        val outcome = outcomeOf(execution, step)
+        assertWithMessage(
+            "$scenario: the outcome of step $step, the second command's. The command fails and was told to carry on, so it must be Warned",
+        ).that(outcome).isInstanceOf(StepOutcome.Warned::class.java)
+        assertWithMessage("$scenario: the failure step $step carries. The caller did not cancel, so it must not be a Cancelled")
+            .that((outcome as StepOutcome.Warned).failure).isNotInstanceOf(Cancelled::class.java)
+    }
+
+    @Test
+    fun `a warned step has a screenshot`() {
+        val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+        checkSecondCommandHoldsNothing(execution)
+
+        val step = onlyStepOf(execution, SECOND_COMMAND, "the second command")
+        checkHasScreenshot(execution, step, "the second command's, which finishes Warned")
+    }
+
+    @Test
+    fun `the flow carries on after a warned step`() {
+        val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+
+        val scenario = execution.scenario
+        // With no step of the second command that finishes there is nothing to read this from, and the Warned test says so.
+        val warned = execution.stepsStarted.firstOrNull { it.commandId == SECOND_COMMAND }?.stepId ?: return
+        val finishedAt = execution.events.indexOfFirst { it is StepFinished && it.stepId == warned }
+        if (finishedAt < 0) return
+
+        val after = execution.events.drop(finishedAt + 1).filterIsInstance<StepStarted>().filter {
+            it.commandId == THIRD_COMMAND
+        }
+        assertWithMessage(
+            "$scenario: the steps of the third command ($THIRD_COMMAND) that start after step $warned, the second command's, has finished. " +
+                "The flow was told to carry on, so there must be one",
+        ).that(after).isNotEmpty()
+        assertWithMessage("$scenario: the outcomes of the third command's steps. Each must be Passed")
+            .that(after.map { outcomeOf(execution, it.stepId) }.toSet()).containsExactly(StepOutcome.Passed)
+    }
+
+    @Test
+    fun `a flow that carried on after a failure passes`() {
+        val execution = execute(ConformanceScenario.CarriesOnAfterAFailure)
+
+        checkPassed(execution, "The second command fails and was told to carry on, and every other command passes")
+    }
+
+    @Test
+    fun `a retry has one step, and its command a step for each attempt`() {
+        val execution = execute(ConformanceScenario.RetryPassesAtSecondAttempt)
+
+        val scenario = execution.scenario
+        val retry = retryOf(execution)
+        val retryStep = onlyStepOf(execution, retry.id, "the retry")
+        val attempts = execution.stepsStarted.filter { it.commandId == retry.subcommands.single().id }
+        assertWithMessage(
+            "$scenario: the steps of the command inside the retry (${retry.subcommands.single().id}). " +
+                "It fails in the first attempt and passes in the second, so it must have exactly two",
+        ).that(attempts.map { it.stepId }).hasSize(2)
+        assertWithMessage("$scenario: the parents of those two steps. Each must be the retry's step, $retryStep")
+            .that(attempts.map { it.parentStepId }.toSet()).containsExactly(retryStep)
+    }
+
+    @Test
+    fun `a failed attempt is Failed and the retry passes`() {
+        val execution = execute(ConformanceScenario.RetryPassesAtSecondAttempt)
+
+        val scenario = execution.scenario
+        // With other step counts there is nothing to read this from, and the test before this one says so.
+        val (retryStep, first, second) = retrySteps(execution) ?: return
+        val firstOutcome = outcomeOf(execution, first)
+        assertWithMessage(
+            "$scenario: the outcome of step $first, the first attempt of the command inside the retry. " +
+                "It failed, so it must be Failed, whatever the later attempt does",
+        ).that(firstOutcome).isInstanceOf(StepOutcome.Failed::class.java)
+        assertWithMessage("$scenario: the failure step $first carries. The caller did not cancel, so it must not be a Cancelled")
+            .that((firstOutcome as StepOutcome.Failed).failure).isNotInstanceOf(Cancelled::class.java)
+        assertWithMessage("$scenario: the outcome of step $second, the second attempt of the command inside the retry")
+            .that(outcomeOf(execution, second)).isEqualTo(StepOutcome.Passed)
+        assertWithMessage("$scenario: the outcome of step $retryStep, the retry's. Its second attempt passed, so it must be Passed")
+            .that(outcomeOf(execution, retryStep)).isEqualTo(StepOutcome.Passed)
+        assertWithMessage("$scenario: whether step $first, the first attempt, finished before step $second, the second, started")
+            .that(execution.events.indexOfFirst { it is StepFinished && it.stepId == first })
+            .isLessThan(execution.events.indexOfFirst { it is StepStarted && it.stepId == second })
+        checkPassed(execution, "A step failed inside a retry that then passed. A Failed step does not by itself fail the flow")
+    }
+
+    @Test
+    fun `a failed attempt has a screenshot`() {
+        val execution = execute(ConformanceScenario.RetryPassesAtSecondAttempt)
+
+        // With other step counts there is nothing to read this from, and the step count test says so.
+        val (_, first, _) = retrySteps(execution) ?: return
+        checkHasScreenshot(execution, first, "the first attempt of the command inside the retry, which fails")
+    }
+
+    /**
+     * "The same failure" is equality of the two failure values: the same class, code, message, detail and any
+     * other field. A parent that wraps or rewords its child's failure does not pass.
+     */
+    @Test
+    fun `a step that holds a failed step fails with its failure`() {
+        val execution = execute(ConformanceScenario.FailsInsideACommand)
+
+        val scenario = execution.scenario
+        val (holder, inside) = holderAndInside(execution)
+        val holderStep = onlyStepOf(execution, holder.id, "the second command")
+        val insideStep = onlyStepOf(execution, inside.id, "the command inside the second command")
+        assertWithMessage("$scenario: the parent of step $insideStep, the inner command's. It must be the second command's step, $holderStep")
+            .that(execution.stepsStarted.single { it.stepId == insideStep }.parentStepId).isEqualTo(holderStep)
+
+        val insideOutcome = outcomeOf(execution, insideStep)
+        assertWithMessage("$scenario: the outcome of step $insideStep, the inner command's, which fails")
+            .that(insideOutcome).isInstanceOf(StepOutcome.Failed::class.java)
+        val failure = (insideOutcome as StepOutcome.Failed).failure
+        assertWithMessage("$scenario: the failure step $insideStep carries. The caller did not cancel, so it must not be a Cancelled")
+            .that(failure).isNotInstanceOf(Cancelled::class.java)
+        assertWithMessage(
+            "$scenario: the outcome of step $holderStep, the second command's. A step inside it failed and nothing carries on, " +
+                "so it must be Failed with that step's failure, equal to it in every field",
+        ).that(outcomeOf(execution, holderStep)).isEqualTo(StepOutcome.Failed(failure))
+        assertWithMessage("$scenario: whether step $insideStep, the inner command's, finished before step $holderStep, the second command's")
+            .that(execution.events.indexOfFirst { it is StepFinished && it.stepId == insideStep })
+            .isLessThan(execution.events.indexOfFirst { it is StepFinished && it.stepId == holderStep })
+    }
+
+    /** Nothing is asked of the second command's own step: an executor may capture a screenshot for it too. */
+    @Test
+    fun `a step that fails inside another command has a screenshot`() {
+        val execution = execute(ConformanceScenario.FailsInsideACommand)
+
+        // With no failed step inside the second command there is nothing to read this from, and the test before this one says so.
+        val inner = failedStepInsideSecondCommand(execution) ?: return
+        checkHasScreenshot(execution, inner.stepId, "which fails inside the second command")
+    }
+
+    @Test
+    fun `a failure inside a command stops the commands after it`() {
+        val execution = execute(ConformanceScenario.FailsInsideACommand)
+
+        // With no failed step inside the second command there is nothing to read this from, and the failure test says so.
+        val inner = failedStepInsideSecondCommand(execution) ?: return
+        // A hook may still execute after a failure.
+        val startedAfter = execution.events.drop(execution.events.indexOf(inner) + 1).filterIsInstance<StepStarted>().filter { step ->
+            val inTheCommands = step.commandId.startsWith("/${CommandIds.FlowList.Commands.field}/")
+            inTheCommands && step.commandId != SECOND_COMMAND && !step.commandId.startsWith("$SECOND_COMMAND/")
+        }
+        assertWithMessage(
+            "${execution.scenario}: the steps of other commands that started after step ${inner.stepId} failed inside the second command. " +
+                "Nothing carries on after the failure, so the commands after it must not execute",
+        ).that(startedAfter.map { "step ${it.stepId} (${it.commandId})" }).isEmpty()
+    }
+
+    /** The id of the one step of a command that executes once. */
+    private fun onlyStepOf(execution: Execution, commandId: String, what: String): Int {
+        val steps = execution.stepsStarted.filter { it.commandId == commandId }.map { it.stepId }
+        assertWithMessage("${execution.scenario}: the steps of $what ($commandId). It executes once, so it must have exactly one")
+            .that(steps).hasSize(1)
+        return steps.single()
+    }
+
+    /** The outcome a step finished with, or null if it has no `StepFinished`. */
+    private fun outcomeOf(execution: Execution, stepId: Int): StepOutcome? =
+        execution.events.filterIsInstance<StepFinished>().firstOrNull { it.stepId == stepId }?.outcome
+
+    private fun checkHasScreenshot(execution: Execution, stepId: Int, what: String) {
+        val stepsWithScreenshot = execution.events.filterIsInstance<ArtifactWritten>()
+            .filter { it.kind == ArtifactKind.SCREENSHOT }.mapNotNull { it.stepId }
+        assertWithMessage("${execution.scenario}: the steps with an ArtifactWritten of kind SCREENSHOT. Step $stepId, $what, must be among them")
+            .that(stepsWithScreenshot).contains(stepId)
+    }
+
+    /** The result says the flow passed, with no failure. With no FlowFinished there is no result, and that rule's own tests say so. */
+    private fun checkPassed(execution: Execution, why: String) {
+        val reported = execution.reported ?: return
+        assertWithMessage("${execution.scenario}: the verdict of the result FlowFinished carries. $why, so the flow must pass")
+            .that(reported.verdict).isEqualTo(Verdict.Passed)
+        assertWithMessage("${execution.scenario}: the failure of the result FlowFinished carries. A flow that passed has none")
+            .that(reported.failure).isNull()
+    }
+
+    /** The retry of [ConformanceScenario.RetryPassesAtSecondAttempt]: the first command, which must hold exactly one command. */
+    private fun retryOf(execution: Execution): CommandInfo {
+        val retry = readFlow(execution).commands.firstOrNull()
+        if (retry == null || retry.subcommands.size != 1 || retry.subflow != null) {
+            fail(
+                "${execution.scenario.label}: the first command of the harness's flow must be a retry that holds exactly one command, " +
+                    "but readFlow gives ${retry?.let { "the command at ${it.place} ${it.subcommands.size} subcommands" } ?: "no command"}",
+            )
+        }
+        return retry
+    }
+
+    /**
+     * The ids of the retry's step and of the two steps of the command inside it, in the order they started.
+     * Null when the step counts are not one and two.
+     */
+    private fun retrySteps(execution: Execution): Triple<Int, Int, Int>? {
+        val retry = retryOf(execution)
+        val retryStep = execution.stepsStarted.filter { it.commandId == retry.id }.map { it.stepId }.singleOrNull()
+        val attempts = execution.stepsStarted.filter { it.commandId == retry.subcommands.single().id }.map { it.stepId }
+        return if (retryStep == null || attempts.size != 2) null else Triple(retryStep, attempts[0], attempts[1])
+    }
+
+    /**
+     * The second command of [ConformanceScenario.FailsInsideACommand] and the one command it holds: its one
+     * subcommand, or the one command of its subflow.
+     */
+    private fun holderAndInside(execution: Execution): Pair<CommandInfo, CommandInfo> {
+        val holder = readFlow(execution).commands.getOrNull(1)
+        val inside = holder?.let {
+            it.subcommands + it.subflow?.let { subflow -> subflow.onFlowStart + subflow.commands + subflow.onFlowComplete }.orEmpty()
+        }
+        if (holder == null || inside?.size != 1) {
+            fail(
+                "${execution.scenario.label}: the second command of the harness's flow must hold exactly one command, as a loop's one " +
+                    "subcommand or as the one command of a subflow with no hooks, but readFlow gives it ${inside?.size ?: "no second command and"} commands",
+            )
+        }
+        return holder to inside.single()
+    }
+
+    /**
+     * The first `StepFinished` that says `Failed`, with a failure that is not a `Cancelled`, among the steps of
+     * the commands inside the second command. Null when there is none, as in a flow whose second command holds
+     * no commands.
+     */
+    private fun failedStepInsideSecondCommand(execution: Execution): StepFinished? {
+        val inside = execution.stepsStarted.filter { it.commandId.startsWith("$SECOND_COMMAND/") }.map { it.stepId }.toSet()
+        return execution.events.filterIsInstance<StepFinished>().firstOrNull { finished ->
+            val failure = (finished.outcome as? StepOutcome.Failed)?.failure
+            finished.stepId in inside && failure != null && failure !is Cancelled
+        }
     }
 
     @Test
@@ -563,7 +823,7 @@ abstract class FlowExecutorConformanceTest<Device> {
      * stopped it.
      */
     private fun failedStepOfFailingCommand(execution: Execution): StepFinished? {
-        val stepsOfCommand = execution.stepsStarted.filter { it.commandId == FAILING_COMMAND }.map { it.stepId }.toSet()
+        val stepsOfCommand = execution.stepsStarted.filter { it.commandId == SECOND_COMMAND }.map { it.stepId }.toSet()
         return execution.events.filterIsInstance<StepFinished>().firstOrNull { finished ->
             val failure = (finished.outcome as? StepOutcome.Failed)?.failure
             finished.stepId in stepsOfCommand && failure != null && failure !is Cancelled
@@ -571,11 +831,12 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     /**
-     * The tests that read the second command of [ConformanceScenario.SecondStepFails] need it to hold no other
-     * commands, so that the step that fails is a step of that command. A flow whose second command is a loop
+     * The tests that read the second command of [ConformanceScenario.SecondStepFails] and of
+     * [ConformanceScenario.CarriesOnAfterAFailure] need it to hold no other commands, so that the step that
+     * fails is a step of that command. A flow whose second command is a loop
      * or runs a subflow is the harness's mistake, and is reported as one.
      */
-    private fun checkFailingCommandHoldsNothing(execution: Execution) {
+    private fun checkSecondCommandHoldsNothing(execution: Execution) {
         val flow = try {
             harness.executor.readFlow(execution.flowFile)
         } catch (ignored: InvalidFlowException) {
@@ -603,14 +864,6 @@ abstract class FlowExecutorConformanceTest<Device> {
         assertWithMessage(
             "$scenario: step ${finished.stepId} finished. The steps that named it as their parent and had not finished by then",
         ).that(open.filterValues { it == finished.stepId }.keys).isEmpty()
-    }
-
-    /** The id of the one step of a command that holds other commands and executes once. */
-    private fun stepOf(execution: Execution, command: CommandInfo, what: String): Int {
-        val steps = execution.stepsStarted.filter { it.commandId == command.id }.map { it.stepId }
-        assertWithMessage("${execution.scenario}: the steps of $what (${command.id}). It executes once, so it must have exactly one")
-            .that(steps).hasSize(1)
-        return steps.single()
     }
 
     /**
@@ -764,8 +1017,12 @@ abstract class FlowExecutorConformanceTest<Device> {
                     fail("${scenario.label}: the harness's flow must not load, but readFlow did not throw InvalidFlowException")
                 }
             }
+            ConformanceScenario.FailsInsideACommand -> checkVerdict(execution, Verdict.Failed, "fail inside its second command")
             // The runner checks this scenario when it cancels: see runToEnd.
             ConformanceScenario.WaitsUntilCancelled -> Unit
+            // That these two flows pass is a rule, which their own tests check: a step in them fails, and an
+            // executor that fails the flow for it has broken the rule. So a wrong verdict is not the harness's.
+            ConformanceScenario.CarriesOnAfterAFailure, ConformanceScenario.RetryPassesAtSecondAttempt -> Unit
         }
     }
 
@@ -842,7 +1099,10 @@ abstract class FlowExecutorConformanceTest<Device> {
         val POLL_INTERVAL = 10.milliseconds
         const val LOOP_PASSES = 3
 
-        /** The id of the second top-level command, which is the one that fails in `SecondStepFails`. */
-        val FAILING_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 1)
+        val FIRST_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 0)
+
+        /** The id of the second top-level command, which is the one that fails in the scenarios where a flow fails. */
+        val SECOND_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 1)
+        val THIRD_COMMAND = CommandIds.inFlow(CommandIds.FlowList.Commands, 2)
     }
 }

@@ -54,12 +54,25 @@ class ConformanceSuiteCatchesFaultsTest {
         // The screenshot test fails too: it needs a step of the failing command that finishes Failed, and the
         // step that fails never finishes. Neither does the step that is cancelled, which the cancelled-step test
         // asks for.
-        Fault.DropsStepFinished to setOf("steps pair up", SCREENSHOT, CANCELLED_STEP),
+        // In the flow that fails inside its second command, the inner step never finishes either: it is not Failed, and its
+        // parent finishes while it is still open.
+        Fault.DropsStepFinished to setOf(
+            "steps pair up",
+            SCREENSHOT,
+            CANCELLED_STEP,
+            INSIDE_FAILURE,
+            "a parent is a step that is still open",
+        ),
         // Two parent tests fail too. When every step has the same id, a step inside a loop that finishes also
         // closes the id its parent has, and the parent a step names is looked up as the last step with that id,
         // which is the step before it. The loop test passes: the loop's one step and the parent each step inside
         // names have the same id.
+        // The three outcome tests of the newer scenarios fail too: a step's outcome is looked up by its id, and with
+        // one id for every step that finds the first step's.
         Fault.RepeatsStepIds to setOf(
+            WARNED,
+            RETRY_OUTCOMES,
+            INSIDE_FAILURE,
             "step ids increase",
             "steps pair up",
             "a parent is a step that is still open",
@@ -84,7 +97,12 @@ class ConformanceSuiteCatchesFaultsTest {
         // by command id, and no step carries those ids. The ids steps do carry are not command ids at all. The
         // screenshot test fails for the same reason: it finds the failing command's steps by command id. So does
         // the one-step test: no command has a step with its id.
+        // The tests that find the warned step, the retry and the failing pair by command id fail the same way.
         Fault.CountsCommandIds to setOf(
+            WARNED,
+            WARNED_SCREENSHOT,
+            RETRY_STEPS,
+            INSIDE_FAILURE,
             ONE_STEP,
             SCREENSHOT,
             "command ids match between readFlow and execute",
@@ -120,7 +138,12 @@ class ConformanceSuiteCatchesFaultsTest {
         // found for one use is the parent of the other use's steps. The screenshot test fails too: the step that
         // carries the failing command's id is its neighbour's, which passes. The one-step test fails too: in the
         // flow that ends at its second command, no step carries the first command's id.
+        // The warned step's tests and the inner failure's fail too: the second command's id is on its neighbour's step.
         Fault.PermutesCommandIds to setOf(
+            WARNED,
+            WARNED_SCREENSHOT,
+            CARRIES_ON,
+            INSIDE_FAILURE,
             ONE_STEP,
             "command ids match between readFlow and execute",
             SUBFLOW_PARENT,
@@ -142,10 +165,42 @@ class ConformanceSuiteCatchesFaultsTest {
         // runs the subflow, and that command's step carries its neighbour's id. The screenshot test fails too: it
         // looks for the second command by the id the contract gives it, and the failing step carries the third's.
         // The one-step test fails for the same reason: no step carries the id the contract gives the first command.
-        Fault.SwapsCommandInfoIds to setOf("command ids match between readFlow and execute", PARENT_FROM_ID, SCREENSHOT, ONE_STEP),
-        Fault.NestedStepsHaveNoParent to setOf(LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
-        Fault.ContainersHaveNoStep to setOf(ONE_STEP, LOOP_PARENT, SUBFLOW_PARENT, PARENT_FROM_ID),
-        Fault.ParentNotYetStarted to setOf(LOOP_PARENT, SUBFLOW_PARENT, "a parent is a step that is still open", PARENT_FROM_ID),
+        // The warned step's tests fail too: they look for the second and third commands by the ids the contract gives them.
+        Fault.SwapsCommandInfoIds to setOf(
+            "command ids match between readFlow and execute",
+            PARENT_FROM_ID,
+            SCREENSHOT,
+            ONE_STEP,
+            WARNED,
+            WARNED_SCREENSHOT,
+            CARRIES_ON,
+        ),
+        // The retry test and the inner failure test check the parent of the steps inside, and fail too.
+        Fault.NestedStepsHaveNoParent to setOf(
+            LOOP_PARENT,
+            SUBFLOW_PARENT,
+            PARENT_FROM_ID,
+            RETRY_STEPS,
+            INSIDE_FAILURE,
+        ),
+        // The retry and the command that holds the failure have no step either.
+        Fault.ContainersHaveNoStep to setOf(
+            ONE_STEP,
+            LOOP_PARENT,
+            SUBFLOW_PARENT,
+            PARENT_FROM_ID,
+            RETRY_STEPS,
+            INSIDE_FAILURE,
+        ),
+        // The retry test and the inner failure test check the parent of the steps inside, and fail too.
+        Fault.ParentNotYetStarted to setOf(
+            LOOP_PARENT,
+            SUBFLOW_PARENT,
+            "a parent is a step that is still open",
+            PARENT_FROM_ID,
+            RETRY_STEPS,
+            INSIDE_FAILURE,
+        ),
         Fault.ParentAlreadyFinished to setOf("a top-level step has no parent", "a parent is a step that is still open", PARENT_FROM_ID),
         Fault.ParentIsOutermostOpenStep to setOf(PARENT_FROM_ID),
         // The loop command has four steps where it executes once, a pass's step names a parent though its command
@@ -153,7 +208,11 @@ class ConformanceSuiteCatchesFaultsTest {
         // the scripted subflow holds a loop, and its passes' steps name the loop's step as their parent, not the
         // step of the command that runs the subflow.
         Fault.LoopHasAStepPerPass to setOf(ONE_STEP, PARENT_FROM_ID, LOOP_PARENT, SUBFLOW_PARENT),
-        Fault.ParentFinishesBeforeChild to setOf("a parent is a step that is still open"),
+        // The inner failure test fails too: the step that holds the failed step finishes before it.
+        Fault.ParentFinishesBeforeChild to setOf(
+            "a parent is a step that is still open",
+            INSIDE_FAILURE,
+        ),
         // The artifact test fails too: the log is listed, and it was not announced before FlowFinished.
         Fault.SendsEventAfterFlowFinished to setOf("flow finished always fires", "flow finished fires after a cancel", ANNOUNCED),
         Fault.InvalidFlowHasNoDiagnostics to setOf("a flow that does not load still finishes"),
@@ -172,9 +231,28 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.AlsoAnnouncesAnAbsolutePath to setOf(ANNOUNCED),
         // Two tests fail, and both should: the screenshot is a file under a listed folder that nobody announced,
         // and the failed step has no ArtifactWritten of its own.
-        Fault.DoesNotAnnounceTheScreenshot to setOf(ANNOUNCED, SCREENSHOT),
-        Fault.TakesNoFailureScreenshot to setOf(SCREENSHOT),
-        Fault.FailureScreenshotHasNoStep to setOf(SCREENSHOT),
+        // The same goes for the warned step, the failed attempt and the step that fails inside another command.
+        Fault.DoesNotAnnounceTheScreenshot to setOf(
+            ANNOUNCED,
+            SCREENSHOT,
+            WARNED_SCREENSHOT,
+            RETRY_SCREENSHOT,
+            INSIDE_SCREENSHOT,
+        ),
+        // Every step that fails by itself has no screenshot: the warned one, the failed attempt and the inner one too.
+        Fault.TakesNoFailureScreenshot to setOf(
+            SCREENSHOT,
+            WARNED_SCREENSHOT,
+            RETRY_SCREENSHOT,
+            INSIDE_SCREENSHOT,
+        ),
+        // Every such screenshot has no step: the warned step's, the failed attempt's and the inner step's too.
+        Fault.FailureScreenshotHasNoStep to setOf(
+            SCREENSHOT,
+            WARNED_SCREENSHOT,
+            RETRY_SCREENSHOT,
+            INSIDE_SCREENSHOT,
+        ),
         // The failing command has two steps where it executes once, and the inner one names a parent though its
         // command is top-level. The screenshot test fails too: it reads the command's one step, and there are two.
         Fault.FailingCommandHasTwoSteps to setOf(ONE_STEP, PARENT_FROM_ID, SCREENSHOT),
@@ -189,13 +267,22 @@ class ConformanceSuiteCatchesFaultsTest {
         // The screenshot test passes, as it must: the failed step has an ArtifactWritten of kind SCREENSHOT. What
         // gives the fault away is that the file it names is listed as the log.
         Fault.AnnouncesTheLogAsTheScreenshot to setOf(ANNOUNCEMENT),
-        Fault.ContinuesAfterFailure to setOf(STOPS_AFTER_FAILURE),
+        // It goes on after a failure inside a command as well.
+        Fault.ContinuesAfterFailure to setOf(
+            STOPS_AFTER_FAILURE,
+            INSIDE_STOPS,
+        ),
         Fault.FailedResultHasNoFailure to setOf(FAILED_FLOW),
         Fault.CancelledStepReportsPassed to setOf(CANCELLED_STEP),
         Fault.StartsStepsAfterCancel to setOf(NO_STEP_AFTER_CANCEL),
         Fault.WritesManifestAfterFlowFinished to setOf(MANIFEST),
-        // The five tests that read the flow fail. The flow that must not load is not among them.
+        // The five older tests that read the flow fail. The flow that must not load is not among them.
+        // So do the retry's three tests and the inner failure test, which find their commands in what readFlow gives.
         Fault.ReadFlowRejectsEveryFlow to setOf(
+            RETRY_STEPS,
+            RETRY_OUTCOMES,
+            RETRY_SCREENSHOT,
+            INSIDE_FAILURE,
             ONE_STEP,
             "command ids match between readFlow and execute",
             "a subflow used twice gives two sets of command ids",
@@ -210,6 +297,23 @@ class ConformanceSuiteCatchesFaultsTest {
         // Failed in a flow that goes on.
         Fault.FirstCommandRetries to emptySet(),
         Fault.TopLevelPassHasTwoSteps to setOf(ONE_STEP),
+        Fault.WarnedStepReportsFailed to setOf(WARNED),
+        Fault.WarnedStepReportsPassed to setOf(WARNED),
+        // The one-step test fails too: the third command executes once in that flow, and has no step.
+        Fault.StopsAfterAWarnedStep to setOf(CARRIES_ON, ONE_STEP),
+        Fault.WarnedStepFailsTheFlow to setOf(CARRIED_ON_VERDICT),
+        Fault.TakesNoScreenshotForAWarnedStep to setOf(WARNED_SCREENSHOT),
+        Fault.FailedAttemptReportsWarned to setOf(RETRY_OUTCOMES),
+        Fault.FailedAttemptReportsPassed to setOf(RETRY_OUTCOMES),
+        // The outcome and screenshot tests have nothing to read when the command inside has one step, and say nothing.
+        Fault.SkipsTheFailedAttemptsStep to setOf(RETRY_STEPS),
+        Fault.RetryStepReportsFailed to setOf(RETRY_OUTCOMES),
+        // The retry has three steps where it executes once, and an attempt's step names a parent though its
+        // command is top-level.
+        Fault.RetryHasAStepPerAttempt to setOf(RETRY_STEPS, ONE_STEP, PARENT_FROM_ID),
+        Fault.ContainerReportsPassed to setOf(INSIDE_FAILURE),
+        Fault.ContainerReportsWarned to setOf(INSIDE_FAILURE),
+        Fault.ContainerCarriesAnotherFailure to setOf(INSIDE_FAILURE),
     )
 
     @Test
@@ -253,8 +357,18 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 27
+        const val RULE_TESTS = 37
 
+        const val WARNED = "a step whose command was told to carry on finishes Warned"
+        const val WARNED_SCREENSHOT = "a warned step has a screenshot"
+        const val CARRIES_ON = "the flow carries on after a warned step"
+        const val CARRIED_ON_VERDICT = "a flow that carried on after a failure passes"
+        const val RETRY_STEPS = "a retry has one step, and its command a step for each attempt"
+        const val RETRY_OUTCOMES = "a failed attempt is Failed and the retry passes"
+        const val RETRY_SCREENSHOT = "a failed attempt has a screenshot"
+        const val INSIDE_FAILURE = "a step that holds a failed step fails with its failure"
+        const val INSIDE_SCREENSHOT = "a step that fails inside another command has a screenshot"
+        const val INSIDE_STOPS = "a failure inside a command stops the commands after it"
         const val ONE_STEP = "a command that executes once has one step"
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"

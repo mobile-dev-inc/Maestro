@@ -220,7 +220,7 @@ enum class Fault {
     /**
      * Gives a command that fails two steps, both `Failed` and both with the command's id: a step of its own, and
      * inside it a step for the attempt, which has the screenshot. A command has one step each time it executes,
-     * and an attempt is not a command.
+     * and an attempt is not a command. Only a top-level `fail` gets the second step.
      */
     FailingCommandHasTwoSteps,
 
@@ -269,13 +269,13 @@ enum class Fault {
     /** Throws `InvalidFlowException` from `readFlow` for every flow, also one that `execute` runs. */
     ReadFlowRejectsEveryFlow,
 
-    /** Reports the step that failed as `Passed`, and takes no screenshot for it. The flow still fails. */
+    /** Reports the step of a top-level `fail` as `Passed`, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsPassed,
 
-    /** Reports the step that failed as `Warned`, and takes no screenshot for it. The flow still fails. */
+    /** Reports the step of a top-level `fail` as `Warned`, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsWarned,
 
-    /** Reports the step that failed as `Failed` with a `Cancelled` failure, and takes no screenshot for it. The flow still fails. */
+    /** Reports the step of a top-level `fail` as `Failed` with a `Cancelled` failure, and takes no screenshot for it. The flow still fails. */
     ReportsFailedStepAsCancelled,
 
     /**
@@ -287,6 +287,51 @@ enum class Fault {
 
     /** Gives each top-level `pass` command two steps, one after the other, with the command's id and no parent. */
     TopLevelPassHasTwoSteps,
+
+    /** Reports the step of a `warn` command as `Failed`. The flow still carries on and passes. */
+    WarnedStepReportsFailed,
+
+    /** Reports the step of a `warn` command as `Passed`. It still takes the screenshot. */
+    WarnedStepReportsPassed,
+
+    /** Ends the flow after a `warn` step, with the verdict `Passed`, so the commands after it do not execute. */
+    StopsAfterAWarnedStep,
+
+    /** Carries on after a `warn` step, then reports the flow as `Failed` with that step's failure. */
+    WarnedStepFailsTheFlow,
+
+    /** Takes no screenshot for a `warn` step. */
+    TakesNoScreenshotForAWarnedStep,
+
+    /** Reports the step of a `flaky` command that failed as `Warned`. */
+    FailedAttemptReportsWarned,
+
+    /** Reports the step of a `flaky` command that failed as `Passed`. It still takes the screenshot. */
+    FailedAttemptReportsPassed,
+
+    /** Gives a `flaky` command no step for the attempt in which it fails. */
+    SkipsTheFailedAttemptsStep,
+
+    /** Reports the step of a retry that passed at its second attempt as `Failed`, with the first attempt's failure. The flow still passes. */
+    RetryStepReportsFailed,
+
+    /**
+     * Gives a retry one more step per attempt, under the retry's own step and with the retry's command id, and
+     * makes it the parent of that attempt's steps.
+     */
+    RetryHasAStepPerAttempt,
+
+    /** Reports the step of a loop or a subflow command as `Passed` when a step inside it failed. The flow still fails. */
+    ContainerReportsPassed,
+
+    /** Reports the step of a loop or a subflow command as `Warned` when a step inside it failed. The flow still fails. */
+    ContainerReportsWarned,
+
+    /**
+     * Gives the step of a loop or a subflow command a failure of its own when a step inside it failed, with
+     * another message than the inner step's.
+     */
+    ContainerCarriesAnotherFailure,
 }
 
 /**
@@ -297,6 +342,8 @@ enum class Fault {
  *
  * - `pass`: a step that passes.
  * - `fail`: a step that fails.
+ * - `warn`: a step that fails in a command told to carry on. The step finishes `Warned`, with a screenshot,
+ *   and the flow goes on.
  * - `wait`: a step that waits on the device until the execution is cancelled.
  * - `flaky`: a step that fails the first time the command executes, with a screenshot, and passes after that.
  * - `retry <command>`: executes the command, and once more if it failed. The retry has one step, and the
@@ -364,7 +411,7 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
             throw cancellation
         }
 
-        val result = run.finish(failure, sendFlowFinished = true)
+        val result = run.finish(failure ?: run.failureOfAWarnedStep, sendFlowFinished = true)
         if (fault == Fault.ThrowsOnFailure && failure != null) error("The flow failed: ${failure.message}")
         if (fault == Fault.ThrowsAfterPassing && failure == null) error("The flow passed")
         return result
@@ -387,11 +434,11 @@ class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor
     }
 }
 
-private enum class Action { Pass, Fail, Wait, Flaky, Retry, Loop, Run }
+private enum class Action { Pass, Fail, Warn, Wait, Flaky, Retry, Loop, Run }
 
 /** The commands that are one word and hold nothing. */
 private val ONE_WORD_ACTIONS =
-    mapOf("pass" to Action.Pass, "fail" to Action.Fail, "wait" to Action.Wait, "flaky" to Action.Flaky)
+    mapOf("pass" to Action.Pass, "fail" to Action.Fail, "warn" to Action.Warn, "wait" to Action.Wait, "flaky" to Action.Flaky)
 
 private class Script(val file: Path, val commands: List<ScriptCommand>, val files: List<Path>) {
     val name: String get() = file.fileName.toString().substringBeforeLast('.')
@@ -420,6 +467,7 @@ private data class ScriptCommand(
     val subflow: Script? = null,
 ) {
     val name: String get() = action.name.lowercase()
+    val holdsSteps: Boolean get() = action in setOf(Action.Loop, Action.Retry, Action.Run)
 
     fun toCommandInfo(): CommandInfo = CommandInfo(
         id = id,
@@ -527,6 +575,12 @@ private class ScriptRun(
     private var announcedLate: ArtifactWritten? = null
     private var stepWithoutScreenshot: Int? = null
     private val flakyCommandsThatFailed = mutableSetOf<String>()
+    private var failedAttempt: Failure? = null
+    private var stopped = false
+
+    /** Set only by the fault that fails a flow for a step it carried on after. */
+    var failureOfAWarnedStep: Failure? = null
+        private set
 
     /** A folder beside the output directory, where the faults that leave it put their files. */
     private val outsideDir: Path = outputDir.toAbsolutePath().let { it.resolveSibling("${it.fileName}-outside") }
@@ -738,13 +792,13 @@ private class ScriptRun(
             }
             if (failure != null && fault != Fault.ContinuesAfterFailure) return failure
             first = first ?: failure
+            if (stopped) return first
         }
         return first
     }
 
     private suspend fun runStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
-        val holdsSteps = command.action in setOf(Action.Loop, Action.Retry, Action.Run)
-        if (fault == Fault.ContainersHaveNoStep && holdsSteps) return perform(command, commandId, parentStepId)
+        if (hasNoStep(command)) return perform(command, commandId, parentStepId)
         val stepId = nextStepId()
         val file = if (fault == Fault.ReportsTopLevelFile) flowFile.path else command.file
         val parent = reportedParent(stepId, parentStepId)
@@ -762,20 +816,54 @@ private class ScriptRun(
         } finally {
             openSteps.removeLast()
         }
-        if (failure != null && !holdsSteps) captureFailure(command, commandId, stepId, failure)
+        return finishStep(command, commandId, stepId, parentStepId, failure)
+    }
+
+    /** The faults that give a command no step: one that holds steps, or a `flaky` one in the attempt in which it fails. */
+    private fun hasNoStep(command: ScriptCommand): Boolean {
+        val failsThisTime = command.action == Action.Flaky && command.id !in flakyCommandsThatFailed
+        return (fault == Fault.ContainersHaveNoStep && command.holdsSteps) || (fault == Fault.SkipsTheFailedAttemptsStep && failsThisTime)
+    }
+
+    /** Ends a step that was not cancelled: the screenshot if it failed by itself, then its `StepFinished`. Returns what the flow is given. */
+    private suspend fun finishStep(command: ScriptCommand, commandId: String, stepId: Int, parentStepId: Int?, failure: Failure?): Failure? {
+        val topLevelFail = command.action == Action.Fail && parentStepId == null
+        if (failure != null && !command.holdsSteps) captureFailure(command, commandId, stepId, failure, topLevelFail)
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
-        if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
-        return failure
+        if (!dropped) emitStepFinished(stepFinished(stepId, outcomeOf(command, failure, topLevelFail)), nested = parentStepId != null)
+        return if (command.action == Action.Warn) carryOnAfter(failure) else failure
+    }
+
+    /** What the flow is given for a `warn` step: nothing, so it goes on. The faults end it there, or fail it at the end. */
+    private fun carryOnAfter(failure: Failure?): Failure? {
+        if (fault == Fault.StopsAfterAWarnedStep) stopped = true
+        if (fault == Fault.WarnedStepFailsTheFlow) failureOfAWarnedStep = failure
+        return null
     }
 
     /** What a step that failed by itself does before its `StepFinished`: it takes the screenshot, unless a fault says otherwise. */
-    private suspend fun captureFailure(command: ScriptCommand, commandId: String, stepId: Int, failure: Failure?) {
-        when (fault) {
-            Fault.ReportsFailedStepAsPassed, Fault.ReportsFailedStepAsWarned, Fault.ReportsFailedStepAsCancelled -> Unit
-            Fault.FailingCommandHasTwoSteps -> attempt(command, commandId, stepId, failure)
+    private suspend fun captureFailure(command: ScriptCommand, commandId: String, stepId: Int, failure: Failure?, topLevelFail: Boolean) {
+        val misreported = fault in setOf(Fault.ReportsFailedStepAsPassed, Fault.ReportsFailedStepAsWarned, Fault.ReportsFailedStepAsCancelled)
+        when {
+            topLevelFail && misreported -> Unit
+            topLevelFail && fault == Fault.FailingCommandHasTwoSteps -> attempt(command, commandId, stepId, failure)
+            command.action == Action.Warn && fault == Fault.TakesNoScreenshotForAWarnedStep -> Unit
             else -> takeFailureScreenshot(stepId)
         }
     }
+
+    /** The fault's step for one attempt of a retry, inside the retry's own step and with the retry's command id. */
+    private suspend fun attemptStep(command: ScriptCommand, commandId: String, parentStepId: Int?): Failure? {
+        val attempt = nextStepId()
+        emit(StepStarted(flowId, attempt, parentStepId, commandId, command.name, command.text, command.file, command.line, Instant.now()))
+        val failure = runAll(command.subcommands, parentStepId = attempt)
+        emit(stepFinished(attempt, failure))
+        return failure
+    }
+
+    /** One attempt of a retry: the commands inside it, once. */
+    private suspend fun attemptOf(command: ScriptCommand, commandId: String, stepId: Int?): Failure? =
+        if (fault == Fault.RetryHasAStepPerAttempt) attemptStep(command, commandId, stepId) else runAll(command.subcommands, parentStepId = stepId)
 
     /** The fault's second step of a command that failed, inside the command's own step. It has the screenshot. */
     private suspend fun attempt(command: ScriptCommand, commandId: String, parentStepId: Int, failure: Failure?) {
@@ -822,6 +910,7 @@ private class ScriptRun(
     private suspend fun perform(command: ScriptCommand, commandId: String, stepId: Int?): Failure? = when (command.action) {
         Action.Pass -> null
         Action.Fail -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails")
+        Action.Warn -> ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Line ${command.line} fails, and the flow goes on")
         Action.Wait -> {
             device.waitUntilCancelled()
             null
@@ -833,8 +922,9 @@ private class ScriptRun(
                 null
             }
         // A second attempt if the first failed. What the second attempt gives is what the retry gives.
-        Action.Retry -> runAll(command.subcommands, parentStepId = stepId)?.let {
-            runAll(command.subcommands, parentStepId = stepId)
+        Action.Retry -> attemptOf(command, commandId, stepId)?.let { first ->
+            failedAttempt = first
+            attemptOf(command, commandId, stepId)
         }
         Action.Loop -> (1..command.passes).firstNotNullOfOrNull {
             if (fault == Fault.LoopHasAStepPerPass && command.passes > 1) {
@@ -854,8 +944,10 @@ private class ScriptRun(
         const val MISSING_FILE = "${BundleLayout.LOGS_DIR}/crash.txt"
     }
 
-    private fun stepFinished(stepId: Int, failure: Failure?): StepFinished {
-        val outcome = outcomeOf(failure)
+    private fun stepFinished(stepId: Int, failure: Failure?): StepFinished =
+        stepFinished(stepId, if (failure == null) StepOutcome.Passed else StepOutcome.Failed(failure))
+
+    private fun stepFinished(stepId: Int, outcome: StepOutcome): StepFinished {
         val carried = when (outcome) {
             is StepOutcome.Failed -> outcome.failure
             is StepOutcome.Warned -> outcome.failure
@@ -864,13 +956,47 @@ private class ScriptRun(
         return StepFinished(flowId, stepId, outcome, carried, consoleOutput = emptyList(), finishedAt = Instant.now())
     }
 
-    /** A step's outcome. The faults misreport a step that failed, and leave a cancelled one alone. */
-    private fun outcomeOf(failure: Failure?): StepOutcome = when {
-        failure == null -> StepOutcome.Passed
-        failure is Cancelled -> StepOutcome.Failed(failure)
-        fault == Fault.ReportsFailedStepAsPassed -> StepOutcome.Passed
-        fault == Fault.ReportsFailedStepAsWarned -> StepOutcome.Warned(failure)
-        fault == Fault.ReportsFailedStepAsCancelled ->
+    /** A step's outcome: `Warned` for a `warn` step, `Failed` for any other that has a failure. The faults misreport it. */
+    private fun outcomeOf(command: ScriptCommand, failure: Failure?, topLevelFail: Boolean): StepOutcome = when {
+        failure == null -> outcomeWithoutFailure(command)
+        topLevelFail -> outcomeOfATopLevelFail(failure)
+        command.action == Action.Warn -> outcomeOfAWarn(failure)
+        command.action == Action.Flaky -> outcomeOfAFailedAttempt(failure)
+        command.action == Action.Loop || command.action == Action.Run -> outcomeOfAHolder(command, failure)
+        else -> StepOutcome.Failed(failure)
+    }
+
+    private fun outcomeOfAWarn(failure: Failure): StepOutcome = when (fault) {
+        Fault.WarnedStepReportsFailed -> StepOutcome.Failed(failure)
+        Fault.WarnedStepReportsPassed -> StepOutcome.Passed
+        else -> StepOutcome.Warned(failure)
+    }
+
+    private fun outcomeOfAFailedAttempt(failure: Failure): StepOutcome = when (fault) {
+        Fault.FailedAttemptReportsWarned -> StepOutcome.Warned(failure)
+        Fault.FailedAttemptReportsPassed -> StepOutcome.Passed
+        else -> StepOutcome.Failed(failure)
+    }
+
+    /** The outcome of a loop or a subflow command when a step inside it failed. */
+    private fun outcomeOfAHolder(command: ScriptCommand, failure: Failure): StepOutcome = when (fault) {
+        Fault.ContainerReportsPassed -> StepOutcome.Passed
+        Fault.ContainerReportsWarned -> StepOutcome.Warned(failure)
+        Fault.ContainerCarriesAnotherFailure ->
+            StepOutcome.Failed(ExpectationFailed(code = FailureCodes.EXPECTATION_FAILED, message = "Something inside line ${command.line} failed"))
+        else -> StepOutcome.Failed(failure)
+    }
+
+    private fun outcomeWithoutFailure(command: ScriptCommand): StepOutcome {
+        val earlier = failedAttempt
+        val retried = command.action == Action.Retry && earlier != null
+        return if (fault == Fault.RetryStepReportsFailed && retried) StepOutcome.Failed(checkNotNull(earlier)) else StepOutcome.Passed
+    }
+
+    private fun outcomeOfATopLevelFail(failure: Failure): StepOutcome = when (fault) {
+        Fault.ReportsFailedStepAsPassed -> StepOutcome.Passed
+        Fault.ReportsFailedStepAsWarned -> StepOutcome.Warned(failure)
+        Fault.ReportsFailedStepAsCancelled ->
             StepOutcome.Failed(Cancelled(code = FailureCodes.CANCELLED, message = "Nobody cancelled this step"))
         else -> StepOutcome.Failed(failure)
     }

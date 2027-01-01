@@ -31,7 +31,7 @@ interface ConformanceHarness<Device> {
  * A flow may nest deeper than its scenario asks, such as a loop inside the subflow. The suite checks the
  * parent of every step in every scenario, however deep, so deeper flows check more.
  *
- * In the three scenarios where every step passes, every command that is not inside a loop or a retry must
+ * In the five scenarios where the flow passes, every command that is not inside a loop or a retry must
  * execute exactly once, also the commands of a subflow: the suite expects exactly one step for each. So such
  * a flow has no command that is skipped together with what it holds.
  */
@@ -75,6 +75,40 @@ enum class ConformanceScenario {
 
     /** A flow the executor cannot load, such as one with a command that does not exist. */
     DoesNotLoad,
+
+    /**
+     * Exactly three top-level commands, none of which holds other commands. The first passes. The second fails
+     * and was told to carry on after a failure (in Maestro's flow syntax, a command marked optional). The third
+     * passes, and the flow passes.
+     *
+     * The second command must be one that touches the device, such as an assertion or a tap. Its step finishes
+     * `Warned`, and the fake device must be able to take a screenshot: the suite expects one announced with
+     * that step's id.
+     */
+    CarriesOnAfterAFailure,
+
+    /**
+     * One top-level command, a retry, with one command inside it. The command inside fails in the first
+     * attempt and passes in the second, so the retry and the flow pass. The harness's fake device has to make
+     * that happen: for example, an element that is missing the first time it is asked for and there the second.
+     *
+     * The command inside must be one that touches the device. Its first step finishes `Failed`, and the fake
+     * device must be able to take a screenshot: the suite expects one announced with that step's id. `readFlow`
+     * gives the command inside as the retry's one subcommand.
+     */
+    RetryPassesAtSecondAttempt,
+
+    /**
+     * At least three top-level commands. The first passes. The second holds exactly one command, which fails:
+     * it is a loop (one pass is enough) or a command that runs a subflow file with one command and no hooks.
+     * Nothing carries on after the failure, so the second command fails with it, the rest do not execute, and
+     * the flow fails.
+     *
+     * The command inside must be one that touches the device, and the fake device must be able to take a
+     * screenshot: the suite expects one announced with the id of that command's step. `readFlow` gives the
+     * command inside as the second command's one subcommand, or as the one command of its subflow.
+     */
+    FailsInsideACommand,
 }
 
 /**
