@@ -326,6 +326,67 @@ class DeviceCoreAdapterTest {
     }
 
     /**
+     * device-core's own records give a blocked tap the flags it read and no box, so the case after this one is
+     * what a device gives today. Its evidence type can carry the box, and the element is there when it does.
+     */
+    @Test
+    fun `a blocked tap's evidence carries the element device-core found, its flags and a reason`() {
+        device.tapAnswers = { element ->
+            RecordingDevice.acted(element.toString()).copy(
+                outcome = Outcome.Blocked("another element is in front of it"),
+                actionability = FLAGS,
+                waitedMs = 5000,
+                actedOn = BOX,
+            )
+        }
+
+        val evidence = perform(TapOnStep(element(text = "A"))).evidence
+
+        assertThat(evidence?.element).isEqualTo(SEEN)
+        assertThat(evidence?.waitedMs).isEqualTo(5000)
+        assertThat(evidence?.notFoundReason).contains("another element is in front of it")
+    }
+
+    /**
+     * With no box there is no element to carry the flags, so the reason names each flag device-core read as
+     * false: in [FLAGS] that is `stable` alone, since `enabled` could not be measured. A blocked tap device-core
+     * says nothing more of still has a reason.
+     */
+    @Test
+    fun `a blocked tap with no bounds has no element, and its reason names the flags that were false`() {
+        device.tapAnswers = { element ->
+            val blocked = Outcome.Blocked("it was still moving when the wait ran out")
+            RecordingDevice.acted(element.toString()).copy(outcome = blocked, actionability = FLAGS, waitedMs = 5000)
+        }
+        val moving = perform(TapOnStep(element(text = "A"))).evidence
+
+        device.tapAnswers = { element -> RecordingDevice.acted(element.toString()).copy(outcome = Outcome.Blocked()) }
+        val unexplained = perform(TapOnStep(element(text = "A"))).evidence
+
+        assertThat(moving?.element).isNull()
+        assertThat(moving?.waitedMs).isEqualTo(5000)
+        assertThat(moving?.notFoundReason).contains("not still")
+        assertThat(moving?.notFoundReason).doesNotContain("enabled")
+        assertThat(moving?.notFoundReason).contains("it was still moving when the wait ran out")
+        assertThat(unexplained?.element).isNull()
+        assertThat(unexplained?.notFoundReason).isNotEmpty()
+    }
+
+    /** Nothing was looked at, so there is no element and no reason no element matched. The failure's message says the screen could not be read. */
+    @Test
+    fun `a tap on a screen that could not be read has no element and no reason`() {
+        device.tapAnswers = { element ->
+            val unread = Outcome.Unavailable("the screen could not be read")
+            RecordingDevice.acted(element.toString()).copy(outcome = unread, waitedMs = 5000)
+        }
+
+        val performed = perform(TapOnStep(element(text = "A")))
+
+        assertThat(performed.outcome).isInstanceOf(StepOutcome.Failed::class.java)
+        assertThat(performed.evidence).isEqualTo(StepEvidence(element = null, waitedMs = 5000, notFoundReason = null))
+    }
+
+    /**
      * Two ways to find no element: nothing matched the selector, and one element matched it and the wait ran out
      * all the same. The reasons are the adapter's own words, so they are held to being there and to differing.
      */

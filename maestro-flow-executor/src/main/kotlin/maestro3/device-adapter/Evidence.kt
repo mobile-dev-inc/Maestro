@@ -23,7 +23,8 @@ internal fun stepEvidence(action: ActionEvidence): StepEvidence =
         waitedMs = action.waitedMs,
         notFoundReason = when (val outcome = action.outcome) {
             is Outcome.Absent -> notFoundReason(outcome.selector)
-            is Outcome.Acted, is Outcome.Blocked, is Outcome.Unavailable -> null
+            is Outcome.Blocked -> blockedReason(outcome.detail, action.actionability)
+            is Outcome.Acted, is Outcome.Unavailable -> null
         },
     )
 
@@ -68,4 +69,24 @@ private fun notFoundReason(searched: SelectorEvidence?): String {
         missing != null -> "no element matched ${missing.selector}"
         else -> "an element matched, but it was not in the state asked for before the wait ran out"
     }
+}
+
+/**
+ * Why an element that was found was not acted on. device-core gives a blocked act's flags and, today, no bounds,
+ * so the flags it read as false are named here, where they are not lost with the element. [detail] is what
+ * device-core says blocked the act, which it does not always say.
+ */
+private fun blockedReason(detail: String?, flags: Actionability): String {
+    val readFalse = listOf(
+        "attached" to flags.attached,
+        "visible" to flags.visible,
+        "enabled" to flags.enabled,
+        "hittable" to flags.hittable,
+        "still" to flags.stable,
+    ).filter { (_, flag) -> flag.measured() == false }.map { (name, _) -> "not $name" }
+    val found = when {
+        readFalse.isEmpty() -> "an element was found and could not be acted on"
+        else -> "an element was found, but it was ${readFalse.joinToString(" and ")}"
+    }
+    return found + detail?.let { ": $it" }.orEmpty()
 }
