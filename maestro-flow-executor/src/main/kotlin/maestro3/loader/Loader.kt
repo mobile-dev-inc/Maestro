@@ -33,7 +33,7 @@ internal class Loader(private val scriptSyntax: ScriptSyntax) {
             Resolved.Missing -> flowFile.text
             Resolved.Outside -> null
         }
-        val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path.normalize()
+        val ownPath = (found as? Resolved.Inside)?.realPath ?: flowFile.path
         val decoded = text?.let {
             decode(it, flowFile.path, scriptSyntax, files.mentioningFile(ownPath), needsAppId = flowFile.text == null)
         }
