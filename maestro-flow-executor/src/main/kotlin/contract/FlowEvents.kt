@@ -83,12 +83,17 @@ data class StepStarted(
  *
  * Three outcomes are fixed. A step that was open when the caller cancelled the flow finishes
  * [StepOutcome.Failed] with a [Cancelled] failure. A loop, retry or subflow step that fails because a step
- * inside it failed finishes [StepOutcome.Failed] with that step's failure. And a step inside a retry whose
+ * inside it failed finishes [StepOutcome.Failed] with that step's failure, unless its own command was told to
+ * carry on after a failure (in Maestro's flow syntax, a command marked optional): then it finishes
+ * [StepOutcome.Warned] with that failure, and the flow carries on. And a step inside a retry whose
  * command fails finishes [StepOutcome.Failed], with its failure and the usual try at a screenshot, even when
  * a later attempt passes: the retry's step then finishes [StepOutcome.Passed].
  *
  * So a `Failed` step can appear in a flow whose verdict is `Passed`. Only the result's verdict
  * ([FlowExecutionResult.verdict]) says whether the flow failed.
+ *
+ * [StepOutcome.Warned] always means the same: the command failed and the flow was told to carry on, so later
+ * commands execute and the flow can still pass.
  *
  * The event carries no files. A failure screenshot or hierarchy, when the executor captured one, is an
  * [ArtifactWritten] with the step's id.
