@@ -42,7 +42,7 @@ class ImportRulesTest {
         assertWithMessage("The Kotlin files found in $MAIN_SOURCES").that(files).isNotEmpty()
 
         val misplaced = files.mapNotNull { file ->
-            val folder = MAIN_SOURCES.relativize(file).parent?.joinToString(".")
+            val folder = MAIN_SOURCES.relativize(file).parent?.joinToString(".") { it.toString().replace("-", "") }
             val expected = listOfNotNull(ROOT_PACKAGE, folder).joinToString(".")
             val declared = packageOf(file)
             if (declared == expected) null else "${MAIN_SOURCES.relativize(file)} declares package $declared, not $expected"
@@ -70,6 +70,132 @@ class ImportRulesTest {
         val javaFiles = filesIn(main, extension = "java").map { main.relativize(it).toString() }
 
         assertWithMessage("Java files under $main").that(javaFiles).isEmpty()
+    }
+
+    // The rules for maestro3. Each one reads the files under src/main/kotlin/maestro3 and asks SourceRules, whose
+    // own test shows every rule refusing a snippet. The six folder rules are the design's component table: a
+    // folder's name is what the component is, and the test's name is what it must not know about.
+
+    @Test
+    fun `commands know nothing outside the flow model`() {
+        assertMaestro3FolderImports("commands")
+    }
+
+    @Test
+    fun `loader knows nothing of the device or of executing scripts`() {
+        assertMaestro3FolderImports("loader")
+    }
+
+    @Test
+    fun `interpreter knows nothing of YAML, Device, Screen or the filesystem`() {
+        assertMaestro3FolderImports("interpreter")
+    }
+
+    @Test
+    fun `script-engine knows nothing of commands or the device`() {
+        assertMaestro3FolderImports("script-engine")
+    }
+
+    @Test
+    fun `device-adapter knows nothing of flows, scripts or scope`() {
+        assertMaestro3FolderImports("device-adapter")
+    }
+
+    @Test
+    fun `executor holds the only wiring`() {
+        assertMaestro3FolderImports("executor")
+    }
+
+    /** No folder's list admits either one, so the folder rules already refuse them. This test says so by name. */
+    @Test
+    fun `maestro3 imports nothing from maestro2 or maestro-orchestra`() {
+        val forbidden = maestro3Sources().flatMap { SourceRules.importViolations(it) }.filter { violation ->
+            OTHER_EXECUTOR_PACKAGES.any { violation.contains(" imports $it") }
+        }
+
+        assertWithMessage("Imports of $OTHER_EXECUTOR_PACKAGES under $MAESTRO3_SOURCES").that(forbidden).isEmpty()
+    }
+
+    @Test
+    fun `maestro3 makes no banned call`() {
+        val calls = maestro3Sources().flatMap { SourceRules.bannedCalls(it) }
+
+        assertWithMessage("Banned calls under $MAESTRO3_SOURCES").that(calls).isEmpty()
+    }
+
+    @Test
+    fun `maestro3 touches files only through the loader's resolve function and the artifact writer`() {
+        val accesses = maestro3Sources().flatMap { SourceRules.rawFileAccess(it) }
+
+        assertWithMessage("File access under $MAESTRO3_SOURCES outside ${SourceRules.FILE_ACCESS_ALLOWED}").that(accesses).isEmpty()
+    }
+
+    @Test
+    fun `maestro3 catches only where a failure gets its type`() {
+        val catches = maestro3Sources().flatMap { SourceRules.catchOutsideAllowedFiles(it) }
+
+        assertWithMessage("Catches under $MAESTRO3_SOURCES outside ${SourceRules.CATCH_ALLOWED.keys}").that(catches).isEmpty()
+    }
+
+    @Test
+    fun `no when over a command, a step, a failure or an outcome has an else`() {
+        val members = familyMembers(MAESTRO3_SOURCES.resolve("commands"), COMMAND_FAMILIES) +
+            familyMembers(MAIN_SOURCES.resolve("contract"), CONTRACT_FAMILIES)
+        assertWithMessage("The cases of Failure and StepOutcome found in $MAIN_SOURCES/contract")
+            .that(members.keys).containsAtLeast("ExpectationFailed", "InternalError", "Passed", "Failed")
+
+        val elses = maestro3Sources().flatMap { SourceRules.elseOverSealedFamily(it, members) }
+
+        assertWithMessage("Whens under $MAESTRO3_SOURCES with an else beside a member of a sealed family").that(elses).isEmpty()
+    }
+
+    @Test
+    fun `an Expr is read only by the evaluator`() {
+        val reads = maestro3Sources().flatMap { SourceRules.exprReadOutsideEvaluator(it) }
+
+        assertWithMessage("Uses of a case of Expr under $MAESTRO3_SOURCES outside the evaluator").that(reads).isEmpty()
+    }
+
+    /** A folder with no rule would be checked by none of the folder tests above. So would a Kotlin file beside the folders. */
+    @Test
+    fun `every folder under maestro3 has a rule`() {
+        val unruled = entriesOf(MAESTRO3_SOURCES)
+            .filter { if (Files.isDirectory(it)) it.fileName.toString() !in SourceRules.MAESTRO3_FOLDERS else it.extension == "kt" }
+            .map { MAIN_SOURCES.relativize(it).toString() }
+
+        assertWithMessage("Folders and Kotlin files directly under $MAESTRO3_SOURCES that no rule in SourceRules.MAESTRO3_FOLDERS covers")
+            .that(unruled).isEmpty()
+    }
+
+    @Test
+    fun `all six component folders exist, each with a Kotlin file`() {
+        val missing = SourceRules.MAESTRO3_FOLDERS.keys.filter { kotlinFilesIn(MAESTRO3_SOURCES.resolve(it)).isEmpty() }
+
+        assertWithMessage("Component folders under $MAESTRO3_SOURCES with no Kotlin file").that(missing).isEmpty()
+    }
+
+    /** Checks the imports of every Kotlin file in one folder of `maestro3`. A folder with no files passes. */
+    private fun assertMaestro3FolderImports(folder: String) {
+        val forbidden = sourcesIn(MAESTRO3_SOURCES.resolve(folder)).flatMap { SourceRules.importViolations(it) }
+
+        assertWithMessage("Files in $MAESTRO3_SOURCES/$folder may import only what starts with one of ${SourceRules.MAESTRO3_FOLDERS[folder]}")
+            .that(forbidden).isEmpty()
+    }
+
+    /** The members of the sealed interfaces named in [parents] that a folder declares, each with its package. */
+    private fun familyMembers(folder: Path, parents: Set<String>): Map<String, String> =
+        sourcesIn(folder).fold(emptyMap()) { found, file -> found + SourceRules.sealedFamilyMembers(file, parents) }
+
+    private fun maestro3Sources(): List<SourceFile> = sourcesIn(MAESTRO3_SOURCES)
+
+    /** Every Kotlin file in a folder and in the folders inside it, as [SourceRules] reads one. */
+    private fun sourcesIn(folder: Path): List<SourceFile> =
+        kotlinFilesIn(folder).map { SourceFile(path = MAIN_SOURCES.relativize(it).joinToString("/"), text = it.readText()) }
+
+    /** What is directly in a folder, or nothing if it is not there. */
+    private fun entriesOf(folder: Path): List<Path> {
+        if (!Files.isDirectory(folder)) return emptyList()
+        return Files.list(folder).use { paths -> paths.sorted().toList() }
     }
 
     /**
@@ -132,5 +258,16 @@ class ImportRulesTest {
         val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
 
         val LINE_COMMENT = Regex("""//.*""")
+
+        val MAESTRO3_SOURCES: Path = MAIN_SOURCES.resolve("maestro3")
+
+        /** The packages of the Maestro 2 executor and of `maestro-orchestra`. */
+        val OTHER_EXECUTOR_PACKAGES = listOf("$ROOT_PACKAGE.maestro2.", "maestro.orchestra.")
+
+        /** The sealed interfaces in `maestro3/commands` whose members a `when` has to list. */
+        val COMMAND_FAMILIES = setOf("FlowCommand", "ControlCommand", "DeviceCommand", "DeviceStep")
+
+        /** The same, in `contract`. */
+        val CONTRACT_FAMILIES = setOf("Failure", "StepOutcome")
     }
 }
