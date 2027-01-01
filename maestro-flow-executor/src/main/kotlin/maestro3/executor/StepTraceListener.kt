@@ -13,8 +13,8 @@ import maestro.flowexecutor.maestro3.interpreter.StepEvidenceListener
  * gives `execute`.
  *
  * A line has the step's id as `stepIndex`, `backendId`, the command's name as `command.type`, and a `verdict`.
- * A step that chose an element and tapped it has the element as `chosenElement`: its bounds, and where the tap
- * landed as `centerX` and `centerY`, all in pixels.
+ * A step that chose an element has it as `chosenElement`: its bounds, and as `centerX` and `centerY` where the
+ * tap landed, or the middle of the bounds for a step that did not tap, all in pixels.
  * A step that ended with a failure has it as `error`: its code as `type`, and its message.
  *
  * @param sink where the lines go. The caller opens it and closes it.
@@ -45,15 +45,15 @@ private class StepTraceListener(private val sink: Appendable) : FlowListener, St
         line.putObject("command").put("type", commandOf.remove(event.stepId))
         line.put("verdict", if (event.failure == null) "PASS" else "FAIL")
         val element = evidenceOf.remove(event.stepId)?.element
-        val tappedAt = element?.tapPoint
-        if (element != null && tappedAt != null) {
+        if (element != null) {
+            val bounds = element.bounds
             line.putObject("chosenElement")
-                .put("x", element.bounds.x)
-                .put("y", element.bounds.y)
-                .put("width", element.bounds.width)
-                .put("height", element.bounds.height)
-                .put("centerX", tappedAt.x)
-                .put("centerY", tappedAt.y)
+                .put("x", bounds.x)
+                .put("y", bounds.y)
+                .put("width", bounds.width)
+                .put("height", bounds.height)
+                .put("centerX", element.tapPoint?.x ?: (bounds.x + bounds.width / 2))
+                .put("centerY", element.tapPoint?.y ?: (bounds.y + bounds.height / 2))
         }
         event.failure?.let { line.putObject("error").put("type", it.code).put("message", it.message) }
         sink.append(json.writeValueAsString(line)).append('\n')
