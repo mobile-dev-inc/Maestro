@@ -12,6 +12,7 @@ import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Skipped
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
 import maestro.flowexecutor.maestro3.commands.InputTextStep
@@ -201,7 +202,7 @@ class RepeatTest {
     }
 
     @Test
-    fun `repeat zero times passes and executes nothing`() {
+    fun `repeat zero times is skipped and executes nothing`() {
         val flow = """
             appId: com.example
             ---
@@ -215,7 +216,7 @@ class RepeatTest {
         val execution = execute(flow, device)
 
         assertThat(execution.events.filterIsInstance<StepStarted>().map { it.name }).containsExactly("repeat")
-        assertThat(execution.steps.map { it.outcome }).containsExactly(Passed)
+        assertThat(execution.steps.map { it.outcome }).containsExactly(Skipped)
         assertThat(device.steps).isEmpty()
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
