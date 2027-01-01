@@ -172,7 +172,10 @@ class ImportRulesTest {
 
     @Test
     fun `the artifact writer knows nothing of where the workspace is`() {
-        val writer = maestro3Sources().filter { it.path == "maestro3/executor/ArtifactWriter.kt" }
+        val executor = sourcesIn(MAESTRO3_SOURCES.resolve("executor"))
+        val writer = executor.filter { it.path == "maestro3/executor/ArtifactWriter.kt" }
+        // Once the folder has files, a writer under another name would make this test pass for nothing.
+        if (executor.isNotEmpty()) assertWithMessage("$MAESTRO3_SOURCES/executor/ArtifactWriter.kt").that(writer).hasSize(1)
         val forbidden = writer.flatMap { SourceRules.importViolations(it) }
 
         assertWithMessage("What $MAESTRO3_SOURCES/executor/ArtifactWriter.kt may not import or name").that(forbidden).isEmpty()
@@ -184,6 +187,14 @@ class ImportRulesTest {
         val forbidden = listeners.flatMap { SourceRules.importViolations(it) }
 
         assertWithMessage("What the listeners in $MAESTRO3_SOURCES/executor may not import or name").that(forbidden).isEmpty()
+    }
+
+    /** The test above knows a listener by its file's name, so a listener in a file named otherwise would escape it. */
+    @Test
+    fun `every listener is in executor, in a file named for one`() {
+        val misnamed = maestro3Sources().flatMap { SourceRules.misnamedListeners(it) }
+
+        assertWithMessage("Listeners under $MAESTRO3_SOURCES outside executor, or in a file not named *Listener.kt").that(misnamed).isEmpty()
     }
 
     /** An alias could be imported where the type it stands for could not. */

@@ -14,8 +14,18 @@ class SourceFile(val path: String, val text: String)
  * outside `maestro3/` is not checked.
  *
  * The rules read text, not types, so each one is a list of the ways of writing something, and a way that is
- * not on the list passes. Known gaps: an import with an alias (`import a.B as C`) hides `B` from the `else`
- * rule, and a `when` whose subject has a family's type but whose branches name no member is not seen.
+ * not on the list passes. Known gaps:
+ * - The `else` rule reads a `when` whose branches name a member. It does not see `if (failure is X) ... else ...`,
+ *   a `when` over something else that stands for the member (`when (command.name) { "runScript" -> ... }`), or
+ *   a `when` whose subject has a family's type and whose branches name no member.
+ * - A type can be reached without being named: `adapter.device.screen` from `executor/` if the adapter's device
+ *   is not private, or a class that wraps a device-core type in place of the refused `typealias`.
+ * - A public helper in one of the evaluator's three files (`fun <T> Expr<T>.literalOrNull()`) lets any folder
+ *   read an `Expr`. In `loader/`, `expr == Literal(0)` reads one by equality.
+ * - A name written in full is looked for in a fixed list of packages, while an import is held to a list of what
+ *   is allowed. `org.slf4j.LoggerFactory.getLogger(...)` written in full passes.
+ * - `loader/YamlTree.kt` may read `.value`, so a helper elsewhere in the loader whose inferred type is a case
+ *   of `Expr` could be read there without a name.
  */
 object SourceRules {
     private const val ROOT_PACKAGE = "maestro.flowexecutor"
@@ -24,7 +34,19 @@ object SourceRules {
     private const val MAESTRO3_FOLDER = "maestro3/"
 
     /** What every folder may import, beside itself. */
-    private val EVERY_FOLDER = listOf("kotlin.", "java.", "kotlinx.coroutines.", "$ROOT_PACKAGE.contract.")
+    private val EVERY_FOLDER = listOf("kotlin.", "java.", "kotlinx.coroutines.")
+
+    private const val CONTRACT = "$ROOT_PACKAGE.contract."
+
+    /**
+     * What `commands`, the script engine and the device adapter need from the contract: failures, their codes,
+     * a step's outcome and a diagnostic. The rest of the contract is about flows, options, listeners and events,
+     * which those three do not know.
+     */
+    private val CONTRACT_VALUES = listOf(
+        "Failure", "ExpectationFailed", "AppCrashed", "FlowInvalid", "ScriptFailed", "DeviceUnavailable", "Cancelled",
+        "InternalError", "FailureCodes", "StepOutcome", "Diagnostic",
+    ).map { "$CONTRACT$it" }
 
     /** The device-core types a `DeviceStep` holds. They are values: none of them reaches a device. */
     private val DEVICE_CORE_VALUES = listOf(
@@ -33,30 +55,44 @@ object SourceRules {
     ).map { "$DEVICE_CORE.prototype.api.$it" }
 
     /**
-     * What the script engine needs from `commands`: the interface it implements and the values that cross it.
+     * What the script engine needs from `commands`: the interface it implements, the values that cross it, the
+     * platform a script can read and the codes of the failures it gives.
      */
-    private val SCRIPT_TYPES = listOf("Scripts", "ScriptSyntax", "ScriptOutcome", "ScriptValue", "Scope").map {
-        "$MAESTRO3.commands.$it"
-    }
+    private val SCRIPT_TYPES = listOf(
+        "Scripts", "ScriptSyntax", "ScriptOutcome", "ScriptValue", "Scope", "DevicePlatform", "Maestro3FailureCodes",
+    ).map { "$MAESTRO3.commands.$it" }
 
     /**
-     * What the device adapter needs from `commands`: the steps it performs and the codes of the failures it
-     * gives. A step is known by its name, which ends in `Step`.
+     * What the device adapter needs from `commands`: the steps it performs, the platform it is told and the
+     * codes of the failures it gives. A step is known by its name, which ends in `Step`.
      */
-    private val STEP_TYPES = listOf("$MAESTRO3.commands.*Step", "$MAESTRO3.commands.Maestro3FailureCodes")
+    private val STEP_TYPES = listOf("*Step", "DevicePlatform", "Maestro3FailureCodes").map { "$MAESTRO3.commands.$it" }
 
-    /** What the device adapter needs from `interpreter`: the interface it implements and the values that cross it. */
-    private val DEVICE_PORT_TYPES = listOf(
-        "StepDevice", "Performed", "ScreenCapture", "DevicePlatform", "StepEvidence", "ElementEvidence", "Bounds", "Point",
-    ).map { "$MAESTRO3.interpreter.$it" }
+    /** The values that cross the interpreter's ports. */
+    private val PORT_VALUES = listOf("Performed", "ScreenCapture", "StepEvidence", "ElementEvidence", "Bounds", "Point")
 
-    /** The interpreter's ports: the interfaces other components implement or are given, and the values that cross them. */
-    private val PORT_TYPES = DEVICE_PORT_TYPES +
-        listOf("StepEvidenceListener", "ArtifactSink", "ArtifactWrite", "Clock").map { "$MAESTRO3.interpreter.$it" }
+    /**
+     * What the device adapter needs from `interpreter`: the interface it implements, the values that cross it,
+     * and the clock, which is the one the interpreter uses.
+     */
+    private val DEVICE_PORT_TYPES = (PORT_VALUES + listOf("StepDevice", "Clock")).map { "$MAESTRO3.interpreter.$it" }
+
+    /** What a shipped listener may take from `interpreter`: the ports it is given and the values that cross them. */
+    private val LISTENER_PORT_TYPES =
+        (PORT_VALUES + listOf("StepEvidenceListener", "ArtifactSink", "ArtifactWrite", "Clock")).map {
+            "$MAESTRO3.interpreter.$it"
+        }
 
     private val ARTIFACT_TYPES = listOf("ArtifactKind", "ArtifactFormat", "ArtifactManifest").map {
         "maestro.utils.artifacts.$it"
     }
+
+    /** What puts a file in the bundle. */
+    private val BUNDLE_TYPES = listOf("ArtifactCollector", "BundleLayout", "ArtifactManifestWriter").map {
+        "maestro.utils.artifacts.$it"
+    }
+
+    private const val LISTENER_FILES = """maestro3/executor/(.*/)?[^/]*Listener\.kt"""
 
     /**
      * Each component folder under `maestro3/`, and what its files may import or name in full. An entry that ends
@@ -65,13 +101,15 @@ object SourceRules {
      * nested in it.
      */
     val MAESTRO3_FOLDERS: Map<String, List<String>> = mapOf(
-        "commands" to EVERY_FOLDER + "$MAESTRO3.commands." + DEVICE_CORE_VALUES,
-        "loader" to EVERY_FOLDER + listOf("$MAESTRO3.loader.", "$MAESTRO3.commands.", "org.snakeyaml.engine."),
-        "interpreter" to EVERY_FOLDER + listOf("$MAESTRO3.interpreter.", "$MAESTRO3.commands.") + DEVICE_CORE_VALUES + ARTIFACT_TYPES,
-        "script-engine" to EVERY_FOLDER + listOf("$MAESTRO3.scriptengine.", "org.graalvm.", "okhttp3.", "okio.") + SCRIPT_TYPES,
-        "device-adapter" to EVERY_FOLDER +
+        "commands" to EVERY_FOLDER + CONTRACT_VALUES + "$MAESTRO3.commands." + DEVICE_CORE_VALUES,
+        "loader" to EVERY_FOLDER + listOf(CONTRACT, "$MAESTRO3.loader.", "$MAESTRO3.commands.", "org.snakeyaml.engine."),
+        "interpreter" to EVERY_FOLDER + listOf(CONTRACT, "$MAESTRO3.interpreter.", "$MAESTRO3.commands.") +
+            DEVICE_CORE_VALUES + ARTIFACT_TYPES,
+        "script-engine" to EVERY_FOLDER + CONTRACT_VALUES +
+            listOf("$MAESTRO3.scriptengine.", "org.graalvm.", "okhttp3.", "okio.") + SCRIPT_TYPES,
+        "device-adapter" to EVERY_FOLDER + CONTRACT_VALUES +
             listOf("$MAESTRO3.deviceadapter.", "$DEVICE_CORE.", "com.fasterxml.jackson.") + STEP_TYPES + DEVICE_PORT_TYPES,
-        "executor" to EVERY_FOLDER + listOf("$MAESTRO3.", "maestro.utils.", "com.fasterxml.jackson."),
+        "executor" to EVERY_FOLDER + listOf(CONTRACT, "$MAESTRO3.", "maestro.utils.", "com.fasterxml.jackson."),
     )
 
     /**
@@ -89,16 +127,27 @@ object SourceRules {
             why = "the loader does not execute scripts",
         ),
         Refusal(
+            files = Regex("maestro3/loader/.*"),
+            names = listOf("FlowListener", "FlowEvent", "FlowStarted", "StepStarted", "StepFinished", "ArtifactWritten", "FlowFinished")
+                .map { "$CONTRACT$it" },
+            why = "the loader reads a flow and sends no events",
+        ),
+        Refusal(
             files = Regex("maestro3/executor/ArtifactWriter\\.kt"),
             names = listOf("$MAESTRO3.loader.", "$ROOT_PACKAGE.contract.FlowFile"),
             why = "the artifact writer does not know where the workspace is",
         ),
         Refusal(
-            files = Regex("maestro3/executor/[^/]*Listener\\.kt"),
-            names = listOf("$MAESTRO3.loader.", "$MAESTRO3.interpreter.") +
-                listOf("Flow", "LoadedFlow", "*Command").map { "$MAESTRO3.commands.$it" },
-            except = PORT_TYPES,
+            files = Regex(LISTENER_FILES),
+            names = listOf("loader.", "interpreter.", "deviceadapter.", "scriptengine.", "commands.Flow", "commands.LoadedFlow", "commands.*Command")
+                .map { "$MAESTRO3.$it" },
+            except = LISTENER_PORT_TYPES,
             why = "a shipped listener does not know control flow",
+        ),
+        Refusal(
+            files = Regex("""maestro3/executor/(?!ArtifactWriter\.kt$).*"""),
+            names = BUNDLE_TYPES,
+            why = "only the artifact writer puts a file in the bundle",
         ),
     )
 
@@ -166,7 +215,11 @@ object SourceRules {
      * what gets reported.
      */
     private val FILE_ACCESS = listOf(
-        Regex("""\b(java\.io\.(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile))\b"""),
+        Regex("""\b(java\.io\.(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile|PrintWriter|PrintStream))\b"""),
+        Regex("""\b(java\.util\.(?:Scanner|logging\.FileHandler|zip\.ZipFile))\b"""),
+        // The script engine may use okio for a request's body. These are okio's ways to a file.
+        Regex("""\b(okio\.(?:FileSystem|Path|source|sink))\b"""),
+        Regex("""\b(okio\.\*|java\.util\.\*|java\.util\.zip\.\*|java\.util\.logging\.\*)"""),
         Regex("""\b(java\.nio\.file\.(?:Files|Paths|FileSystems|FileSystem))\b"""),
         Regex("""\b(java\.nio\.channels\.(?:FileChannel|AsynchronousFileChannel))\b"""),
         Regex("""\b(java\.io\.\*|java\.nio\.file\.\*|java\.nio\.channels\.\*|java\.nio\.file\.spi\.[\w.*]+)"""),
@@ -201,6 +254,9 @@ object SourceRules {
     private val BRANCH_END = Regex("""[\n;}]""")
     private val BRANCH_NAME = Regex("""(?:!?is\s+)?([A-Za-z_][\w.]*)(?:<.*>)?""")
     private val DECLARATION = Regex("""\b(?:class|object|interface)\s+([A-Za-z_]\w*)""")
+    private val ANONYMOUS_OBJECT = Regex("""\bobject(?=\s*:)""")
+    private val LISTENER_TYPES = setOf("FlowListener", "StepEvidenceListener")
+    private const val LISTENER_NAME_WHY = "a listener is in executor, in a file named *Listener.kt, so the listener rule reads it"
     private val SUPERTYPE_NAME = Regex("""[\w.]+""")
     private val EXPR_CASE = Regex("""\b(Literal|Script|TextTemplate)\b""")
     private val EXPR_OR_CASE = Regex("""\b(Expr|Literal|Script|TextTemplate)\b""")
@@ -252,8 +308,23 @@ object SourceRules {
             .toList()
     }
 
-    /** Not built yet. */
-    fun misnamedListeners(file: SourceFile): List<String> = emptyList<String>().also { file.path }
+    /**
+     * Each class or object under `maestro3/` that is a `FlowListener` or a `StepEvidenceListener` and is not in
+     * `executor/`, in a file named `*Listener.kt`. The listener rule knows a listener by that name, so a listener
+     * anywhere else would not be read by it.
+     */
+    fun misnamedListeners(file: SourceFile): List<String> {
+        if (!file.path.startsWith(MAESTRO3_FOLDER) || Regex(LISTENER_FILES).matches(file.path)) return emptyList()
+        val code = SourceText.withoutCommentsAndStrings(file.text)
+
+        val named = DECLARATION.findAll(code).map { Triple(it.range.first, it.groupValues[1], it.range.last + 1) }
+        val unnamed = ANONYMOUS_OBJECT.findAll(code).map { Triple(it.range.first, "object", it.range.last + 1) }
+        return (named + unnamed)
+            .filter { (_, _, nameEnd) -> supertypesAt(code, nameEnd).any { it in LISTENER_TYPES } }
+            .sortedBy { it.first }
+            .map { (offset, name) -> line(file, name, code, offset, LISTENER_NAME_WHY) }
+            .toList()
+    }
 
     /** The folders and files directly under `src/main/kotlin` that are not the contract or one of the two executors. */
     fun unexpectedTopLevelEntries(names: List<String>): List<String> = names.filterNot { it in TOP_LEVEL_FOLDERS }
@@ -297,7 +368,9 @@ object SourceRules {
      * A `when` inside another is read on its own.
      *
      * A name is a member only when the file's imports or its own package lead to the family's package, so a
-     * class of the same name from somewhere else is not taken for one.
+     * class of the same name from somewhere else is not taken for one. An import under another name counts
+     * under that name only, and an import of the name itself wins over an import of every name in a package,
+     * as it does for the compiler.
      *
      * @param families each member's simple name, and the package that declares it.
      */
@@ -305,11 +378,12 @@ object SourceRules {
         if (!file.path.startsWith(MAESTRO3_FOLDER)) return emptyList()
         val code = SourceText.withoutCommentsAndStrings(file.text)
         val imports = importsOf(file.text)
+        val aliases = aliasesOf(file.text)
         val ownPackage = packageOf(file)
 
         return WHEN.findAll(code).flatMap { keyword ->
             val names = whenBody(code, keyword.range.last + 1)?.let { branchNames(it) }.orEmpty()
-            val members = names.filter { isMember(it, families, imports, ownPackage) }
+            val members = names.filter { isMember(it, families, Imports(imports, aliases), ownPackage) }
             val elseBeside = if ("else" in names) members else emptyList()
             elseBeside.map { line(file, "else beside $it in the when", code, keyword.range.first, ELSE_WHY) }
         }.toList()
@@ -485,12 +559,24 @@ object SourceRules {
         return lines.drop(first).joinToString(" ")
     }
 
-    private fun isMember(name: String, families: Map<String, String>, imports: List<String>, ownPackage: String): Boolean {
-        val familyPackage = families[name.substringAfterLast('.')] ?: return false
+    /** What a file imports, and the other names it gives some of it. */
+    private class Imports(val names: List<String>, val aliases: Map<String, String>) {
+        /** The imports that bring in [name] itself, under its own name or as another name for something. */
+        fun of(name: String): List<String> =
+            names.filter { !it.endsWith(".*") && (aliases[it] ?: it.substringAfterLast('.')) == name }
+    }
+
+    private fun isMember(name: String, families: Map<String, String>, imports: Imports, ownPackage: String): Boolean {
         val first = name.substringBefore('.')
+        val explicit = imports.of(first)
+        // `CrashFailure`, imported as another name for `AppCrashed`, is looked up as `AppCrashed`.
+        val declared = explicit.firstOrNull()?.let { it.substringAfterLast('.') + name.removePrefix(first) } ?: name
+        val familyPackage = families[declared.substringAfterLast('.')] ?: return false
+        if (explicit.isNotEmpty()) return explicit.any { it.startsWith("$familyPackage.") }
+
         return ownPackage == familyPackage ||
             name.startsWith("$familyPackage.") ||
-            imports.any { it.startsWith("$familyPackage.") && (it.endsWith(".$first") || it.endsWith(".*")) }
+            imports.names.any { it.startsWith("$familyPackage.") && it.endsWith(".*") }
     }
 
     /** The simple names of the supertypes of the declaration whose name ends at [from]. */
