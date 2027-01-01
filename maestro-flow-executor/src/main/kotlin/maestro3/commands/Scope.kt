@@ -6,17 +6,27 @@ import dev.mobile.devicecore.prototype.api.AppId
 enum class DevicePlatform { Android, Ios }
 
 /**
- * What a script and a command can read while a flow executes. A scope does not change. It is passed down, and
- * a `runFlow` with `env` passes a [child] to what is inside it.
+ * What a script can read, and all the script port is given. It does not change.
  *
  * @property env the variables a script can read.
- * @property appId the app the flow tests, evaluated once when the flow starts. An execution whose flow names
- * no app ends before it has a scope.
  * @property mentioningFile the flow or script file whose commands or code are executing. A path a script
  * writes, for a file to upload, is resolved from it. It is set where a flow file's commands start and where a
  * `runScript` file starts, and nowhere else.
  */
-data class Scope(val env: Map<String, String>, val appId: AppId, val mentioningFile: MentioningFile) {
+data class ScriptScope(val env: Map<String, String>, val mentioningFile: MentioningFile)
+
+/**
+ * What a command can read while a flow executes. A scope does not change. It is passed down, and a `runFlow`
+ * with `env` passes a [child] to what is inside it.
+ *
+ * The flow's header is evaluated before there is a scope, against a [ScriptScope]: the app is one of the
+ * things the header gives. The one function that builds the starting scope makes it from the result.
+ *
+ * @property script what a script can read.
+ * @property appId the app the flow tests, evaluated once when the flow starts. An execution whose flow names
+ * no app ends before it has a scope.
+ */
+data class Scope(val script: ScriptScope, val appId: AppId) {
     /**
      * This scope with [env] added. A variable in [env] wins over one of the same name here.
      *

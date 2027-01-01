@@ -10,7 +10,7 @@ fun interface ScriptSyntax {
 
 /**
  * The script port. The script engine implements it, and there is one per execution. It keeps no variables:
- * each call is given its scope.
+ * each call is given what the script can read, which is a [ScriptScope] and nothing of the device or the app.
  */
 interface Scripts : ScriptSyntax, AutoCloseable {
     /**
@@ -19,14 +19,14 @@ interface Scripts : ScriptSyntax, AutoCloseable {
      * @param source the text between the braces.
      * @param scope what the script can read. A file the script uploads is looked for from the scope's file.
      */
-    fun evaluate(source: String, scope: Scope): ScriptOutcome
+    fun evaluate(source: String, scope: ScriptScope): ScriptOutcome
 
     /**
      * Executes the text of a `runScript` file.
      *
      * @param scope what the script can read. A file the script uploads is looked for from the scope's file.
      */
-    fun run(script: String, scope: Scope): ScriptOutcome
+    fun run(script: String, scope: ScriptScope): ScriptOutcome
 
     /** Ends the call that is executing now. It is called from another thread. */
     fun stop()

@@ -56,10 +56,11 @@ object SourceRules {
 
     /**
      * What the script engine needs from `commands`: the interface it implements, the values that cross it, the
-     * platform a script can read and the codes of the failures it gives.
+     * platform a script can read and the codes of the failures it gives. It is handed a `ScriptScope` and not a
+     * `Scope`, which holds the app under test.
      */
     private val SCRIPT_TYPES = listOf(
-        "Scripts", "ScriptSyntax", "ScriptOutcome", "ScriptValue", "Scope", "DevicePlatform", "Maestro3FailureCodes",
+        "Scripts", "ScriptSyntax", "ScriptOutcome", "ScriptValue", "ScriptScope", "DevicePlatform", "Maestro3FailureCodes",
     ).map { "$MAESTRO3.commands.$it" }
 
     /**

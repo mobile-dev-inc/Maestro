@@ -88,7 +88,7 @@ class SourceRulesTest {
     }
 
     @Test
-    fun `script-engine may import Scope from commands and not FlowCommand`() {
+    fun `script-engine may import ScriptValue from commands and not FlowCommand`() {
         val file = source(
             "maestro3/script-engine/GraalScripts.kt",
             """
@@ -96,7 +96,6 @@ class SourceRulesTest {
             import okhttp3.OkHttpClient
             import okio.Buffer
             import $M3.scriptengine.JsApi
-            import $M3.commands.Scope
             import $M3.commands.ScriptValue
             import $M3.commands.DevicePlatform
             import $M3.commands.Maestro3FailureCodes

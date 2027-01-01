@@ -3,8 +3,8 @@ package maestro.flowexecutor.maestro3.scriptengine
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.ScriptFailed
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
-import maestro.flowexecutor.maestro3.commands.Scope
 import maestro.flowexecutor.maestro3.commands.ScriptOutcome
+import maestro.flowexecutor.maestro3.commands.ScriptScope
 import maestro.flowexecutor.maestro3.commands.Scripts
 import java.net.URI
 
@@ -22,14 +22,14 @@ import java.net.URI
 class GraalScripts(
     proxy: URI?,
     platform: DevicePlatform?,
-    private val readFile: (scope: Scope, reference: String) -> ByteArray?,
+    private val readFile: (scope: ScriptScope, reference: String) -> ByteArray?,
 ) : Scripts {
 
     override fun syntaxError(source: String): String? = null
 
-    override fun evaluate(source: String, scope: Scope): ScriptOutcome = notBuilt()
+    override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = notBuilt()
 
-    override fun run(script: String, scope: Scope): ScriptOutcome = notBuilt()
+    override fun run(script: String, scope: ScriptScope): ScriptOutcome = notBuilt()
 
     override fun stop() = Unit
 
