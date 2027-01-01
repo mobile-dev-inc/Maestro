@@ -4,6 +4,17 @@
 
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
+- CLI: **Breaking:** `maestro test` runs on one device at a time. `--shards`, `--shard-split` and `--shard-all` are removed, and `--device` takes one device ID. Passing a removed option, or a comma-separated list of devices, is an error and nothing runs
+- CLI: **Breaking:** remove `maestro test --continuous`
+- CLI: **Breaking:** remove `maestro test --analyze` and the AI HTML report (`ai-report-<flow>.html`) that `assertWithAI` and `assertNoDefectsWithAI` wrote. `--api-url` is still accepted and does nothing
+- CLI: **Breaking:** a flow can only refer to files inside its workspace (subflows, scripts, media). For a folder, the workspace is that folder. For a single flow file, it is the nearest folder above it with a `config.yaml`; without one, it is the current directory if the file is inside it, and otherwise the file's own folder. A reference outside the workspace is an error that names the file and the workspace
+- CLI: flows that don't load are all listed before anything runs, instead of each one failing when its turn comes
+- CLI: a flow whose `env` fails to evaluate now fails wherever it runs (`maestro test`, `maestro record` and the MCP `run` tool)
+- CLI: an `executionOrder` in `config.yaml` that can't be followed is reported as a normal one-line error
+- CLI: `maestro test --api-key` now reaches `assertWithAI`, `assertNoDefectsWithAI` and `extractTextWithAI`
+- MCP: `run` loads every flow in `files` before running any of them, and fails without running anything when one doesn't load
+- MCP: inline `yaml` passed to `run` can refer to files relative to the server's working directory (`runFlow: shared/login.yaml`), and what the flow writes (screenshots, recordings) goes to the run's output folder instead of the working directory
+- MCP: `commands_executed` in the `run` result counts the commands written in the flow
 
 ## 2.14.0
 
