@@ -9,24 +9,32 @@ import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo
 import com.github.tomakehurst.wiremock.junit5.WireMockTest
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
+import kotlinx.coroutines.runBlocking
 import maestro.flowexecutor.conformance.Bundle
+import maestro.flowexecutor.conformance.RecordingFlowListener
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowInvalid
+import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InternalError
 import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
 import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.id
 import maestro.test.drivers.FakeDriver
 import maestro.utils.artifacts.ArtifactKind
+import org.apache.logging.log4j.LogManager
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.condition.DisabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
-import java.io.File
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 /** What each option does to an execution, what an execution writes and where, and the workspace root check. */
 @WireMockTest
@@ -205,13 +213,13 @@ class Maestro2OptionsAndOutputTest {
     }
 
     /**
-     * The places an execution could write to by mistake are compared before and after: the workspace, the
-     * directory the tests run in, the folder beside the output directory, and the temp directory. The temp
-     * directory is shared with everything else on the machine, so there only the names this code base gives
-     * its temp files are looked for.
+     * Compares three places an execution could write to by mistake, before and after: the workspace, the
+     * directory the tests run in, and the folder beside the output directory. The system's temp directory is
+     * not compared, because everything else on the machine writes there too. The flow holds no
+     * `assertScreenshot`, which in `Orchestra` writes a temp file there.
      */
     @Test
-    fun `an execution writes only inside its output directory`() {
+    fun `an execution writes nothing to the workspace, the working directory or beside its output directory`() {
         workspace.write("scripts/print.js", "console.log('printed')")
         workspace.write(
             "sub.yaml",
@@ -236,14 +244,8 @@ class Maestro2OptionsAndOutputTest {
             """,
         )
         val workingDir = Path.of("").toAbsolutePath()
-        val tempFiles = {
-            File(System.getProperty("java.io.tmpdir")).list().orEmpty().filter {
-                "maestro" in it.lowercase() || it.startsWith("screenshot")
-            }.toSet()
-        }
         val workspaceBefore = Bundle.snapshot(workspace.root)
         val workingDirBefore = namesIn(workingDir)
-        val tempBefore = tempFiles()
 
         val ran = Executions.execute(workspace, flow) { it.copy(screenshotEveryStep = true) }
 
@@ -258,7 +260,6 @@ class Maestro2OptionsAndOutputTest {
         )
         assertThat(Bundle.snapshot(workspace.root)).isEqualTo(workspaceBefore)
         assertThat(namesIn(workingDir)).isEqualTo(workingDirBefore)
-        assertThat(tempFiles()).isEqualTo(tempBefore)
         assertThat(Files.list(ran.outputDir.parent).use { it.toList() }).containsExactly(ran.outputDir)
         assertThat(Bundle.pathsThatLeave(ran.outputDir)).isEmpty()
         // Everything in the directory is listed, and everything listed was announced once.
@@ -400,6 +401,75 @@ class Maestro2OptionsAndOutputTest {
             }.map { it.kind }
         ).containsExactly(ArtifactKind.SCREENSHOT, ArtifactKind.SCREEN_HIERARCHY)
         assertThat(ran.artifacts.filter { it.stepId == 0 }).isEmpty()
+    }
+
+    /**
+     * `Orchestra` captures what the process logs into the flow's `maestro.log` while the flow executes. A
+     * cancel must end that capture like any other end of a flow, or the next flow in the same JVM logs into
+     * this one's bundle.
+     */
+    @Test
+    fun `after a cancel during an onFlowComplete hook the flow's log is complete and nothing more is logged into it`() {
+        val flow = workspace.flow(
+            """
+            appId: ${FakeDevices.APP_ID}
+            onFlowComplete:
+              - openLink: ${FakeDevices.LINK_THAT_NEVER_OPENS}
+            ---
+            - assertVisible: ${FakeDevices.VISIBLE_TEXT}
+            """,
+        )
+        val probe = LogManager.getLogger("maestro.flowexecutor.probe")
+        // Shows that what the probe logs does reach the flow's log while the flow executes.
+        val logsDuringTheFlow = object : FlowListener {
+            override suspend fun onStepStarted(event: StepStarted) = probe.info("logged during the flow, at {}", event.commandId)
+        }
+
+        val ran = Executions.executeAndCancel(workspace, flow, "/onFlowComplete/0", listOf(logsDuringTheFlow))
+
+        assertThat(ran.flowFinished.result.verdict).isEqualTo(Verdict.Cancelled)
+        val log = ran.outputDir.resolve("logs/maestro.log")
+        val sizeAtTheEnd = Files.size(log)
+        assertThat(Files.readString(log)).contains("logged during the flow, at /onFlowComplete/0")
+        assertThat(
+            ran.flowFinished.result.artifacts.entries.single {
+                it.kind == ArtifactKind.MAESTRO_LOG
+            }.sizeBytes
+        ).isEqualTo(sizeAtTheEnd)
+
+        probe.info("logged after the flow was cancelled")
+
+        assertThat(Files.size(log)).isEqualTo(sizeAtTheEnd)
+        assertThat(Bundle.readManifest(ran.outputDir)).isEqualTo(ran.flowFinished.result.artifacts)
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS) // Takes a folder's permissions away, which POSIX file systems allow.
+    fun `a folder in the output directory that cannot be read does not keep the execution from finishing`() {
+        val doesNotLoad = workspace.flow("appId: ${FakeDevices.APP_ID}\n---\n- explode: now\n", "does-not-load.yaml")
+        val outputDir = workspace.newOutputDir()
+        val locked = Files.createDirectories(outputDir.resolve("screenshots"))
+        Files.writeString(locked.resolve("step-001.png"), "hidden")
+        Files.setPosixFilePermissions(locked, emptySet())
+        val recorder = RecordingFlowListener(outputDir)
+
+        val result = try {
+            runBlocking {
+                runCatching {
+                    Executions.executor().execute(doesNotLoad, FakeDevices.device(), FlowOptions(emptyMap(), outputDir), listOf(recorder))
+                }
+            }
+        } finally {
+            Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        assertThat(result.exceptionOrNull()).isNull()
+        assertThat(result.getOrNull()?.verdict).isEqualTo(Verdict.Failed)
+        assertThat(result.getOrNull()?.failure).isInstanceOf(FlowInvalid::class.java)
+        assertThat(recorder.events.last()).isInstanceOf(FlowFinished::class.java)
+        // What could not be read is not listed. The manifest is still written and is what the result carries.
+        assertThat(Bundle.readManifest(outputDir)).isEqualTo(result.getOrNull()?.artifacts)
+        assertThat(result.getOrNull()?.artifacts?.entries).isEmpty()
     }
 
     private fun passingFlow() = workspace.flow(

@@ -36,6 +36,7 @@ internal object ScriptHttpProxy {
      * Why [proxy] cannot be used, or null when it can. A proxy is named by a scheme, a host and a port. The
      * scheme must be `http`, the only kind of proxy this client is given, and the host and the port must
      * both be written: a default port would send a flow's requests somewhere the caller did not name.
+     * Anything else in the URI is ignored, a user name and password included: the proxy is not given them.
      */
     fun problemWith(proxy: URI): String? = when {
         !proxy.scheme.equals("http", ignoreCase = true) ->

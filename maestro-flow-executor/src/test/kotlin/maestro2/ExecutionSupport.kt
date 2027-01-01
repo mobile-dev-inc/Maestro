@@ -106,7 +106,12 @@ object Executions {
      * Executes a flow that waits on [FakeDevices.LINK_THAT_NEVER_OPENS], and cancels it once the step of
      * [waitingCommandId] has started.
      */
-    fun executeAndCancel(workspace: TestWorkspace, flowFile: FlowFile, waitingCommandId: String): Ran {
+    fun executeAndCancel(
+        workspace: TestWorkspace,
+        flowFile: FlowFile,
+        waitingCommandId: String,
+        listenersBefore: List<FlowListener> = emptyList(),
+    ): Ran {
         val outputDir = workspace.newOutputDir()
         val recorder = RecordingFlowListener(outputDir)
         var outcome: Result<FlowExecutionResult>? = null
@@ -114,7 +119,7 @@ object Executions {
             // Not a child of this runBlocking, so a cancel that is ignored fails the test instead of hanging it.
             val job = CoroutineScope(Dispatchers.Default).launch {
                 outcome = runCatching {
-                    Executions.executor().execute(flowFile, FakeDevices.device(), FlowOptions(emptyMap(), outputDir), listOf(recorder))
+                    Executions.executor().execute(flowFile, FakeDevices.device(), FlowOptions(emptyMap(), outputDir), listenersBefore + recorder)
                 }
             }
             withTimeout(LIMIT) {

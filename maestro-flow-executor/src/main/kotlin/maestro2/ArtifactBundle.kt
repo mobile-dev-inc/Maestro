@@ -12,16 +12,19 @@ import maestro.utils.artifacts.ArtifactManifestWriter
 import maestro.utils.artifacts.BundleLayout
 import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Reads the bundle `Orchestra` left in an execution's output directory, and writes the manifest when
  * `Orchestra` did not.
  *
  * `Orchestra` writes the bundle and `manifest.json` itself. It writes no manifest when it never ran, because
- * the flow did not load, when it failed before the flow's commands, and when a cancel landed during an
- * `onFlowComplete` hook. The contract wants a manifest in every case, listing what is in the directory.
+ * the flow did not load or an option could not be used, and when it failed before it started the flow. The
+ * contract wants a manifest in every case, listing what is in the directory.
  */
 internal class ArtifactBundle(private val outputDir: Path) {
 
@@ -116,12 +119,31 @@ internal class ArtifactBundle(private val outputDir: Path) {
 
     private fun String.isIn(folder: String) = startsWith("$folder/")
 
-    /** Every regular file under [dir], at any depth, as a path relative to it with `/` between segments. */
+    /**
+     * Every regular file under [dir], at any depth, as a path relative to it with `/` between segments. A
+     * folder or file that cannot be read is logged and left out, and the rest is still returned: the end of an
+     * execution must not fail over one unreadable folder.
+     */
     private fun filesUnder(dir: Path): List<String> {
         if (!Files.isDirectory(dir)) return emptyList()
-        return Files.walk(dir).use { paths ->
-            paths.filter { Files.isRegularFile(it) }.map { dir.relativize(it).joinToString("/") }.toList()
+        val files = mutableListOf<String>()
+        val visitor = object : SimpleFileVisitor<Path>() {
+            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                if (attrs.isRegularFile) files += dir.relativize(file).joinToString("/")
+                return FileVisitResult.CONTINUE
+            }
+
+            override fun visitFileFailed(file: Path, unreadable: IOException): FileVisitResult {
+                logger.warn("Could not read {} in {}. Nothing under it is listed or announced.", file, dir, unreadable)
+                return FileVisitResult.CONTINUE
+            }
         }
+        try {
+            Files.walkFileTree(dir, visitor)
+        } catch (unreadable: IOException) {
+            logger.warn("Could not read all of {}. What was read of it is still listed.", dir, unreadable)
+        }
+        return files
     }
 
     private companion object {

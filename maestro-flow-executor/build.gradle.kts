@@ -21,6 +21,8 @@ dependencies {
     api(project(":maestro-utils"))
     // Maestro2FlowExecutor's device type is maestro.Maestro, so whoever constructs it needs that class too.
     api(project(":maestro-client"))
+    // Maestro2FlowExecutor's constructor takes the engine the AI commands ask, so whoever gives it one needs that type.
+    api(project(":maestro-ai"))
     // The parser and Orchestra, which Maestro2FlowExecutor wraps. Nothing of theirs is in a public signature.
     implementation(project(":maestro-orchestra"))
     implementation(libs.kotlinx.coroutines.core)

@@ -7,6 +7,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import maestro.Maestro
+import maestro.ai.AIPredictionEngine
+import maestro.ai.CloudAIPredictionEngine
 import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
@@ -26,6 +28,8 @@ import maestro.orchestra.DefineVariablesCommand
 import maestro.orchestra.MaestroCommand
 import maestro.orchestra.Orchestra
 import maestro.orchestra.util.Env.withEnv
+import maestro.utils.artifacts.ArtifactManifest
+import org.slf4j.LoggerFactory
 import java.time.Instant
 import kotlin.io.path.nameWithoutExtension
 
@@ -61,6 +65,10 @@ import kotlin.io.path.nameWithoutExtension
  *   and a port. With any other, a flow that loads reports `FlowStarted` and then ends with the verdict
  *   `Errored` and an [InternalError] that says what is wrong with the URI. No command executes. The mistake
  *   is the caller's and not the flow's, so the verdict is not `Failed`.
+ * - **An `env` that does not evaluate.** It fails the flow, as it does for `maestro test`, with the failure
+ *   the expression gave and no step for it. For the flow's own `env`, neither the `onFlowStart` hook nor the
+ *   commands execute, and the `onFlowComplete` hook does. For the `env` of a `runFlow` or a `retry`, that
+ *   command fails and nothing inside it executes.
  * - **Listeners.** `Orchestra` reports through callbacks that cannot suspend, so a listener is awaited by
  *   blocking inside the callback: see [EventSender.sendBlocking].
  *
@@ -68,17 +76,21 @@ import kotlin.io.path.nameWithoutExtension
  * environment. The env a flow sees is [FlowOptions.env], the flow's own `env`, and `MAESTRO_FILENAME`.
  *
  * An instance holds only its settings. `readFlow` and `execute` load the flow afresh each time and share
- * nothing, so one instance can be used for many flows, one execution after another or several at once.
+ * nothing, so one instance can be used for many flows, one execution after another. Two executions must not
+ * overlap in one JVM, with one instance or with two: while a flow executes, `Orchestra` captures everything
+ * the process logs into that flow's `maestro.log`, and a second flow at the same time would log into it too.
  *
  * @param lookupTimeoutMs how long a command waits for an element to appear, as `Orchestra` takes it.
  * @param optionalLookupTimeoutMs the same for an element whose absence is not a failure, such as in a `when`.
  * @param apiKey the key the AI commands (`assertWithAI` and the others) call their service with. Without
- * one, such a command fails as a flow that cannot be executed as written.
+ * a key and without [aiPredictionEngine], such a command fails as a flow that cannot be executed as written.
+ * @param aiPredictionEngine what the AI commands ask, in place of the service [apiKey] is for.
  */
 class Maestro2FlowExecutor(
     private val lookupTimeoutMs: Long = ORCHESTRA_LOOKUP_TIMEOUT_MS,
     private val optionalLookupTimeoutMs: Long = ORCHESTRA_OPTIONAL_LOOKUP_TIMEOUT_MS,
     private val apiKey: String? = null,
+    private val aiPredictionEngine: AIPredictionEngine? = null,
 ) : FlowExecutor<Maestro> {
 
     override fun readFlow(flowFile: FlowFile): FlowInfo = FlowLoader.load(flowFile).info
@@ -152,16 +164,33 @@ class Maestro2FlowExecutor(
          */
         suspend fun end(failure: Failure?, tracker: StepTracker? = null, result: Orchestra.FlowResult? = null): FlowExecutionResult =
             withContext(NonCancellable) {
-                val manifest = bundle.manifest()
+                val manifest = announceRemainingFiles(tracker, result)
+                val ended = FlowExecutionResult(Failures.verdictOf(failure), failure, manifest)
+                events.send(FlowFinished(flowId, ended, Instant.now()))
+                ended
+            }
+
+        /**
+         * Gives the manifest, and announces every file it lists that was not announced while the flow ran.
+         * Whatever goes wrong with the output directory here is logged and does not end the execution:
+         * `FlowFinished` is still sent and `execute` still returns. The result then carries the manifest as
+         * far as it could be read, or an empty one.
+         */
+        private suspend fun announceRemainingFiles(tracker: StepTracker?, result: Orchestra.FlowResult?): ArtifactManifest {
+            var manifest = ArtifactManifest()
+            @Suppress("TooGenericExceptionCaught") // Reading a directory fails in more ways than IOException, and none may escape.
+            try {
+                manifest = bundle.manifest()
                 val stepOfFile = stepsOfFiles(tracker, result)
                 for ((relativePath, entry) in bundle.listedFiles(manifest)) {
                     if (tracker != null && relativePath in tracker.announced) continue
                     events.send(ArtifactWritten(flowId, stepOfFile[relativePath], entry.kind, relativePath))
                 }
-                val ended = FlowExecutionResult(Failures.verdictOf(failure), failure, manifest)
-                events.send(FlowFinished(flowId, ended, Instant.now()))
-                ended
+            } catch (unreadable: Exception) {
+                logger.warn("Could not read the output directory {} of flow {} to its end", options.outputDir, flowId, unreadable)
             }
+            return manifest
+        }
 
         private fun orchestra(device: Maestro, flow: LoadedFlow, tracker: StepTracker) = Orchestra(
             maestro = device,
@@ -173,11 +202,29 @@ class Maestro2FlowExecutor(
             optionalLookupTimeoutMs = optionalLookupTimeoutMs,
             httpClient = options.scriptHttpProxy?.let { ScriptHttpProxy.client(it) },
             scope = flow.scope,
-            // A failed command always ends the flow. The contract has no way to carry on after one.
-            onCommandFailed = { _, _, _ -> Orchestra.ErrorResolution.FAIL },
+            onCommandFailed = ::onCommandFailed,
             onStepScreenshotCaptured = tracker::onStepScreenshot,
             apiKey = apiKey,
+            // Orchestra builds the engine for the key itself only when it is given none.
+            AIPredictionEngine = aiPredictionEngine ?: apiKey?.let { CloudAIPredictionEngine(it) },
         )
+
+        /**
+         * A failed command always ends the flow: the contract has no way to carry on after one.
+         *
+         * For a command of the flow, `Orchestra` ends the flow when it is told to. For the command the parser
+         * inserted to define an `env`, it ignores that answer and goes on with variables that were never
+         * defined. Throwing the failure from here is what ends the flow, and it is what `maestro test` does
+         * for an `env` that does not evaluate. For a flow's own `env`, `Orchestra` then executes neither the
+         * `onFlowStart` hook nor the commands, executes the `onFlowComplete` hook, and throws the failure. For
+         * the `env` of a `runFlow` or a `retry`, nothing inside the command executes and the command fails with
+         * it.
+         */
+        @Suppress("UnusedParameter") // The signature is Orchestra's.
+        private fun onCommandFailed(index: Int, command: MaestroCommand, error: Throwable): Orchestra.ErrorResolution {
+            if (command.asCommand() is DefineVariablesCommand) throw error
+            return Orchestra.ErrorResolution.FAIL
+        }
 
         /**
          * The commands given to `Orchestra`: the flow's own, with the external env in front of them.
@@ -250,6 +297,8 @@ class Maestro2FlowExecutor(
     }
 
     private companion object {
+        val logger = LoggerFactory.getLogger(Maestro2FlowExecutor::class.java)
+
         // Orchestra's own defaults. It has them as literals in its constructor, so they are repeated here.
         const val ORCHESTRA_LOOKUP_TIMEOUT_MS = 17_000L
         const val ORCHESTRA_OPTIONAL_LOOKUP_TIMEOUT_MS = 7_000L
