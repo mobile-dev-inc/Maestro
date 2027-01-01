@@ -137,6 +137,11 @@ class ConformanceSuiteCatchesFaultsTest {
         Fault.SkipsManifestOnCancel to setOf(MANIFEST),
         Fault.SkipsManifestWhenInvalid to setOf(MANIFEST),
         Fault.ManifestFileDiffersFromResult to setOf(MANIFEST),
+        Fault.WritesAnUnlistedFile to setOf(LISTED),
+        Fault.ListsAFileThatDoesNotExist to setOf(LISTED),
+        Fault.WritesAnUncountedFile to setOf(LISTED),
+        Fault.WritesIntoTheWorkspace to setOf(WORKSPACE),
+        Fault.ChangesAWorkspaceFile to setOf(WORKSPACE),
     )
 
     @Test
@@ -158,10 +163,12 @@ class ConformanceSuiteCatchesFaultsTest {
 
     private companion object {
         /** The number of rule tests in the suite when this proof was written. */
-        const val RULE_TESTS = 17
+        const val RULE_TESTS = 19
 
         const val PARENT_FROM_ID = "a step's parent is a step of the command its command is inside"
         const val LOOP_PARENT = "a loop has a step, which is the parent of the steps inside it"
+        const val LISTED = "every file in the output directory is listed and every listed file exists"
+        const val WORKSPACE = "the workspace is unchanged"
         const val MANIFEST = "the manifest is written and is the result's artifacts"
         const val SUBFLOW_PARENT = "a command that runs a subflow has a step, which is the parent of the subflow's steps"
     }

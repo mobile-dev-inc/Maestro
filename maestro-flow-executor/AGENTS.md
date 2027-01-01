@@ -35,7 +35,7 @@ The events and every type they carry are pinned by `src/test/resources/flow-even
 
 `FlowExecutorConformanceTest`, in `src/test/kotlin/conformance/`, is an abstract JUnit 5 class. Each executor runs the suite against itself: its conformance test lives in the same folder, subclasses the suite, and supplies a `ConformanceHarness` with the executor, a fake device, and the executor's own flow text for each scenario. `ScriptedExecutorConformanceTest` is an example.
 
-The suite checks eight rules of the contract, and only these:
+The suite checks ten rules of the contract, and only these:
 
 1. Steps pair up.
 2. Step ids increase.
@@ -45,10 +45,12 @@ The suite checks eight rules of the contract, and only these:
 6. The command ids `readFlow` gives are the ones `execute` reports.
 7. Steps nest under their parents.
 8. The manifest always exists.
+9. Everything is listed.
+10. The workspace is never written to.
 
-The contract has more rules than these eight. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
+The contract has more rules than these ten. "What the suite does not check" below lists the rest, which an executor has to cover in its own tests.
 
-The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It asserts only on the events the executor sends, the results it returns, what `readFlow` says and what is in that directory. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
+The suite calls `harness()` once for each test and uses that harness for everything the test does: several executions and `readFlow` calls, one after another. Each execution gets a new device from `device()`. The suite writes each scenario's files into a temporary workspace and executes the main one. It gives each execution a new, empty output directory, which exists before `execute` is called, and reads it afterwards. It also compares the workspace before and after. It asserts only on the events the executor sends, the results it returns, what `readFlow` says, what is in that directory and whether the workspace changed. It never reads the flow text or the device, so the flow can be written in any format and the fake device can be anything the executor accepts.
 
 ### The scenarios
 
@@ -92,6 +94,8 @@ The suite's listener suspends before it records each event, as a listener that w
 | | `a top-level step has no parent` | Every step of a flow of plain top-level commands has a null parent |
 | | `a parent is a step that is still open` | In every scenario, a parent names a step that started earlier and had not finished, and a step does not finish while a step that named it as parent is still open |
 | The manifest always exists | `the manifest is written and is the result's artifacts` | In every scenario, including the cancelled one and the flow that does not load, `manifest.json` is a file in the output directory, and it reads as the artifacts of the result `FlowFinished` carries |
+| Everything is listed | `every file in the output directory is listed and every listed file exists` | In every scenario, every entry's file exists, or its folder exists and holds as many files as its count, at any depth. Every file in the output directory but `manifest.json` is one the manifest lists. An entry with a count is a folder, and it lists every file under it |
+| The workspace is never written to | `the workspace is unchanged` | In every scenario, every file and directory under the workspace root is the same, byte for byte, after the execution as before it |
 
 Two things follow from how these are checked:
 

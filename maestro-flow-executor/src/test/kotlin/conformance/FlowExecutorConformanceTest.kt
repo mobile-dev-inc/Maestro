@@ -42,8 +42,8 @@ import kotlin.time.Duration.Companion.seconds
  * this class and supplying a [ConformanceHarness].
  *
  * The suite executes the harness's flow for each [ConformanceScenario] and asserts only on the events the
- * executor sends, the results it returns, what `readFlow` says and what the execution left in its output
- * directory. It never reads flow text or the device.
+ * executor sends, the results it returns, what `readFlow` says, what the execution left in its output
+ * directory, and whether the workspace is as it was. It never reads flow text or the device.
  *
  * Before a rule is checked, the suite checks that the scenario's flow did what the scenario asks. A flow
  * that does not is reported as a failure that starts with the scenario's name, so a mistake in a harness is
@@ -342,6 +342,38 @@ abstract class FlowExecutorConformanceTest<Device> {
         }
     }
 
+    @Test
+    fun `every file in the output directory is listed and every listed file exists`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            // With no FlowFinished there is no manifest to read, and that rule's own tests say so.
+            val manifest = execution.reported?.artifacts ?: continue
+            for (entry in manifest.entries) {
+                val path = execution.outputDir.resolve(entry.relativePath)
+                val count = entry.count
+                if (count == null) {
+                    assertWithMessage("${execution.scenario}: whether the ${entry.kind} entry's file ${entry.relativePath} exists")
+                        .that(Files.isRegularFile(path)).isTrue()
+                } else {
+                    assertWithMessage("${execution.scenario}: whether the ${entry.kind} entry's folder ${entry.relativePath} exists")
+                        .that(Files.isDirectory(path)).isTrue()
+                    assertWithMessage("${execution.scenario}: the files in ${entry.relativePath}, which its entry counts as $count")
+                        .that(Bundle.filesIn(path)).hasSize(count)
+                }
+            }
+            assertWithMessage("${execution.scenario}: the files the manifest lists, against every file in the output directory but ${Bundle.MANIFEST}")
+                .that(Bundle.listedFiles(execution.outputDir, manifest))
+                .containsAtLeastElementsIn(Bundle.filesIn(execution.outputDir) - Bundle.MANIFEST)
+        }
+    }
+
+    @Test
+    fun `the workspace is unchanged`() {
+        for (execution in ConformanceScenario.entries.map { execute(it) }) {
+            assertWithMessage("${execution.scenario}: the workspace after the execution, against the workspace before it")
+                .that(execution.workspaceAfter).isEqualTo(execution.workspaceBefore)
+        }
+    }
+
     private fun checkParentIsOpen(scenario: ConformanceScenario, step: StepStarted, open: Set<Int>) {
         val parent = step.parentStepId ?: return
         assertWithMessage(
@@ -390,8 +422,8 @@ abstract class FlowExecutorConformanceTest<Device> {
     }
 
     /**
-     * One execution of a scenario's flow: what the listener saw, what `execute` returned or threw, and the
-     * output directory it was given.
+     * One execution of a scenario's flow: what the listener saw, what `execute` returned or threw, the output
+     * directory it was given, and the workspace before and after (see [Bundle.snapshot]).
      */
     private class Execution(
         val scenario: ConformanceScenario,
@@ -400,6 +432,8 @@ abstract class FlowExecutorConformanceTest<Device> {
         val events: List<FlowEvent>,
         val result: FlowExecutionResult?,
         val thrown: Throwable?,
+        val workspaceBefore: Map<String, List<Byte>?>,
+        val workspaceAfter: Map<String, List<Byte>?>,
     ) {
         val stepsStarted: List<StepStarted> get() = events.filterIsInstance<StepStarted>()
         val flowsFinished: List<FlowFinished> get() = events.filterIsInstance<FlowFinished>()
@@ -423,11 +457,21 @@ abstract class FlowExecutorConformanceTest<Device> {
         // A new, empty folder that exists: the caller creates the output directory, not the executor.
         val outputDir = newDirectory("output")
         val options = FlowOptions(env = emptyMap(), outputDir = outputDir)
+        val workspaceBefore = Bundle.snapshot(flowFile.workspaceRoot)
         val recorder = RecordingFlowListener()
         val listeners = if (withThrowingListener) listOf(ThrowingListener, recorder) else listOf(recorder)
         val ended =
             runToEnd(scenario, recorder) { harness.executor.execute(flowFile, harness.device(), options, listeners) }
-        return Execution(scenario, flowFile, outputDir, recorder.events, ended.getOrNull(), ended.exceptionOrNull())
+        return Execution(
+            scenario,
+            flowFile,
+            outputDir,
+            recorder.events,
+            ended.getOrNull(),
+            ended.exceptionOrNull(),
+            workspaceBefore,
+            workspaceAfter = Bundle.snapshot(flowFile.workspaceRoot),
+        )
     }
 
     /** How an execution ended, and whether the suite had cancelled it by then. */

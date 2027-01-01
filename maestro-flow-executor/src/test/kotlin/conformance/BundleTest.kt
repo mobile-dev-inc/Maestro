@@ -69,6 +69,19 @@ class BundleTest {
         assertThat(Bundle.listedFiles(dir, manifest)).isEmpty()
     }
 
+    @Test
+    fun `a snapshot changes when a byte changes or an empty directory appears`() {
+        write("flow.yaml")
+        val before = Bundle.snapshot(dir)
+
+        assertThat(Bundle.snapshot(dir)).isEqualTo(before)
+        Files.createDirectories(dir.resolve("empty"))
+        assertThat(Bundle.snapshot(dir)).isNotEqualTo(before)
+        Files.delete(dir.resolve("empty"))
+        Files.writeString(dir.resolve("flow.yaml"), "flow.yaml\n")
+        assertThat(Bundle.snapshot(dir)).isNotEqualTo(before)
+    }
+
     private fun write(relativePath: String) {
         val file = dir.resolve(relativePath)
         Files.createDirectories(file.parent)

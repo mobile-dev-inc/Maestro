@@ -38,4 +38,16 @@ object Bundle {
                 filesIn(outputDir.resolve(entry.relativePath)).map { "${entry.relativePath}/$it" }
             }
         }.toSet()
+
+    /**
+     * Every file and directory under [root], at any depth, by its path relative to it with `/` between
+     * segments: a file with its bytes, a directory with null. Two snapshots are equal when nothing was added,
+     * removed or changed.
+     */
+    fun snapshot(root: Path): Map<String, List<Byte>?> =
+        Files.walk(root).use { paths ->
+            paths.filter { it != root }.toList().associate { path ->
+                root.relativize(path).joinToString("/") to if (Files.isDirectory(path)) null else Files.readAllBytes(path).toList()
+            }
+        }
 }

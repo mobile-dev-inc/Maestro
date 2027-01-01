@@ -40,6 +40,7 @@ import maestro.utils.artifacts.ArtifactManifestWriter
 import maestro.utils.artifacts.BundleLayout
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import kotlin.coroutines.coroutineContext
 
@@ -178,6 +179,24 @@ enum class Fault {
 
     /** Writes a `manifest.json` without the last entry of the manifest the result carries. */
     ManifestFileDiffersFromResult,
+
+    /** Writes `stray.txt` into the output directory without recording or announcing it. */
+    WritesAnUnlistedFile,
+
+    /** Adds an entry for `logs/crash.txt` to the manifest, in the result and in the file, and announces it, but writes no such file. */
+    ListsAFileThatDoesNotExist,
+
+    /**
+     * When it takes a failure screenshot, also writes and announces `screenshots/extra.png` without recording
+     * it, so the folder holds one more file than its entry's count.
+     */
+    WritesAnUncountedFile,
+
+    /** Writes `execution.log` into the workspace root. */
+    WritesIntoTheWorkspace,
+
+    /** Appends a line break to the flow's own file. */
+    ChangesAWorkspaceFile,
 }
 
 /**
@@ -195,7 +214,9 @@ enum class Fault {
  * Anything else is a problem at that line, and the flow does not load.
  *
  * Every execution writes a real artifact bundle into the output directory, through the collector and the
- * manifest writer that every executor shares: a log, and `manifest.json`. The output directory must exist.
+ * manifest writer that every executor shares: a log, a screenshot for each step that fails, and
+ * `manifest.json`. The screenshot is a text file with a picture's name, since the device has no screen. The
+ * output directory must exist.
  */
 class ScriptedFlowExecutor(private val fault: Fault = Fault.None) : FlowExecutor<FakeDevice> {
 
@@ -391,6 +412,7 @@ private class ScriptRun(
     private var lastTopLevelStepId: Int? = null
     private val openSteps = ArrayDeque<Int>()
     private var heldBack: StepFinished? = null
+    private var screenshotCount = 0
 
     /**
      * Sends an event to each listener in turn and waits for each. A listener that throws is noted and
@@ -440,7 +462,12 @@ private class ScriptRun(
      */
     suspend fun finish(failure: Failure?, sendFlowFinished: Boolean, afterCancel: Boolean = false): FlowExecutionResult {
         write(ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, BundleLayout.MAESTRO_LOG, stepId = null, afterCancel)
-        val manifest = collector.manifest()
+        breakTheBundle()
+        var manifest = collector.manifest()
+        if (fault == Fault.ListsAFileThatDoesNotExist) {
+            manifest = ArtifactManifest(manifest.entries + ArtifactEntry(ArtifactKind.CRASH_REPORT, ArtifactFormat.TXT, MISSING_FILE))
+            emit(ArtifactWritten(flowId, stepId = null, kind = ArtifactKind.CRASH_REPORT, relativePath = MISSING_FILE), afterCancel)
+        }
         writeManifest(manifest, failure, afterCancel)
         val result = when {
             fault == Fault.ListenerThrowDecidesVerdict && listenerErrors.isNotEmpty() -> FlowExecutionResult(
@@ -466,6 +493,28 @@ private class ScriptRun(
             return result.copy(artifacts = ArtifactManifest(result.artifacts.entries + extra))
         }
         return result
+    }
+
+    /** What the faults that write where they should not do, at the end of every execution. */
+    private fun breakTheBundle() {
+        when (fault) {
+            Fault.WritesAnUnlistedFile -> Files.writeString(outputDir.resolve("stray.txt"), "Nothing lists this file\n")
+            Fault.WritesIntoTheWorkspace -> Files.writeString(flowFile.workspaceRoot.resolve("execution.log"), "This is not an input\n")
+            Fault.ChangesAWorkspaceFile -> Files.writeString(flowFile.path, "\n", StandardOpenOption.APPEND)
+            else -> Unit
+        }
+    }
+
+    /** Captures the screen for a step that failed, before the step's `StepFinished`. */
+    private suspend fun takeFailureScreenshot(stepId: Int) {
+        screenshotCount += 1
+        val name = "step-${screenshotCount.toString().padStart(SCREENSHOT_DIGITS, '0')}${BundleLayout.SCREENSHOT_EXTENSION}"
+        write(ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, "${BundleLayout.STEP_SCREENSHOTS_DIR}/$name", stepId)
+        if (fault == Fault.WritesAnUncountedFile) {
+            val extra = "${BundleLayout.STEP_SCREENSHOTS_DIR}/extra${BundleLayout.SCREENSHOT_EXTENSION}"
+            Files.writeString(outputDir.resolve(extra), "The collector does not know this file\n")
+            emit(ArtifactWritten(flowId, stepId, ArtifactKind.SCREENSHOT, extra))
+        }
     }
 
     /** Writes `manifest.json`. The faults only change whether it is written and what it is given. */
@@ -521,6 +570,7 @@ private class ScriptRun(
         } finally {
             openSteps.removeLast()
         }
+        if (failure != null) takeFailureScreenshot(stepId)
         val dropped = fault == Fault.DropsStepFinished && command.action == Action.Fail
         if (!dropped) emitStepFinished(stepFinished(stepId, failure), nested = parentStepId != null)
         return failure
@@ -580,6 +630,8 @@ private class ScriptRun(
 
     private companion object {
         const val DESCENDING_FROM = 1000
+        const val SCREENSHOT_DIGITS = 3
+        const val MISSING_FILE = "${BundleLayout.LOGS_DIR}/crash.txt"
     }
 
     private fun stepFinished(stepId: Int, failure: Failure?) = StepFinished(
