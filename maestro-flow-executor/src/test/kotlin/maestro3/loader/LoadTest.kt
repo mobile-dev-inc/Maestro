@@ -23,8 +23,9 @@ import org.junit.jupiter.api.assertThrows
  *
  * The flow is `flow.yaml`: `appId:` is line 1, `---` line 2 and the first command line 3. A message is held to
  * the words the rule gives it, not to a whole sentence, and ignoring case and backticks: the syntax doc writes
- * "a Point has no timeout" and "timeout takes a number", and a loader that says so word for word is right. Where the rule does not say which line of a command a
- * problem is on, the case accepts any line of that command.
+ * "a Point has no timeout" and "timeout takes a number", and a loader that says so word for word is right.
+ * Where the rule does not say which line of a command a problem is on, the case accepts any line of that
+ * command.
  */
 class LoadTest {
 

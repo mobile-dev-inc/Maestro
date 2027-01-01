@@ -155,7 +155,8 @@ class RunFlowTest {
         """
         val look = AssertNotVisibleStep(selector(text = "Offer").absent(0))
         val gone = FakeDevice()
-        val stillThere = FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
+        val stillThere =
+            FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
 
         execute(flow, gone)
         val skipped = execute(flow, stillThere)
@@ -182,7 +183,8 @@ class RunFlowTest {
         """
         val look = AssertNotVisibleStep(selector(text = "Offer").absent(2000))
         val gone = FakeDevice()
-        val stillThere = FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
+        val stillThere =
+            FakeDevice(look to StepOutcome.Failed(ExpectationFailed(ELEMENT_STILL_VISIBLE, "the element is still visible")))
 
         execute(flow, gone)
         val skipped = execute(flow, stillThere)
