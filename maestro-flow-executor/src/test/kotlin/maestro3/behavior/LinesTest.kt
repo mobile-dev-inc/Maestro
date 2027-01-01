@@ -88,4 +88,70 @@ class LinesTest {
         assertThat(device.steps).containsExactly(TapOnStep(element(text = "E")))
         assertThat(execution.events.filterIsInstance<StepStarted>().map { it.startLine }).containsExactly(8)
     }
+
+    @Test
+    fun `with lines a subflow executes whole, its hooks included`() {
+        // The runFlow is on line 3. In the subflow, the hooks' commands and its own are on lines 2 to 6.
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow: sub.yaml
+            - tapOn: Z
+        """
+        val sub = """
+            onFlowStart:
+              - tapOn: S
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, files = mapOf("sub.yaml" to sub), options = { it.copy(lines = 3..3) })
+
+        assertThat(device.steps).containsExactly(
+            TapOnStep(element(text = "S")),
+            TapOnStep(element(text = "A")),
+            TapOnStep(element(text = "C")),
+        ).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    @Test
+    fun `with lines the commands inside a selected command are not held to the range`() {
+        // The repeat starts on line 3. The commands inside it are on lines 6 and 7.
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                times: 1
+                commands:
+                  - tapOn: A
+                  - tapOn: B
+            - tapOn: Z
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, options = { it.copy(lines = 3..3) })
+
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")), TapOnStep(element(text = "B"))).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    @Test
+    fun `with lines what the flow left open is still stopped and the app is still asked about a crash`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val device = FakeDevice()
+
+        execute(flow, device, options = { it.copy(lines = 4..4) })
+
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "B")))
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+    }
 }
