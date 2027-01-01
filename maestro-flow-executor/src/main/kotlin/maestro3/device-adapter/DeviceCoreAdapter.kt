@@ -4,6 +4,7 @@ import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.Device
 import dev.mobile.devicecore.prototype.api.SelectorWithState
 import dev.mobile.devicecore.prototype.api.State
+import kotlinx.coroutines.CancellationException
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.maestro3.commands.AssertNotVisibleStep
 import maestro.flowexecutor.maestro3.commands.AssertVisibleStep
@@ -23,7 +24,7 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
  * The device port over a device-core device. It is the only code that calls device-core: it maps each step onto
  * device-core and what device-core answers onto a step outcome.
  *
- * Not built yet: what device-core throws is not made a failure, nothing is captured and no crash is reported.
+ * Not built yet: a step gives no evidence, nothing is captured and no crash is reported.
  *
  * @param device the connected device.
  * @property platform the device's platform, as whoever connected it says. A device-core device does not say.
@@ -31,6 +32,24 @@ import maestro.flowexecutor.maestro3.interpreter.StepDevice
 internal class DeviceCoreAdapter(private val device: Device, override val platform: DevicePlatform?) : StepDevice {
 
     override suspend fun perform(step: DeviceStep): Performed =
+        try {
+            performed(step)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (notBuilt: NotImplementedError) {
+            Performed(StepOutcome.Failed(failureOf(notBuilt, step) ?: throw notBuilt))
+        } catch (thrown: Exception) {
+            Performed(StepOutcome.Failed(failureOf(thrown, step) ?: throw thrown))
+        }
+
+    override suspend fun captureScreen(): ScreenCapture = ScreenCapture(screenshotPng = null, hierarchyJson = null)
+
+    @Suppress("UnusedParameter") // Not built yet.
+    override suspend fun crash(appId: AppId): AppCrashed? = null
+
+    override suspend fun stopOpen() = Unit
+
+    private suspend fun performed(step: DeviceStep): Performed =
         when (step) {
             is TapOnStep -> Performed(outcomeOf(device.screen.tap(step.element)))
             is TapAtPointStep -> Performed(outcomeOf(device.screen.tap(step.point)))
@@ -43,13 +62,6 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
             is AssertVisibleStep -> waited(step.element)
             is AssertNotVisibleStep -> waited(step.element)
         }
-
-    override suspend fun captureScreen(): ScreenCapture = ScreenCapture(screenshotPng = null, hierarchyJson = null)
-
-    @Suppress("UnusedParameter") // Not built yet.
-    override suspend fun crash(appId: AppId): AppCrashed? = null
-
-    override suspend fun stopOpen() = Unit
 
     /** Waits in device-core for [element] to be in its state. There is no waiting here. */
     private suspend fun waited(element: SelectorWithState<State>): Performed =
