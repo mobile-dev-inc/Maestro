@@ -39,13 +39,13 @@ internal class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcom
     val steps: List<DeviceStep>
         get() = performed.toList()
 
-    /** The port's methods as they were called, in order: "perform", "captureScreen", "crash", "stopOpen". */
+    /** The port's methods as they were called, in order: "perform", "captureScreen", "captureScreenshot", "crash", "stopOpen". */
     val calls: List<String>
         get() = called.toList()
 
-    /** How many times the screen was captured. */
+    /** How many times the screen was captured, as a screenshot alone or with its hierarchy. */
     val captures: Int
-        get() = called.count { it == CAPTURE_SCREEN }
+        get() = called.count { it == CAPTURE_SCREEN || it == CAPTURE_SCREENSHOT }
 
     /** What `crash()` gives. The app it was asked about is the last of [crashAskedAbout]. */
     var crashed: suspend () -> AppCrashed? = { null }
@@ -56,7 +56,7 @@ internal class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcom
 
     private val askedAbout = CopyOnWriteArrayList<AppId>()
 
-    /** What `captureScreen()` gives. */
+    /** What `captureScreen()` gives. `captureScreenshot()` gives its screenshot. */
     var screen: suspend () -> ScreenCapture = { ScreenCapture(PNG_1X1, "{}") }
 
     /** The evidence a step comes back with. */
@@ -81,6 +81,11 @@ internal class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcom
         return screen()
     }
 
+    override suspend fun captureScreenshot(): ByteArray? {
+        called += CAPTURE_SCREENSHOT
+        return screen().screenshotPng
+    }
+
     override suspend fun crash(appId: AppId): AppCrashed? {
         called += "crash"
         askedAbout += appId
@@ -95,6 +100,7 @@ internal class FakeDevice(private val answer: suspend (DeviceStep) -> StepOutcom
     private companion object {
         const val PERFORM = "perform"
         const val CAPTURE_SCREEN = "captureScreen"
+        const val CAPTURE_SCREENSHOT = "captureScreenshot"
     }
 }
 

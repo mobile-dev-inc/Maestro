@@ -339,7 +339,8 @@ class ListenersTest {
 
     /**
      * "Before" is held by the order the device was asked in, not by the file's name. What is captured before a
-     * step is a screenshot and no hierarchy, though the device gives both.
+     * step, and at the end, is a screenshot and no hierarchy: the device is asked for the screenshot alone, so
+     * it reads no hierarchy that nothing would keep.
      */
     @Test
     fun `screenshotEveryStep captures before every step and at the end`() {
@@ -354,8 +355,8 @@ class ListenersTest {
         val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
 
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
-        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
-            .containsExactly("captureScreen", "perform", "captureScreen", "perform", "captureScreen").inOrder()
+        assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
+            .containsExactly("captureScreenshot", "perform", "captureScreenshot", "perform", "captureScreenshot").inOrder()
         assertThat(execution.outputFiles)
             .containsAtLeast("screenshots/step-000-before.png", "screenshots/step-001-before.png", "screenshots/final.png")
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
@@ -411,8 +412,8 @@ class ListenersTest {
         val execution = execute(flow, device, options = { it.copy(screenshotEveryStep = true) })
 
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
-        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
-            .containsExactly("captureScreen", "perform", "captureScreen", "captureScreen").inOrder()
+        assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
+            .containsExactly("captureScreenshot", "perform", "captureScreen", "captureScreenshot").inOrder()
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT }).containsExactly(
             ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000-before.png"),
             ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
@@ -453,8 +454,8 @@ class ListenersTest {
 
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
         assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
-        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
-            .containsExactly("captureScreen", "perform").inOrder()
+        assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
+            .containsExactly("captureScreenshot", "perform").inOrder()
         assertThat(execution.outputFiles).doesNotContain("screenshots/final.png")
     }
 
@@ -617,8 +618,8 @@ class ListenersTest {
             StepSummary("""tapOn "A"""", Failed, DEVICE_UNAVAILABLE),
             StepSummary("""tapOn "B"""", Failed, ELEMENT_NOT_FOUND),
         ).inOrder()
-        assertThat(device.calls.filter { it == "perform" || it == "captureScreen" })
-            .containsExactly("captureScreen", "perform", "perform").inOrder()
+        assertThat(device.calls.filter { it == "perform" || it.startsWith("capture") })
+            .containsExactly("captureScreenshot", "perform", "perform").inOrder()
         assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.SCREENSHOT })
             .containsExactly(ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000-before.png"))
     }

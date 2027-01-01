@@ -25,6 +25,12 @@ internal interface StepDevice {
     suspend fun captureScreen(): ScreenCapture
 
     /**
+     * Takes a screenshot of what is on screen now and nothing else: the hierarchy is not read. It never throws:
+     * a screenshot that could not be taken is null.
+     */
+    suspend fun captureScreenshot(): ByteArray?
+
+    /**
      * An `AppCrashed` when the app has crashed, or null. A check that could not be made, such as on a device
      * that is gone, gives null too: it gives no other failure and does not throw for that.
      */

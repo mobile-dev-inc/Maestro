@@ -234,6 +234,33 @@ class DeviceCoreAdapterTest {
         assertThrows<CancellationException> { runBlocking { DeviceCoreAdapter(second, platform = null).captureScreen() } }
     }
 
+    /** Reading the elements is the slow call, and a screenshot from before a step keeps none of them. */
+    @Test
+    fun `a screenshot alone is taken without reading the elements`() {
+        val screenshot = runBlocking { adapter.captureScreenshot() }
+
+        assertThat(screenshot).isEqualTo(PNG_1X1)
+        assertThat(device.calls).containsExactly("screen.screenshot()")
+    }
+
+    @Test
+    fun `a screenshot alone that cannot be taken is left out and does not throw`() {
+        device.screenshotAnswers = { error("no screenshot") }
+
+        val failed = runBlocking { adapter.captureScreenshot() }
+        val notBuilt = runBlocking { DeviceCoreAdapter(UnbuiltDevice(), platform = null).captureScreenshot() }
+
+        assertThat(failed).isNull()
+        assertThat(notBuilt).isNull()
+    }
+
+    @Test
+    fun `a cancel while a screenshot alone is taken is rethrown`() {
+        device.screenshotAnswers = { throw CancellationException("cancelled while taking the screenshot") }
+
+        assertThrows<CancellationException> { runBlocking { adapter.captureScreenshot() } }
+    }
+
     /**
      * The platform writes the report after the app stops, and device-core has no default for how long to wait
      * for it: it measured up to 9.5 s on an iOS simulator and says a caller that wants the report passes about
