@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitCancellation
 import maestro.flowexecutor.conformance.Bundle
 import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
 import maestro.flowexecutor.contract.FlowFinished
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowStarted
@@ -19,10 +20,13 @@ import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_F
 import maestro.flowexecutor.maestro3.commands.TakeScreenshotStep
 import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.executor.ArtifactWriter
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
+import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
 import maestro.utils.artifacts.ArtifactManifest
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -222,6 +226,78 @@ class ArtifactsTest {
             assertThat(announced).containsExactlyElementsIn(written)
             assertThat(listed).isEqualTo(written.size)
         }
+    }
+
+    /** Written through the real writer, before the manifest, as what captures a step's screen writes them. */
+    @Test
+    fun `a step's screenshot and its hierarchy go to the folders the bundle keeps for them`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+
+        val execution = execute(
+            flow,
+            ports = { built ->
+                (built.artifacts as ArtifactWriter).beforeManifest {
+                    built.artifacts.write(0, ArtifactKind.SCREENSHOT, ArtifactFormat.PNG, "step-000", PNG_1X1)
+                    built.artifacts.write(0, ArtifactKind.SCREEN_HIERARCHY, ArtifactFormat.JSON, "step-000", "{}".toByteArray())
+                }
+                built
+            },
+        )
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(execution.outputFiles).containsAtLeast("screenshots/step-000.png", "screen-hierarchy/step-000.json")
+        assertThat(execution.events).containsAtLeast(
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREENSHOT, "screenshots/step-000.png"),
+            ArtifactWritten("flow.yaml", 0, ArtifactKind.SCREEN_HIERARCHY, "screen-hierarchy/step-000.json"),
+        )
+        val manifest = execution.manifest!!
+        assertThat(Bundle.entryListing(manifest, "screenshots/step-000.png")).isNotNull()
+        assertThat(Bundle.entryListing(manifest, "screen-hierarchy/step-000.json")).isNotNull()
+    }
+
+    @Test
+    fun `a file of a kind the executor does not write is refused by throwing, and the manifest is still written`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+
+        val execution = execute(
+            flow,
+            ports = { built ->
+                (built.artifacts as ArtifactWriter).beforeManifest {
+                    built.artifacts.write(null, ArtifactKind.COMMAND_METADATA, ArtifactFormat.JSON, "commands", "[]".toByteArray())
+                }
+                built
+            },
+        )
+
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.manifest).isNotNull()
+        assertThat(execution.manifest?.entries?.filter { it.kind == ArtifactKind.COMMAND_METADATA }).isEmpty()
+    }
+
+    /** A file stands where the folder for the command's files would go, so the screenshot cannot be written. */
+    @Test
+    fun `a takeScreenshot file that cannot be written fails the step as an InternalError, and is not announced`() {
+        val flow = """
+            appId: com.example
+            ---
+            - takeScreenshot: home
+        """
+
+        val execution = execute(flow, options = { it.also { given -> Files.write(given.outputDir.resolve("takeScreenshot"), byteArrayOf()) } })
+
+        assertThat(execution.steps).containsExactly(StepSummary("takeScreenshot home", Failed, INTERNAL_ERROR))
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.events.filter { it is ArtifactWritten && it.kind == ArtifactKind.TAKE_SCREENSHOT }).isEmpty()
+        assertThat(execution.manifest).isNotNull()
     }
 
     /** The sink is the real artifact writer, asked to finish twice: what a teardown that finishes it again sees. */

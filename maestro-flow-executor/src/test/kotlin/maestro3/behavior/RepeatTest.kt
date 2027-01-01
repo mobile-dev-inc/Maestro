@@ -1,7 +1,11 @@
 package maestro.flowexecutor.maestro3.behavior
 
 import com.google.common.truth.Truth.assertThat
+import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.CANCELLED
+import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
+import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.StepFinished
 import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.contract.StepStarted
@@ -282,5 +286,85 @@ class RepeatTest {
             StepSummary("""tapOn "After"""", Passed),
         ).inOrder()
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** The condition is a script that gives true the first time it is asked and throws the second. */
+    @Test
+    fun `a while condition that cannot be evaluated on a later pass fails the repeat there`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                while:
+                  true: '${'$'}{output.asked = (output.asked || 0) + 1, output.asked < 2 ? true : null.x}'
+                commands:
+                  - tapOn: Next
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat while", Failed, SCRIPT_THREW),
+            StepSummary("""tapOn "Next"""", Passed),
+        ).inOrder()
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "Next")))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    /** The device is there for the first look and gone for the second. A device that is gone does not mean "not visible". */
+    @Test
+    fun `a while look that could not tell on a later pass fails the repeat there`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                while:
+                  visible: Next
+                commands:
+                  - tapOn: Next
+        """
+        val look = AssertVisibleStep(element(text = "Next", timeoutMs = 0, stable = false))
+        val gone = DeviceUnavailable(DEVICE_UNAVAILABLE, "the device is gone")
+        val looks = AtomicInteger()
+        val device = FakeDevice { step ->
+            if (step == look && looks.incrementAndGet() == 2) StepOutcome.Failed(gone) else StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("repeat while", Failed, DEVICE_UNAVAILABLE),
+            StepSummary("""tapOn "Next"""", Passed),
+        ).inOrder()
+        assertThat(execution.failure).isEqualTo(gone)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+    }
+
+    /** Nothing in the flow ends this loop. The cancel lands in its third pass, and the loop ends there. */
+    @Test
+    fun `a cancel ends a repeat whose condition never turns false`() {
+        val flow = """
+            appId: com.example
+            ---
+            - repeat:
+                while:
+                  true: ${'$'}{true}
+                commands:
+                  - inputText: ${'$'}{"a"}
+        """
+        val cancel = Cancel()
+        val typed = AtomicInteger()
+        val device = FakeDevice {
+            if (typed.incrementAndGet() == 3) cancel.now()
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(device.steps).hasSize(3)
+        assertThat(execution.steps.first()).isEqualTo(StepSummary("repeat while", Failed, CANCELLED))
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
     }
 }

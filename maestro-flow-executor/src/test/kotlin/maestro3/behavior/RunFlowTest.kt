@@ -3,8 +3,10 @@ package maestro.flowexecutor.maestro3.behavior
 import com.google.common.truth.Truth.assertThat
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.absent
+import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.APP_CRASHED
 import maestro.flowexecutor.contract.FailureCodes.DEVICE_UNAVAILABLE
 import maestro.flowexecutor.contract.FailureCodes.SCRIPT_THREW
 import maestro.flowexecutor.contract.FlowInvalid
@@ -564,6 +566,46 @@ class RunFlowTest {
             StepSummary("runFlow sub.yaml", Warned, ELEMENT_NOT_FOUND),
             StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
         ).inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+    }
+
+    /** A crash is not the answer "not visible" either: it is the command's failure, and the flow's. */
+    @Test
+    fun `a condition whose look finds the app crashed fails the command as AppCrashed`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                when:
+                  visible: Cookies
+                commands:
+                  - tapOn: Accept
+        """
+        val look = AssertVisibleStep(element(text = "Cookies", timeoutMs = 0, stable = false))
+        val crashed = AppCrashed(APP_CRASHED, "the app crashed")
+        val device = FakeDevice(look to StepOutcome.Failed(crashed))
+
+        val execution = execute(flow, device)
+
+        val outcomes = execution.events.filterIsInstance<StepFinished>().map { it.outcome }
+        assertThat(outcomes).containsExactly(StepOutcome.Failed(crashed))
+        assertThat(device.steps).containsExactly(look)
+        assertThat(execution.failure).isEqualTo(crashed)
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `a runFlow with an empty list of commands passes, with no step under it`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                commands: []
+        """
+
+        val execution = execute(flow)
+
+        assertThat(execution.steps).containsExactly(StepSummary("runFlow (inline)", Passed))
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
     }
 }

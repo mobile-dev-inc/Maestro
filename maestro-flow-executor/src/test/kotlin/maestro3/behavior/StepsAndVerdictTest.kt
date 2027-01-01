@@ -368,4 +368,19 @@ class StepsAndVerdictTest {
         }
         assertThat(stamps).containsExactly(noon, noon, noon, noon)
     }
+
+    @Test
+    fun `a description that is a script is evaluated on the step`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn:
+                text: A
+                description: ${'$'}{"Open " + WHAT}
+        """
+
+        val execution = execute(flow, FakeDevice(), env = mapOf("WHAT" to "the menu"))
+
+        assertThat(execution.steps).containsExactly(StepSummary("Open the menu", Passed))
+    }
 }

@@ -1202,6 +1202,55 @@ class CrashAndCancelTest {
         assertThat(device.calls).containsExactly("stopOpen")
     }
 
+    /** The cancel lands in the hook, which is stage 4. What comes out of the hook is a value, so stages 5 and 6 still run. */
+    @Test
+    fun `a cancel that lands in onFlowComplete still stops what was left open and asks about a crash`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "C"))) {
+                cancel.now()
+                awaitCancellation()
+            }
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(device.calls).containsExactly("perform", "perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+    }
+
+    /** The hook's one step never gets its values: the script in it spins until the cap cuts it off. No caller cancelled, so the step starts. */
+    @Test
+    fun `a hook's cap that lands while a step's values are evaluated starts the step as written and fails it as cut off`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - inputText: ${'$'}{(() => { while (true) {} })()}
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, caps = Caps(onFlowCompleteMs = 200))
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Passed),
+            StepSummary("inputText ${'$'}{(() => { while (true) {} })()}", Failed, TEARDOWN_TIMED_OUT),
+        ).inOrder()
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.rethrewCancellation).isFalse()
+    }
+
     /** The script engine it is given, which tells [told] each time it is closed, before it closes. */
     private class ScriptsToldOfClose(private val real: Scripts, private val told: () -> Unit) : Scripts by real {
         override fun close() {

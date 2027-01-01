@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import maestro.flowexecutor.conformance.RecordingFlowListener
 import maestro.flowexecutor.contract.ArtifactWritten
 import maestro.flowexecutor.contract.DeviceUnavailable
@@ -41,6 +42,32 @@ import java.util.concurrent.CopyOnWriteArrayList
  * follows when it calls a caller's listener.
  */
 class ListenersTest {
+
+    /**
+     * The first listener cancels the execution while it handles `StepStarted`. The one after it suspends before
+     * it notes the event, which a cancelled coroutine cannot do unless the call is kept from the cancel.
+     */
+    @Test
+    fun `an event reaches the listeners after one that cancels the execution`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val heard = CopyOnWriteArrayList<String>()
+        val after = object : FlowListener {
+            override suspend fun onStepStarted(event: StepStarted) {
+                yield()
+                heard += event.description
+            }
+        }
+
+        val execution = execute(flow, listeners = listOf(after), cancelAt = { it is StepStarted })
+
+        assertThat(heard).containsExactly("""tapOn "A"""")
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.rethrewCancellation).isTrue()
+    }
 
     @Test
     fun `a failed step gets a screenshot and a hierarchy`() {

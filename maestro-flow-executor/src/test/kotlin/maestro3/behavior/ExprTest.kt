@@ -387,6 +387,59 @@ class ExprTest {
         assertThat(device.steps).isEmpty()
     }
 
+    /** `text` is evaluated before `optional`, so its script has printed by the time the script of `optional` throws. */
+    @Test
+    fun `what a step's scripts printed before a later key failed is on its consoleOutput`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText:
+                text: ${'$'}{console.log("printed"), "a"}
+                optional: ${'$'}{null.x}
+        """
+
+        val execution = execute(flow)
+
+        val finished = execution.events.filterIsInstance<StepFinished>().single()
+        assertThat((finished.outcome as StepOutcome.Failed).failure.code).isEqualTo(SCRIPT_THREW)
+        assertThat(finished.consoleOutput).containsExactly("printed")
+    }
+
+    @Test
+    fun `what a script in text printed before a later script in it failed is on the step's consoleOutput`() {
+        val flow = """
+            appId: com.example
+            ---
+            - inputText: '${'$'}{console.log("printed"), "a"} and ${'$'}{null.x}'
+        """
+
+        val execution = execute(flow)
+
+        val finished = execution.events.filterIsInstance<StepFinished>().single()
+        assertThat((finished.outcome as StepOutcome.Failed).failure.code).isEqualTo(SCRIPT_THREW)
+        assertThat(finished.consoleOutput).containsExactly("printed")
+    }
+
+    @Test
+    fun `what a value of an env printed before a later value failed is on the step's consoleOutput`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                env:
+                  A: ${'$'}{console.log("printed"), "a"}
+                  B: ${'$'}{null.x}
+                commands:
+                  - tapOn: A
+        """
+
+        val execution = execute(flow)
+
+        val finished = execution.events.filterIsInstance<StepFinished>().single()
+        assertThat((finished.outcome as StepOutcome.Failed).failure.code).isEqualTo(SCRIPT_THREW)
+        assertThat(finished.consoleOutput).containsExactly("printed")
+    }
+
     /** The script engine it is given, except that evaluating a value throws what no script threw. */
     private class ScriptsThatThrow(real: Scripts) : Scripts by real {
         override fun evaluate(source: String, scope: ScriptScope): ScriptOutcome = error("the engine broke")
