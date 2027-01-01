@@ -76,10 +76,11 @@ internal class EvaluatedRetry(val maxRetries: Int, val description: String, val 
 /**
  * One occurrence of a `runScript`, with every value evaluated.
  *
+ * @property env the variables the script can read, beside those of the scope the `runScript` is in.
  * @property description the command described with its values filled in.
  * @property optional whether a failed expectation of this occurrence becomes a warning.
  */
-internal class EvaluatedRunScript(val description: String, val optional: Boolean)
+internal class EvaluatedRunScript(val env: Map<String, String>, val description: String, val optional: Boolean)
 
 /**
  * Turns the fields of a command, as written, into values. It is the only code that reads an [Expr]. It knows
@@ -135,8 +136,9 @@ internal class Evaluator(private val scripts: Scripts) {
     /** The values of one occurrence of [command] in [scope]. */
     fun runScript(command: RunScriptCommand, scope: Scope): Evaluated<EvaluatedRunScript> {
         val values = Values(scope)
+        val env = values.variables(command.env) { return it }
         val optional = values.common(command) { return it }
-        return Evaluated.Ok(EvaluatedRunScript(describe(command, values), optional), values.printed)
+        return Evaluated.Ok(EvaluatedRunScript(env, describe(command, values), optional), values.printed)
     }
 
     /** [condition] with its values as they are in [scope] now. */

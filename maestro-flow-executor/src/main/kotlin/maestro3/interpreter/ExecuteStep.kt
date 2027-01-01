@@ -26,6 +26,7 @@ import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.Evaluated
 import maestro.flowexecutor.maestro3.commands.EvaluatedCondition
 import maestro.flowexecutor.maestro3.commands.EvaluatedRunFlow
+import maestro.flowexecutor.maestro3.commands.EvaluatedRunScript
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.Flow
 import maestro.flowexecutor.maestro3.commands.FlowCommand
@@ -50,8 +51,7 @@ import java.nio.file.Path
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: a `runScript` has no condition and no `env`, and a file the script
- * uploads is looked for from the flow's file.
+ * Not built yet: a `runScript` has no condition, and a file its script uploads is looked for from the flow's file.
  *
  * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
@@ -170,8 +170,8 @@ internal class StepExecutor(
             }
             is RunScriptCommand -> {
                 val evaluate = { evaluator.runScript(command, scope) }
-                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { _, _ ->
-                    runScript(command, scope)
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { _, runScript ->
+                    runScript(command, runScript, scope)
                 }
             }
         }
@@ -199,9 +199,12 @@ internal class StepExecutor(
     /**
      * The script file of a `runScript`, executed once. A script that throws is the step's failure. What the
      * script printed is the step's, however the script ended.
+     *
+     * The script reads the `runScript`'s `env` beside the variables of [scope], and nothing after it does.
      */
-    private suspend fun runScript(command: RunScriptCommand, scope: Scope): Ended {
-        val script = scriptCall { scripts.run(command.script.source, scope.script) }
+    private suspend fun runScript(command: RunScriptCommand, values: EvaluatedRunScript, scope: Scope): Ended {
+        val inScript = scope.child(values.env).script
+        val script = scriptCall { scripts.run(command.script.source, inScript) }
         val outcome = when (script) {
             is ScriptOutcome.Returned -> StepOutcome.Passed
             is ScriptOutcome.Threw -> StepOutcome.Failed(script.failure)
