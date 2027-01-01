@@ -61,6 +61,7 @@ class ScriptValuesTest {
         Left("a global under a symbol", "globalThis[Symbol.for('key')] = 1", "typeof globalThis[Symbol.for('key')]", ScriptValue.Text("undefined")),
         Left("output, assigned a number,", "output = 5", "typeof output", ScriptValue.Text("object")),
         Left("output, deleted,", "delete globalThis.output", "typeof output", ScriptValue.Text("object")),
+        Left("output, assigned a list,", "output = [1, 2]", "Array.isArray(output)", ScriptValue.Bool(false)),
         Left("the platform maestro gives, assigned,", "maestro.platform = 'changed'", "maestro.platform", ScriptValue.Text("unknown")),
         Left("json, replaced,", "json = () => 'replaced'", """json('{"a": 1}').a""", ScriptValue.Number(1.0)),
         Left("a method of a JavaScript built-in, replaced,", "JSON.parse = () => 'replaced'", "JSON.parse('1')", ScriptValue.Number(1.0)),
@@ -152,6 +153,22 @@ class ScriptValuesTest {
 
         assertThat(set).isInstanceOf(ScriptOutcome.Returned::class.java)
         assertThat(read).isEqualTo(returned(ScriptValue.Text("Ann")))
+    }
+
+    /**
+     * As 2.x: `output` is what the name holds when the script ends, so a script can write it whole. What the
+     * object it replaced held is gone with it.
+     */
+    @Test
+    fun `an object a script assigns to output is what the next evaluation reads as output`() = inAnEngine { scripts ->
+        scripts.run("""output.before = "replaced"""", scope())
+
+        val assigned = scripts.run("output = {name: 'Ann', tags: ['a', 'b']}", scope())
+        val read = scripts.evaluate("[output.name, output.tags[1], typeof output.before]", scope())
+
+        assertThat(assigned).isInstanceOf(ScriptOutcome.Returned::class.java)
+        val expected = listOf("Ann", "b", "undefined").map { ScriptValue.Text(it) }
+        assertThat(read).isEqualTo(returned(ScriptValue.ListOf(expected)))
     }
 
     /** The script that put the function there does not fail, as in 2.x. The function is not there for the next. */
