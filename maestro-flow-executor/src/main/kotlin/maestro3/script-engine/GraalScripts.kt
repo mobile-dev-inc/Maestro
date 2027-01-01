@@ -92,8 +92,9 @@ internal class GraalScripts(
      * such as a read function that does not return. That script is still told to stop: its evaluation ends as
      * stopped whenever it comes back, unless the script itself goes on from there, and then a close asks again.
      *
-     * A stop that comes after an evaluation has begun and before the engine is executing its script is kept for
-     * that evaluation, which ends as soon as it gets there. A stop when no evaluation has begun does nothing.
+     * A stop that comes after an evaluation has begun and before its script can be reached interrupts nothing:
+     * it is kept for that evaluation, which executes no script and ends as stopped. A stop when no evaluation has
+     * begun does nothing.
      */
     override fun stop() {
         executing?.stop()
@@ -161,8 +162,8 @@ internal class GraalScripts(
     /**
      * One evaluation of a script, in a JavaScript world made for it.
      *
-     * A stop comes from another thread. It reaches the script through [context] and [requests], and everything
-     * else here belongs to the thread that evaluates.
+     * A stop comes from another thread. It reaches the script through [context], [stopAsked] and [requests], and
+     * everything else here belongs to the thread that evaluates.
      */
     private inner class Evaluation(private val scope: ScriptScope) {
 
@@ -173,6 +174,16 @@ internal class GraalScripts(
         private val printed = ByteArrayOutputStream()
         private val requests = http.requests()
 
+        /** The world this evaluation made, for [close]. */
+        private var world: Context? = null
+
+        /**
+         * The world once the evaluating thread has entered it, which is when a stop can interrupt it. Interrupting
+         * a world its thread has not entered yet makes entering it throw.
+         *
+         * A stop writes [stopAsked] and then reads this. The evaluation writes this and then reads [stopAsked].
+         * So one of the two always sees the other: the stop interrupts, or the evaluation sees it was asked for.
+         */
         @Volatile
         private var context: Context? = null
 
@@ -188,10 +199,11 @@ internal class GraalScripts(
          * own code: a getter, or a `toJSON`.
          */
         fun outcome(engine: Engine, source: String): ScriptOutcome {
-            val world = sandboxed(engine, printed).also { context = it }
-            // Entered before the first look at whether a stop was asked for: from here on a stop reaches the script.
+            val world = sandboxed(engine, printed).also { world = it }
             world.enter()
             try {
+                // Entered, then given to a stop, then the first look at whether one was asked for.
+                context = world
                 var made: Value? = null
                 var value: ScriptValue? = null
                 var left: Kept? = null
@@ -220,7 +232,7 @@ internal class GraalScripts(
             stopAsked = true
             requests.cancel()
             try {
-                // An evaluation with no context yet is not waited for: it sees that a stop was asked for.
+                // An evaluation that has not entered its world yet is not waited for: it sees that a stop was asked for.
                 context?.interrupt(STOP_LIMIT)
             } catch (ignored: TimeoutException) {
                 // The script did not end within the limit. Nothing more can be done to it from here.
@@ -229,7 +241,7 @@ internal class GraalScripts(
 
         /** Throws the evaluation's world away. Called by the thread that evaluated, after it left the script. */
         fun close() {
-            context?.close()
+            world?.close()
         }
 
         /**
@@ -252,6 +264,11 @@ internal class GraalScripts(
                     thrown.isInternalError -> throw thrown
                     else -> ScriptFailed(FailureCodes.SCRIPT_THREW, "${thrown.message}")
                 }
+            } catch (expectedWhenStopped: RuntimeException) {
+                // An interrupt that lands while the set-up is being handed its host values leaves GraalJS as its
+                // own exception for an interrupt, not wrapped as a PolyglotException and of a type only GraalJS
+                // can name. Anything else that is not a PolyglotException is the engine's own, and is thrown on.
+                if (stopAsked) null else throw expectedWhenStopped
             }
         }
 
