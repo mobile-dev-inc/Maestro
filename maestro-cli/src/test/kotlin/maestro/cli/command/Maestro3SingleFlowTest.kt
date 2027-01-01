@@ -2,6 +2,7 @@ package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.runBlocking
+import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.ExpectationFailed
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowInvalid
@@ -184,7 +185,7 @@ class Maestro3SingleFlowTest {
         ).inOrder()
     }
 
-    @Test fun `a step whose failure has a detail prints the detail on the line after it, one level deeper than the step`() = runBlocking {
+    @Test fun `a failed step prints no detail under its line, and a warned step prints its detail one level deeper than the step`() = runBlocking {
         val out = StringBuilder()
         val listener = stepLines(out)
         listener.onStepStarted(started(0, null, "runFlow (inline)"))
@@ -195,25 +196,45 @@ class Maestro3SingleFlowTest {
         listener.onStepFinished(finished(0, StepOutcome.Warned(notBuilt)))
         assertThat(out.lines().filter { it.isNotEmpty() }).containsExactly(
             "failed     hideKeyboard: command_unsupported: This command is not built for this platform yet",
-            "             Keyboard.hide is not built for IOS_SIM",
             "failed     tap on \"Log in\": element_not_found: No element matched text \"Log in\"",
             "warned   runFlow (inline): command_unsupported: This command is not built for this platform yet",
             "           Keyboard.hide is not built for IOS_SIM",
         ).inOrder()
     }
 
-    @Test fun `a detail of several lines is printed line by line, and a blank detail is not printed`() = runBlocking {
+    @Test fun `a warned step's detail of several lines is printed line by line, and a blank detail is not printed`() = runBlocking {
         val out = StringBuilder()
         val listener = stepLines(out)
         listener.onStepStarted(started(0, null, "hideKeyboard"))
-        listener.onStepFinished(finished(0, StepOutcome.Failed(notBuilt.copy(detail = "Keyboard.hide is not built\n\n  for IOS_SIM\n"))))
+        listener.onStepFinished(finished(0, StepOutcome.Warned(notBuilt.copy(detail = "Keyboard.hide is not built\n\n  for IOS_SIM\n"))))
         listener.onStepStarted(started(1, null, "hideKeyboard"))
-        listener.onStepFinished(finished(1, StepOutcome.Failed(notBuilt.copy(detail = " \n"))))
+        listener.onStepFinished(finished(1, StepOutcome.Warned(notBuilt.copy(detail = " \n"))))
         assertThat(out.lines().filter { it.isNotEmpty() }).containsExactly(
-            "failed   hideKeyboard: command_unsupported: This command is not built for this platform yet",
+            "warned   hideKeyboard: command_unsupported: This command is not built for this platform yet",
             "           Keyboard.hide is not built",
             "             for IOS_SIM",
-            "failed   hideKeyboard: command_unsupported: This command is not built for this platform yet",
+            "warned   hideKeyboard: command_unsupported: This command is not built for this platform yet",
+        ).inOrder()
+    }
+
+    /** A detail of [count] lines, as a crash report is: `frame 1` to `frame <count>`, with a blank line in it. */
+    private fun frames(count: Int): String = (1..count).joinToString("\n") { if (it == 2) "\nframe $it" else "frame $it" }
+
+    @Test fun `a warned step's detail of more than 40 lines prints 40 of them, then how many were left out`() = runBlocking {
+        val out = StringBuilder()
+        val listener = stepLines(out)
+        listener.onStepStarted(started(0, null, "hideKeyboard"))
+        listener.onStepFinished(finished(0, StepOutcome.Warned(notBuilt.copy(detail = frames(40)))))
+        listener.onStepStarted(started(1, null, "hideKeyboard"))
+        listener.onStepFinished(finished(1, StepOutcome.Warned(notBuilt.copy(detail = frames(41)))))
+        listener.onStepStarted(started(2, null, "hideKeyboard"))
+        listener.onStepFinished(finished(2, StepOutcome.Warned(notBuilt.copy(detail = frames(123)))))
+        val warned = "warned   hideKeyboard: command_unsupported: This command is not built for this platform yet"
+        val fortyFrames = (1..40).map { "           frame $it" }
+        assertThat(out.lines().filter { it.isNotEmpty() }).containsExactlyElementsIn(
+            listOf(warned) + fortyFrames +
+                listOf(warned) + fortyFrames + "           (1 more line of detail is not shown)" +
+                listOf(warned) + fortyFrames + "           (83 more lines of detail are not shown)",
         ).inOrder()
     }
 
@@ -254,6 +275,25 @@ class Maestro3SingleFlowTest {
             "Failed",
             "command_unsupported: This command is not built for this platform yet",
             "Output: $outputRoot",
+        ).inOrder()
+    }
+
+    private val crashed = AppCrashed("app_crashed", "com.example.app crashed")
+
+    @Test fun `a result's detail of more than 40 lines prints 40 of them, then how many were left out`() {
+        fun lines(detail: String) =
+            resultLines(FlowExecutionResult(Verdict.Failed, crashed.copy(detail = detail), ArtifactManifest()), outputRoot)
+        val fortyFrames = (1..40).map { "  frame $it" }
+        assertThat(lines(frames(40))).containsExactlyElementsIn(
+            listOf("Failed", "app_crashed: com.example.app crashed") + fortyFrames + "Output: $outputRoot",
+        ).inOrder()
+        assertThat(lines(frames(41))).containsExactlyElementsIn(
+            listOf("Failed", "app_crashed: com.example.app crashed") + fortyFrames +
+                "  (1 more line of detail is not shown)" + "Output: $outputRoot",
+        ).inOrder()
+        assertThat(lines(frames(1_200))).containsExactlyElementsIn(
+            listOf("Failed", "app_crashed: com.example.app crashed") + fortyFrames +
+                "  (1160 more lines of detail are not shown)" + "Output: $outputRoot",
         ).inOrder()
     }
 
