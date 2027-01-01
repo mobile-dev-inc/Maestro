@@ -187,8 +187,7 @@ internal class Evaluator(private val scripts: Scripts) {
         is Literal -> Evaluated.Ok(expr.value)
         is Script -> script(expr.source, expr.type, key, scope)
         is TextTemplate -> {
-            // A template is an `Expr<String>`, so here `T` is `String` or a supertype of it.
-            @Suppress("UNCHECKED_CAST")
+            @Suppress("UNCHECKED_CAST") // A template is an `Expr<String>`, so here `T` is `String` or a supertype of it.
             template(expr, key, scope) as Evaluated<T>
         }
     }

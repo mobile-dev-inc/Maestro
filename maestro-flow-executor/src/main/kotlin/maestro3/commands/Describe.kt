@@ -96,8 +96,7 @@ private object AsWritten : Shown {
         is Literal -> render(expr.value)
         is Script -> code(expr.source)
         is TextTemplate -> {
-            // A template is an `Expr<String>`, so here `T` is `String` or a supertype of it and `render` takes text.
-            @Suppress("UNCHECKED_CAST")
+            @Suppress("UNCHECKED_CAST") // A template is an `Expr<String>`, so `T` is `String` or a supertype of it and `render` takes text.
             (render as (String) -> String)(expr.parts.joinToString("", transform = ::written))
         }
     }
