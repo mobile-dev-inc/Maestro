@@ -18,7 +18,9 @@ import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 /**
  * A stop and a close, called on the engine itself while a script executes. The flow cases for a cancel and for
@@ -216,6 +218,48 @@ class StopAndCloseTest {
         }
     }
 
+    /**
+     * A stop can come at any moment of an evaluation: before the engine has a world for it, while the world is
+     * being set up, while the script executes, and after it ended. Nobody can place a stop at one of those, so
+     * the case evaluates [RACES] times and stops each once, from another thread, after a wait of a length drawn
+     * from a fixed seed, between none and about as long as an evaluation takes.
+     *
+     * Each evaluation ends as its script's value or as stopped. None leaves `evaluate` as a throw.
+     */
+    @Test
+    fun `a stop at any moment of an evaluation does not make it throw`() = inAnEngine { scripts ->
+        scripts.evaluate("1 + 1", scope())
+        val waits = Random(RACE_SEED)
+        val asked = AtomicInteger(0)
+        val stopped = AtomicInteger(0)
+        val stopper = thread(isDaemon = true) {
+            for (round in 1..RACES) {
+                val wait = waits.nextLong(LONGEST_RACE_WAIT_NANOS)
+                while (asked.get() < round) Thread.onSpinWait()
+                val from = System.nanoTime()
+                while (System.nanoTime() - from < wait) Thread.onSpinWait()
+                scripts.stop()
+                stopped.set(round)
+            }
+        }
+
+        val threw = mutableListOf<Throwable>()
+        val neither = mutableListOf<ScriptOutcome>()
+        for (round in 1..RACES) {
+            asked.set(round)
+            runCatching { scripts.evaluate("1 + 1", scope()) }.fold(
+                onSuccess = { outcome -> if (outcome != TWO && (outcome as? ScriptOutcome.Threw)?.failure?.code != SCRIPT_THREW) neither += outcome },
+                onFailure = { threw += it },
+            )
+            // The round's stop has returned before the next evaluation begins, so it is never that one it stops.
+            while (stopped.get() < round) Thread.onSpinWait()
+        }
+        stopper.join()
+
+        assertWithMessage("evaluations that threw, of $RACES").that(threw.map { "$it" }).isEmpty()
+        assertWithMessage("evaluations that ended as neither a value nor stopped").that(neither).isEmpty()
+    }
+
     /** The evaluation ended, as a script that failed and gave no value. */
     private fun assertStopped(outcome: CompletableFuture<ScriptOutcome>) {
         assertWithMessage("the evaluation ended").that(ends(outcome)).isTrue()
@@ -268,6 +312,17 @@ class StopAndCloseTest {
     private companion object {
         /** How long a case waits for something that should take no time. */
         const val WAIT_SECONDS = 10L
+
+        /** How many evaluations are each stopped at a moment of its own. */
+        const val RACES = 4000
+
+        /** The seed of the waits before each stop, so every execution of the case draws the same ones. */
+        const val RACE_SEED = 20
+
+        /** The longest a stop waits after its evaluation was asked for, which is about what an evaluation takes. */
+        const val LONGEST_RACE_WAIT_NANOS = 300_000L
+
+        val TWO = ScriptOutcome.Returned(ScriptValue.Number(2.0), console = emptyList())
 
         /** Script text that says the script has started. The upload is refused, which the script ignores. */
         const val SAY_STARTED = """try { http.post("http://flows.invalid", {multipartForm: {f: {filePath: "started"}}}) } catch (refused) {}"""
