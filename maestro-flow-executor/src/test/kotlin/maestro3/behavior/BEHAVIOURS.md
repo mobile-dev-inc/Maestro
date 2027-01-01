@@ -280,6 +280,7 @@ The second is a spike call that follows what 2.x's code does.
 | `optional` turns an expectation failure into a warning, and the flow goes on | Design, Failures | OptionalTest | `optional turns a missing element into a warning` |
 | The `StepFinished` of a `Warned` step carries the failure it absorbed, in `failure` and in the outcome | Contract, Events and listeners | OptionalTest | `a warned step's event carries the failure it absorbed` |
 | `optional` does not absorb a `ScriptFailed` | Design, Failures | OptionalTest | `optional does not absorb a script failure` |
+| `optional` on a `runScript` does not absorb the failure of a script that throws: the step is `Failed` with the `ScriptFailed`, and the flow stops there | Design, Failures | OptionalTest | `optional on runScript does not absorb a script that throws` |
 | A crash is a hard failure: `optional` does not absorb it | Design, Failures | OptionalTest | `optional does not absorb a crash` |
 | `optional` does not absorb a `DeviceUnavailable` | Design, Failures | OptionalTest | `optional does not absorb an unavailable device` |
 | `optional` does not absorb a command the platform does not support | Design, Failures | OptionalTest | `optional does not absorb an unsupported command` |

@@ -87,6 +87,26 @@ class OptionalTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
+    /** The script fails after the step's values were evaluated, so this is the failure `optional` is applied to. */
+    @Test
+    fun `optional on runScript does not absorb a script that throws`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript:
+                file: boom.js
+                optional: true
+            - tapOn: After
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, files = mapOf("boom.js" to """throw new Error("no")"""))
+
+        assertThat(execution.steps).containsExactly(StepSummary("runScript boom.js", Failed, SCRIPT_THREW))
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
     @Test
     fun `optional does not absorb a crash`() {
         val flow = """
