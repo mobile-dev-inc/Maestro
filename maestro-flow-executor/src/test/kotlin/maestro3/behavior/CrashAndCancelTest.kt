@@ -1,0 +1,541 @@
+package maestro.flowexecutor.maestro3.behavior
+
+import com.google.common.truth.Truth.assertThat
+import dev.mobile.devicecore.prototype.api.AppId
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.withTimeout
+import maestro.flowexecutor.contract.AppCrashed
+import maestro.flowexecutor.contract.Cancelled
+import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.FailureCodes.APP_CRASHED
+import maestro.flowexecutor.contract.FailureCodes.CANCELLED
+import maestro.flowexecutor.contract.FailureCodes.INTERNAL_ERROR
+import maestro.flowexecutor.contract.FlowFinished
+import maestro.flowexecutor.contract.FlowListener
+import maestro.flowexecutor.contract.InternalError
+import maestro.flowexecutor.contract.StepOutcome
+import maestro.flowexecutor.contract.StepStarted
+import maestro.flowexecutor.contract.Verdict
+import maestro.flowexecutor.maestro3.behavior.Ended.Failed
+import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_BLOCKED
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.TEARDOWN_TIMED_OUT
+import maestro.flowexecutor.maestro3.commands.TapOnStep
+import maestro.flowexecutor.maestro3.commands.element
+import maestro.flowexecutor.maestro3.interpreter.Caps
+import org.junit.jupiter.api.Test
+import java.util.Timer
+import kotlin.concurrent.schedule
+
+/**
+ * A crash, a cancel, and the end of an execution: what decides the verdict, which stages of teardown still
+ * happen, and that each of them ends inside its cap.
+ *
+ * A case that cancels does it from the fake device's answer, so the step is in flight when the cancel lands.
+ * A case about a cap sets that one cap to 200 ms and leaves the rest as they are.
+ */
+class CrashAndCancelTest {
+
+    @Test
+    fun `a crash during a step fails the flow as app_crashed`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(AppCrashed(APP_CRASHED, "the app crashed")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, APP_CRASHED))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.failure).isInstanceOf(AppCrashed::class.java)
+        assertThat(execution.failure?.code).isEqualTo(APP_CRASHED)
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+    }
+
+    @Test
+    fun `a crash found after the flow explains the step failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(execution.failure).isInstanceOf(AppCrashed::class.java)
+        assertThat((execution.failure as AppCrashed).stepFailure)
+            .isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+    }
+
+    @Test
+    fun `a crash with no failed step still fails the flow`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.failure).isInstanceOf(AppCrashed::class.java)
+        assertThat(execution.failure?.code).isEqualTo(APP_CRASHED)
+        assertThat((execution.failure as AppCrashed).stepFailure).isNull()
+    }
+
+    @Test
+    fun `the crash check asks once, about the top-level flow's app, after onFlowComplete`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - runFlow: sub.yaml
+        """
+        val subflow = """
+            appId: com.sub
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+
+        val execution = execute(flow, device, files = mapOf("sub.yaml" to subflow))
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Passed)
+        assertThat(device.crashAskedAbout).containsExactly(AppId("com.example"))
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")), TapOnStep(element(text = "C"))).inOrder()
+        assertThat(device.calls).containsExactly("perform", "perform", "stopOpen", "crash").inOrder()
+    }
+
+    @Test
+    fun `what the flow left open is stopped after a failure too`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(device.calls.filter { it == "stopOpen" || it == "crash" }).containsExactly("stopOpen", "crash").inOrder()
+    }
+
+    @Test
+    fun `the script engine is closed after a failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        lateinit var scripts: CountingScripts
+
+        val execution = execute(
+            flow,
+            device,
+            ports = { it.copy(scripts = CountingScripts(it.scripts).also { counting -> scripts = counting }) },
+        )
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        // Closing twice is safe, and the design does not say the engine is closed exactly once.
+        assertThat(scripts.closes).isAtLeast(1)
+    }
+
+    @Test
+    fun `the script engine is closed after a cancel`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+        lateinit var scripts: CountingScripts
+
+        val execution = execute(
+            flow,
+            device,
+            cancel = cancel,
+            ports = { it.copy(scripts = CountingScripts(it.scripts).also { counting -> scripts = counting }) },
+        )
+
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(scripts.closes).isAtLeast(1)
+    }
+
+    @Test
+    fun `cancel finishes every open step as cancelled and execute rethrows`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runFlow:
+                commands:
+                  - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("runFlow (inline)", Failed, CANCELLED),
+            StepSummary("""tapOn "A"""", Failed, CANCELLED),
+        ).inOrder()
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertThat((execution.events.lastOrNull() as FlowFinished).result.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+    }
+
+    @Test
+    fun `after a cancel onFlowComplete does not execute and no step starts`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val cancel = Cancel()
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "A"))) {
+                cancel.now()
+                awaitCancellation()
+            }
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, CANCELLED))
+        assertThat(execution.events.filterIsInstance<StepStarted>().map { it.description }).containsExactly("""tapOn "A"""")
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+    }
+
+    @Test
+    fun `after a cancel the rest of teardown runs and the manifest is written`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val cancel = Cancel()
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "A"))) {
+                cancel.now()
+                awaitCancellation()
+            }
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+        assertThat(execution.manifest).isNotNull()
+    }
+
+    /**
+     * The cancel comes from a timer, 300 ms after the step's `StepStarted`, because nothing else can say that
+     * the script is already spinning: it never calls out and never returns. A cancel that landed before the
+     * script started would let the case pass without the engine ever being told to stop.
+     */
+    @Test
+    fun `a cancel stops a script that never returns`() {
+        val flow = """
+            appId: com.example
+            ---
+            - runScript: spin.js
+        """
+        val cancel = Cancel()
+        val timer = Timer(true)
+        val cancelOnceTheScriptSpins = object : FlowListener {
+            override suspend fun onStepStarted(event: StepStarted) {
+                if (event.name == "runScript") timer.schedule(SCRIPT_IS_SPINNING_AFTER_MS) { cancel.now() }
+            }
+        }
+
+        val execution = try {
+            execute(flow, files = mapOf("spin.js" to "while (true) {}"), listeners = listOf(cancelOnceTheScriptSpins), cancel = cancel)
+        } finally {
+            timer.cancel()
+        }
+
+        assertThat(execution.steps).containsExactly(StepSummary("runScript spin.js", Failed, CANCELLED))
+        assertThat(execution.rethrewCancellation).isTrue()
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+    }
+
+    @Test
+    fun `a hook cut off at its cap is an InternalError, not a cancel`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "C"))) awaitCancellation()
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device, caps = Caps(onFlowCompleteMs = 200))
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Passed),
+            StepSummary("""tapOn "C"""", Failed, TEARDOWN_TIMED_OUT),
+        ).inOrder()
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.rethrewCancellation).isFalse()
+        assertThat(device.calls).contains("crash")
+    }
+
+    @Test
+    fun `a timeout thrown by the device is not a cancel`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+            - tapOn: B
+        """
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "A"))) withTimeout(1) { awaitCancellation() }
+            StepOutcome.Passed
+        }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Failed, INTERNAL_ERROR))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.rethrewCancellation).isFalse()
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")))
+    }
+
+    @Test
+    fun `a crash check that hangs is cut off at its cap`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.crashed = { awaitCancellation() }
+
+        val execution = execute(flow, device, caps = Caps(crashCheckMs = 200))
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.manifest).isNotNull()
+    }
+
+    @Test
+    fun `stopping what the flow left open is capped`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.stopping = { awaitCancellation() }
+
+        val execution = execute(flow, device, caps = Caps(stopOpenMs = 200))
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(device.calls).containsExactly("perform", "stopOpen", "crash").inOrder()
+    }
+
+    @Test
+    fun `closing the script engine is capped`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        lateinit var scripts: ScriptsWhoseCloseHangs
+
+        val execution = execute(
+            flow,
+            caps = Caps(closeScriptsMs = 200),
+            ports = { it.copy(scripts = ScriptsWhoseCloseHangs(it.scripts).also { hanging -> scripts = hanging }) },
+        )
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(scripts.closes).isAtLeast(1)
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.manifest).isNotNull()
+    }
+
+    @Test
+    fun `finishing the artifacts is capped`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        lateinit var artifacts: ArtifactsWhoseFinishHangs
+
+        val execution = execute(
+            flow,
+            caps = Caps(finishArtifactsMs = 200),
+            ports = { it.copy(artifacts = ArtifactsWhoseFinishHangs(it.artifacts).also { hanging -> artifacts = hanging }) },
+        )
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(artifacts.finishes).isAtLeast(1)
+        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(TEARDOWN_TIMED_OUT)
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+    }
+
+    @Test
+    fun `a cap that is hit does not hide an earlier failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.crashed = { awaitCancellation() }
+
+        val execution = execute(flow, device, caps = Caps(crashCheckMs = 200))
+
+        assertThat(device.calls).contains("crash")
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    @Test
+    fun `a throw where no step is open still gives a result, a manifest and FlowFinished`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice()
+        device.crashed = { error("boom") }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(StepSummary("""tapOn "A"""", Passed))
+        assertThat(execution.returned).isNotNull()
+        assertThat(execution.verdict).isEqualTo(Verdict.Errored)
+        assertThat(execution.failure).isInstanceOf(InternalError::class.java)
+        assertThat(execution.failure?.code).isEqualTo(INTERNAL_ERROR)
+        assertThat(execution.manifest).isNotNull()
+        assertThat(execution.events.lastOrNull()).isInstanceOf(FlowFinished::class.java)
+    }
+
+    @Test
+    fun `a cancel decides the verdict over a crash`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val cancel = Cancel()
+        val device = FakeDevice {
+            cancel.now()
+            awaitCancellation()
+        }
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(flow, device, cancel = cancel)
+
+        assertThat(device.calls).contains("crash")
+        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
+        assertThat(execution.failure).isInstanceOf(Cancelled::class.java)
+    }
+
+    @Test
+    fun `a crash decides the verdict over a step failure`() {
+        val flow = """
+            appId: com.example
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+        )
+        device.crashed = { AppCrashed(APP_CRASHED, "crashed") }
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+        assertThat(execution.failure).isInstanceOf(AppCrashed::class.java)
+        assertThat(execution.failure?.code).isEqualTo(APP_CRASHED)
+    }
+
+    @Test
+    fun `the first of two failures decides the verdict`() {
+        val flow = """
+            appId: com.example
+            onFlowComplete:
+              - tapOn: C
+            ---
+            - tapOn: A
+        """
+        val device = FakeDevice(
+            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched")),
+            TapOnStep(element(text = "C")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_BLOCKED, "something is in the way")),
+        )
+
+        val execution = execute(flow, device)
+
+        assertThat(execution.steps).containsExactly(
+            StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "C"""", Failed, ELEMENT_BLOCKED),
+        ).inOrder()
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
+    }
+
+    private companion object {
+        const val SCRIPT_IS_SPINNING_AFTER_MS = 300L
+    }
+}
