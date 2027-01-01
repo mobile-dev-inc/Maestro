@@ -20,8 +20,7 @@ import maestro.utils.artifacts.ArtifactKind
 
 /**
  * The shipped listener that keeps what was on screen when a step went wrong: a screenshot and a hierarchy for
- * a step that failed or ended with a warning, each a file of that step. When the device could not give them, nothing is kept, and the
- * step's outcome is what it was either way.
+ * a step that failed or ended with a warning, each a file of that step. A part the device could not give is left out, and the step's outcome is what it was either way.
  *
  * Nothing is captured for a step the caller cancelled, nor for a `runScript`, which never touches the device,
  * and nothing is asked of a device that is gone. A step around any of those that failed still gets its own.
@@ -82,10 +81,10 @@ internal class EvidenceCaptureListener(
 
     /** Puts what [captured] has in the bundle, as files of the step [stepId] named [name]. */
     private suspend fun keep(captured: ScreenCapture, stepId: Int, name: String) {
-        val screenshot = captured.screenshotPng ?: return
-        val hierarchy = captured.hierarchyJson ?: return
-        keepScreenshot(screenshot, stepId, name)
-        artifacts.write(stepId, ArtifactKind.SCREEN_HIERARCHY, ArtifactFormat.JSON, name, hierarchy.toByteArray())
+        captured.screenshotPng?.let { keepScreenshot(it, stepId, name) }
+        captured.hierarchyJson?.let {
+            artifacts.write(stepId, ArtifactKind.SCREEN_HIERARCHY, ArtifactFormat.JSON, name, it.toByteArray())
+        }
     }
 
     /** @param stepId the step the screenshot belongs to, or null when it is the one at the end of the flow. */
