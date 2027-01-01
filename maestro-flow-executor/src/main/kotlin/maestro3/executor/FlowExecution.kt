@@ -128,7 +128,8 @@ internal class FlowExecution(
      *
      * The screenshot of the screen as the flow left it is a stage of its own, once the script engine is closed.
      * It is the last thing a cancel can land in: one that does ends the device call, and the execution ends
-     * `Cancelled` with no such screenshot. A throw there is that stage's failure, as anywhere no step is open.
+     * `Cancelled` with no such screenshot. An `Exception` there is logged and changes nothing, as one a listener
+     * throws: the screenshot is evidence, and the verdict is what the flow earned.
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
      * listed and announced whenever there is a manifest, also for a flow that does not load. It is never empty:
@@ -153,7 +154,7 @@ internal class FlowExecution(
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
         val captured = unlessItThrows("capturing the screen at the end", { it }) {
-            evidence.captureAtTheEnd()
+            screenAtTheEndKept(evidence)
             null
         }
         val cancelled = job?.isCancelled == true
@@ -166,6 +167,20 @@ internal class FlowExecution(
         error?.let { throw it }
         if (cancelled) job?.ensureActive()
         return result
+    }
+
+    /**
+     * Has [evidence] keep the screenshot of the screen as the flow left it. It is evidence, so an `Exception`
+     * from it is a listener's throw, whether the device or the write threw it: it is logged, by its type alone,
+     * and the verdict is what it was.
+     */
+    private suspend fun screenAtTheEndKept(evidence: EvidenceCaptureListener) {
+        @Suppress("TooGenericExceptionCaught") // Whatever evidence capture throws is a listener's throw, and changes nothing.
+        try {
+            evidence.captureAtTheEnd()
+        } catch (thrown: Exception) {
+            log.line("The screenshot at the end was not kept, which changes nothing: ${thrown.javaClass.name}")
+        }
     }
 
     /**
