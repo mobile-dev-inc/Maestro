@@ -2,9 +2,9 @@ package maestro.flowexecutor.maestro3.interpreter
 
 /**
  * How long each stage of teardown may take, in milliseconds. A stage that is still going at its cap is cut
- * off, so an execution always ends.
+ * off, so an execution always ends, unless a listener never returns: a call to a listener is never cut off.
  *
- * @property onFlowCompleteMs the top-level flow's `onFlowComplete` hook.
+ * @property onFlowCompleteMs one `onFlowComplete` hook: the top-level flow's, and that of each `runFlow` file.
  * @property stopOpenMs stopping what the flow left open.
  * @property crashCheckMs asking whether the app crashed.
  * @property closeScriptsMs closing the script engine.
