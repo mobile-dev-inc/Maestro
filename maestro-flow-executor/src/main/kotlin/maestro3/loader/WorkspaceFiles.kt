@@ -43,17 +43,14 @@ internal class WorkspaceFiles(private val root: Path) {
     fun resolve(flowFile: Path): Resolved = held(flowFile)
 
     /** The one check every path goes through: it is followed through every link and held to the root. */
-    private fun held(candidate: Path): Resolved =
-        try {
-            val real = realPath(candidate.normalize())
-            when {
-                !real.startsWith(realPath(root.normalize())) -> Resolved.Outside
-                Files.isRegularFile(real) -> Checked(real)
-                else -> Resolved.Missing
-            }
-        } catch (_: IOException) {
-            Resolved.Missing
+    private fun held(candidate: Path): Resolved {
+        val real = realPath(candidate.normalize())
+        return when {
+            !real.startsWith(realPath(root.normalize())) -> Resolved.Outside
+            Files.isRegularFile(real) -> Checked(real)
+            else -> Resolved.Missing
         }
+    }
 
     /** The text of a file [resolve] found inside the workspace, or null when it cannot be read. */
     fun read(inside: Resolved.Inside): String? =
@@ -91,11 +88,12 @@ internal class WorkspaceFiles(private val root: Path) {
      * path exists and the rest is kept as written, so a path that is not there can still be placed inside the
      * root or outside it.
      */
-    private fun realPath(path: Path): Path {
-        var existing = path
-        while (!Files.exists(existing)) existing = existing.parent ?: return path
-        return existing.toRealPath().resolve(existing.relativize(path))
-    }
+    private fun realPath(path: Path, existing: Path = path): Path =
+        try {
+            existing.toRealPath().resolve(existing.relativize(path))
+        } catch (_: IOException) {
+            existing.parent?.let { realPath(path, it) } ?: path
+        }
 }
 
 /** Where a path that a flow or a script writes leads. */
