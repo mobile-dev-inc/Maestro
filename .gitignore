@@ -6,6 +6,9 @@
 # Ignore Gradle build output directory
 build
 
+# Ignore the Kotlin compiler's session directory
+.kotlin/
+
 # Ignore Gradle local properties
 local.properties
 
