@@ -34,8 +34,9 @@ class FlowEventSchemaTest {
 
         assertWithMessage(
             "The event schema is not what the golden file says. The schema is now:\n\n$rendered\n" +
-                "If this change is intended, update src/test/resources/$GOLDEN_FILE " +
-                "and increase FLOW_EVENT_SCHEMA_VERSION.",
+                "If this change is intended, update src/test/resources/$GOLDEN_FILE. " +
+                "FLOW_EVENT_SCHEMA_VERSION stays 1 until version 1 has been released. " +
+                "After that, increase it with every change.",
         ).that(rendered).isEqualTo(golden)
     }
 
@@ -71,9 +72,15 @@ class FlowEventSchemaTest {
         assertThat(FailureCodes.all).containsNoDuplicates()
     }
 
+    /**
+     * Follows every type a field names that is not a plain value, whatever its package, so a fifth type from
+     * outside the contract would be reached and fail this. The golden file cannot show one: its renderer only
+     * follows the types it already knows.
+     */
     @Test
     fun `the schema holds the four manifest types and nothing else from outside the contract`() {
-        val outside = schemaClasses().filterNot { it.java.packageName == FlowEvent::class.java.packageName }
+        val outside = schemaClasses(follow = { it !in PLAIN_TYPES })
+            .filterNot { it.java.packageName == FlowEvent::class.java.packageName }
 
         assertThat(outside).containsExactly(ArtifactManifest::class, ArtifactEntry::class, ArtifactKind::class, ArtifactFormat::class)
     }
@@ -103,12 +110,12 @@ class FlowEventSchemaTest {
     }
 
     /** Every schema class the events reach, and every one `FlowInfo` and `CommandInfo` reach. */
-    private fun schemaClasses(): Set<KClass<*>> {
+    private fun schemaClasses(follow: (KClass<*>) -> Boolean = { it.isSchemaType() }): Set<KClass<*>> {
         val reached = linkedSetOf<KClass<*>>()
         val pending = ArrayDeque<KClass<*>>(FlowEvent::class.sealedSubclasses + FlowInfo::class + CommandInfo::class)
         while (pending.isNotEmpty()) {
             val type = pending.removeFirst()
-            if (type.isSchemaType() && reached.add(type)) {
+            if (follow(type) && reached.add(type)) {
                 pending.addAll(type.sealedSubclasses)
                 pending.addAll(fieldsOf(type).flatMap { (_, fieldType) -> classesIn(fieldType) })
             }
