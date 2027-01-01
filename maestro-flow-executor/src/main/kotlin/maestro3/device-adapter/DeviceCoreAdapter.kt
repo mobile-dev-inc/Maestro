@@ -50,14 +50,13 @@ internal class DeviceCoreAdapter(private val device: Device, override val platfo
         )
 
     override suspend fun crash(appId: AppId): AppCrashed? =
-        orNull {
-            device.crashOrNull(appId)?.let { crash ->
-                AppCrashed(
-                    code = FailureCodes.APP_CRASHED,
-                    message = "${appId.value} crashed",
-                    detail = crash.report(CRASH_REPORT_WAIT_MS),
-                )
-            }
+        orNull { device.crashOrNull(appId) }?.let { crash ->
+            AppCrashed(
+                code = FailureCodes.APP_CRASHED,
+                message = "${appId.value} crashed",
+                // The app crashed whether or not its report can be read.
+                detail = orNull { crash.report(CRASH_REPORT_WAIT_MS) },
+            )
         }
 
     override suspend fun stopOpen() = Unit

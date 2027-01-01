@@ -45,6 +45,7 @@ import maestro.flowexecutor.maestro3.interpreter.Point
 import maestro.flowexecutor.maestro3.interpreter.StepEvidence
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.io.IOException
 import dev.mobile.devicecore.prototype.api.Point as DevicePoint
 
 /**
@@ -156,6 +157,24 @@ class DeviceCoreAdapterTest {
         assertThat(crash).isInstanceOf(AppCrashed::class.java)
         assertThat(crash?.code).isEqualTo(APP_CRASHED)
         assertThat(crash?.detail).isEqualTo(REPORT)
+    }
+
+    /** The app crashed whether or not the platform's report can be read, so the crash is reported without it. */
+    @Test
+    fun `a crash whose report could not be fetched is still an AppCrashed, with no detail`() {
+        device.crashAnswers = { app ->
+            object : Crash {
+                override val appId = app
+
+                override suspend fun report(timeoutMs: Long): String = throw IOException("the report could not be read")
+            }
+        }
+
+        val crash = runBlocking { adapter.crash(AppId("com.example")) }
+
+        assertThat(crash).isInstanceOf(AppCrashed::class.java)
+        assertThat(crash?.code).isEqualTo(APP_CRASHED)
+        assertThat(crash?.detail).isNull()
     }
 
     /** An adapter that never reported a crash would pass this, so it is first seen to report one. */
