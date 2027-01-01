@@ -207,10 +207,13 @@ internal class GraalScripts(
                 context = world
                 var made: Value? = null
                 var value: ScriptValue? = null
+                var unreadable: String? = null
                 var left: Kept? = null
                 val threw = guarded {
                     val setUp = setUp(world).also { made = it }
-                    value = scriptValue(world.eval(EVALUATE).execute(source), setUp.getMember("isUndefined"))
+                    val reading = ValueReading(setUp.getMember("isUndefined"))
+                    value = reading.read(world.eval(EVALUATE).execute(source))
+                    unreadable = reading.unreadable
                 }
                 val notKept = guarded {
                     left = made?.invokeMember("keep")?.let { Kept(it.getArrayElement(0).asString(), it.getArrayElement(1).asString()) }
@@ -221,7 +224,7 @@ internal class GraalScripts(
                 return when {
                     threw != null -> ScriptOutcome.Threw(threw, console())
                     notKept != null -> failed("`output` cannot be kept for the next evaluation: ${notKept.message}")
-                    else -> value?.let { ScriptOutcome.Returned(it, console()) } ?: failed("the script gave a list that contains itself")
+                    else -> value?.let { ScriptOutcome.Returned(it, console()) } ?: failed("the script gave $unreadable")
                 }
             } finally {
                 world.leave()
@@ -305,8 +308,64 @@ internal class GraalScripts(
         }
     }
 
+    /**
+     * Reads one script's value. Reading stops at the first thing that cannot be read to its end, which
+     * [unreadable] then names: a list that contains itself, more than [MOST_ITEMS] items, or lists nested more
+     * than [DEEPEST_LIST] deep. A script makes each of those for nothing, and reading it would cost the engine its
+     * memory or its stack.
+     *
+     * @param isUndefined the world's function that tells `undefined` from `null`.
+     */
+    private class ValueReading(private val isUndefined: Value) {
+
+        /** What the value was that could not be read, in words that follow "the script gave", or null. */
+        var unreadable: String? = null
+            private set
+
+        /** How many items have been counted, over every list of the value. */
+        private var items = 0L
+
+        /**
+         * What [value] is, by its own kind. Nothing is coerced. Null when it cannot be read to its end.
+         *
+         * @param inside the lists [value] is an item of, from the outermost in.
+         */
+        fun read(value: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
+            value.isString -> ScriptValue.Text(value.asString())
+            value.isBoolean -> ScriptValue.Bool(value.asBoolean())
+            value.isNumber ->
+                if (value.fitsInDouble()) ScriptValue.Number(value.asDouble()) else ScriptValue.Other("a whole number too large to be read exactly")
+            value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
+            value.hasArrayElements() -> items(value, inside)?.let { ScriptValue.ListOf(it) }
+            value.canExecute() -> ScriptValue.Other("a function")
+            else -> ScriptValue.Other("an object")
+        }
+
+        /** The items of [list], or null when it or one of its items cannot be read to its end. The length is looked at before anything is made of it. */
+        private fun items(list: Value, inside: List<Value>): List<ScriptValue>? {
+            val size = list.arraySize
+            items += size
+            unreadable = when {
+                inside.any { it == list } -> "a list that contains itself"
+                inside.size >= DEEPEST_LIST -> "lists nested more than $DEEPEST_LIST deep"
+                items > MOST_ITEMS -> "a list of more than $MOST_ITEMS items, or lists of more than that together"
+                else -> null
+            }
+            if (unreadable != null) return null
+            val read = ArrayList<ScriptValue>(size.toInt())
+            for (index in 0 until size) read += read(list.getArrayElement(index), inside + list) ?: return null
+            return read
+        }
+    }
+
     private companion object {
         const val JS = "js"
+
+        /** The most items read of one script's value, over all its lists. */
+        const val MOST_ITEMS = 100_000
+
+        /** How many lists deep a script's value is read: a list in a list is two. */
+        const val DEEPEST_LIST = 100
 
         /** How long a stop waits for the script to end. */
         val STOP_LIMIT: Duration = Duration.ofSeconds(2)
@@ -335,33 +394,6 @@ internal class GraalScripts(
             .out(printed)
             .err(printed)
             .build()
-
-        /**
-         * What [value] is, by its own kind. Nothing is coerced. Null when it is a list that contains itself,
-         * which has no end to read to.
-         *
-         * @param isUndefined the world's function that tells `undefined` from `null`.
-         * @param inside the lists [value] is an item of, from the outermost in.
-         */
-        fun scriptValue(value: Value, isUndefined: Value, inside: List<Value> = emptyList()): ScriptValue? = when {
-            value.isString -> ScriptValue.Text(value.asString())
-            value.isBoolean -> ScriptValue.Bool(value.asBoolean())
-            value.isNumber ->
-                if (value.fitsInDouble()) ScriptValue.Number(value.asDouble()) else ScriptValue.Other("a whole number too large to be read exactly")
-            value.isNull -> if (isUndefined.execute(value).asBoolean()) ScriptValue.Undefined else ScriptValue.Null
-            value.hasArrayElements() -> items(value, isUndefined, inside)?.let { ScriptValue.ListOf(it) }
-            value.canExecute() -> ScriptValue.Other("a function")
-            else -> ScriptValue.Other("an object")
-        }
-
-        /** The items of [list], or null when it is one of the lists it is [inside] or an item of it contains itself. */
-        fun items(list: Value, isUndefined: Value, inside: List<Value>): List<ScriptValue>? {
-            if (inside.any { it == list }) return null
-            val items = List(list.arraySize.toInt()) { index ->
-                scriptValue(list.getArrayElement(index.toLong()), isUndefined, inside + list)
-            }
-            return items.filterNotNull().takeIf { it.size == items.size }
-        }
 
         /**
          * Makes a new world into the one a script is given, and gives back the two things the engine asks of it
