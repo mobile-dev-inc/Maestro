@@ -10,9 +10,11 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
+import maestro.flowexecutor.contract.CommandIds
 import maestro.flowexecutor.contract.CommandIds.FlowList
 import maestro.flowexecutor.contract.DeviceUnavailable
 import maestro.flowexecutor.contract.ExpectationFailed
+import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowOptions
@@ -22,9 +24,12 @@ import maestro.flowexecutor.contract.StepOutcome
 import maestro.flowexecutor.maestro3.commands.DeviceCommand
 import maestro.flowexecutor.maestro3.commands.DeviceStep
 import maestro.flowexecutor.maestro3.commands.Evaluated
+import maestro.flowexecutor.maestro3.commands.EvaluatedCondition
+import maestro.flowexecutor.maestro3.commands.EvaluatedRunFlow
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.Flow
 import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.flowexecutor.maestro3.commands.FlowToRun
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes
 import maestro.flowexecutor.maestro3.commands.RepeatCommand
 import maestro.flowexecutor.maestro3.commands.RetryCommand
@@ -37,13 +42,15 @@ import maestro.flowexecutor.maestro3.commands.describeAsWritten
 import maestro.flowexecutor.maestro3.commands.startingEnv
 import maestro.utils.artifacts.ArtifactFormat
 import maestro.utils.artifacts.ArtifactKind
+import java.nio.file.Path
 
 /**
  * Executes the commands of one execution. [executeStep] is the one function every command goes through, and
  * the only source of step events: it gives the step its id and sends its `StepStarted` and `StepFinished`.
  *
- * Not built yet: `runFlow`, `repeat`, `retry` and `runScript` each fail as "not built".
+ * Not built yet: `repeat`, `retry` and `runScript` each fail as "not built".
  *
+ * @param subflows each flow file a `runFlow` names, by its checked real path.
  * @param executionJob the job of the execution. A cancellation is the caller's only when this job is cancelled.
  * @param caps how long `onFlowComplete` may take.
  */
@@ -52,6 +59,7 @@ internal class StepExecutor(
     private val evaluator: Evaluator,
     private val artifacts: ArtifactSink,
     private val events: Events,
+    private val subflows: Map<Path, Flow>,
     private val executionJob: Job,
     private val caps: Caps,
 ) {
@@ -70,12 +78,35 @@ internal class StepExecutor(
      *
      * A hook gets no step of its own: its commands are steps beside the flow's commands, under [parentStepId].
      *
+     * This is the one place a flow's file is put in the scope, so a path a script of [flow] writes is resolved
+     * from [flow]'s own file, whichever flow it is.
+     *
      * @param idOf the id of the command at a position in one of [flow]'s lists.
+     * @param scope what the flow's commands can read, but for its file.
+     * @param headerEnvInScope whether [scope] already has the `env` of [flow]'s header, as the starting scope
+     * has the top-level flow's. When it has not, as for a `runFlow` file, the header's `env` is evaluated here
+     * and wins over a variable of the same name in [scope]. A value that cannot be evaluated is the failure,
+     * and nothing of the flow executes.
      * @return the first `Failed` of the three lists, in that order, and else `Passed`.
      */
-    suspend fun executeFlowBody(flow: Flow, idOf: (FlowList, Int) -> String, scope: Scope, parentStepId: Int?): StepOutcome {
+    suspend fun executeFlowBody(
+        flow: Flow,
+        idOf: (FlowList, Int) -> String,
+        scope: Scope,
+        parentStepId: Int?,
+        headerEnvInScope: Boolean,
+    ): StepOutcome {
+        val inFile = scope.copy(script = scope.script.copy(mentioningFile = flow.mentioningFile))
+        val inFlow = if (headerEnvInScope) {
+            inFile
+        } else {
+            when (val env = scriptCall { evaluator.variables(flow.header.env, inFile.script) }) {
+                is Evaluated.Ok -> inFile.child(env.value)
+                is Evaluated.Bad -> return StepOutcome.Failed(env.failure)
+            }
+        }
         val list: suspend (List<FlowCommand>, FlowList) -> StepOutcome = { commands, which ->
-            executeList(commands, { index -> idOf(which, index) }, scope, parentStepId)
+            executeList(commands, { index -> idOf(which, index) }, inFlow, parentStepId)
         }
         val beforeComplete = when (val started = list(flow.header.onFlowStart, FlowList.OnFlowStart)) {
             is StepOutcome.Failed -> started
@@ -115,11 +146,60 @@ internal class StepExecutor(
                     Ended(withItsScreenshotKept(stepId, step.step, performed), performed.evidence)
                 }
             }
-            is RunFlowCommand, is RepeatCommand, is RetryCommand, is RunScriptCommand ->
+            is RunFlowCommand -> {
+                val evaluate = { evaluator.runFlow(command, scope) }
+                reported(command, commandId, parentStepId, evaluate, { it.description }, { it.optional }) { stepId, runFlow ->
+                    Ended(runFlow(command, commandId, runFlow, scope, stepId))
+                }
+            }
+            is RepeatCommand, is RetryCommand, is RunScriptCommand ->
                 reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }, { false }) { _, _ ->
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }
         }
+
+    /**
+     * What is inside a `runFlow`, when its condition holds: the flow file it names, hooks and all, or the
+     * commands written under it. They read the `runFlow`'s `env`, and are steps under [stepId].
+     */
+    private suspend fun runFlow(command: RunFlowCommand, commandId: String, values: EvaluatedRunFlow, scope: Scope, stepId: Int): StepOutcome =
+        when (val asked = ask(values.condition)) {
+            is Asked.CouldNotTell -> StepOutcome.Failed(asked.failure)
+            is Asked.DoesNotHold -> StepOutcome.Skipped("the condition did not hold")
+            is Asked.Holds -> {
+                val inside = scope.child(values.env)
+                when (val flow = command.flow) {
+                    is FlowToRun.InFile -> {
+                        val idOf = { list: FlowList, index: Int -> CommandIds.inSubflow(commandId, list, index) }
+                        executeFlowBody(subflows.getValue(flow.file.path), idOf, inside, stepId, headerEnvInScope = false)
+                    }
+                    is FlowToRun.Inline -> executeList(flow.commands, { CommandIds.subcommand(commandId, it) }, inside, stepId)
+                }
+            }
+        }
+
+    /**
+     * Whether [condition] holds. A command without one is not held back. The device is asked only when nothing
+     * known already says no, and is asked no more once a look says no.
+     *
+     * A look that fails an expectation is the answer no. A look that fails in any other way could not tell,
+     * and that failure is the command's: a device that is gone does not mean "not visible".
+     */
+    private suspend fun ask(condition: EvaluatedCondition?): Asked {
+        if (condition == null) return Asked.Holds
+        if (!condition.isTrue) return Asked.DoesNotHold
+        condition.looks.forEach { look ->
+            when (val outcome = device.perform(look).outcome) {
+                is StepOutcome.Failed -> when (val failure = outcome.failure) {
+                    is ExpectationFailed -> return Asked.DoesNotHold
+                    is AppCrashed, is FlowInvalid, is ScriptFailed, is DeviceUnavailable, is Cancelled, is InternalError ->
+                        return Asked.CouldNotTell(failure)
+                }
+                is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> Unit
+            }
+        }
+        return Asked.Holds
+    }
 
     /**
      * The step's outcome, once the screenshot a `takeScreenshot` took is in the bundle under the name the flow
@@ -203,6 +283,16 @@ internal class StepExecutor(
             message = "Maestro failed in `${command.name}` in a way it did not expect: $thrown",
             detail = thrown.stackTraceToString(),
         )
+
+    /** What came of asking whether a condition holds. */
+    private sealed interface Asked {
+        data object Holds : Asked
+
+        data object DoesNotHold : Asked
+
+        /** A look failed in a way that is not an answer. */
+        class CouldNotTell(val failure: Failure) : Asked
+    }
 
     /** How a step's body ended, with what the device found on the way. */
     private class Ended(val outcome: StepOutcome, val evidence: StepEvidence? = null)

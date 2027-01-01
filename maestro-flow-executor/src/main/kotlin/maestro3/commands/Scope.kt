@@ -27,13 +27,8 @@ internal data class ScriptScope(val env: Map<String, String>, val mentioningFile
  * no app ends before it has a scope.
  */
 internal data class Scope(val script: ScriptScope, val appId: AppId) {
-    /**
-     * This scope with [env] added. A variable in [env] wins over one of the same name here.
-     *
-     * Not built yet: it gives this scope.
-     */
-    @Suppress("UnusedParameter") // Not built yet. The parameter is the function's final one.
-    fun child(env: Map<String, String>): Scope = this
+    /** This scope with [env] added. A variable in [env] wins over one of the same name here. */
+    fun child(env: Map<String, String>): Scope = copy(script = script.copy(env = script.env + env))
 }
 
 /**

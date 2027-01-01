@@ -1,8 +1,10 @@
 package maestro.flowexecutor.maestro3.commands
 
+import dev.mobile.devicecore.prototype.api.Absent
 import dev.mobile.devicecore.prototype.api.AppId
 import dev.mobile.devicecore.prototype.api.PresentState
 import dev.mobile.devicecore.prototype.api.SelectorWithState
+import dev.mobile.devicecore.prototype.api.absent
 import maestro.flowexecutor.contract.Failure
 import maestro.flowexecutor.contract.FlowInvalid
 import java.util.IdentityHashMap
@@ -29,6 +31,30 @@ internal sealed interface Evaluated<out T> {
 internal class EvaluatedStep(val step: DeviceStep, val description: String, val optional: Boolean)
 
 /**
+ * A condition with its values evaluated: what is known without the device, and what the device is asked. It
+ * holds when every part of it does.
+ *
+ * @property isTrue what the `true` key gave. A condition without the key has nothing there that can fail to hold.
+ * @property looks what has to be seen on the device, in the order to look.
+ */
+internal class EvaluatedCondition(val isTrue: Boolean, val looks: List<DeviceStep>)
+
+/**
+ * One occurrence of a `runFlow`, with every value evaluated.
+ *
+ * @property condition the `when` key, or null when the flow does not give it.
+ * @property env the variables the commands inside can read, beside those of the scope the `runFlow` is in.
+ * @property description the command described with its values filled in.
+ * @property optional whether a failed expectation inside this occurrence becomes a warning.
+ */
+internal class EvaluatedRunFlow(
+    val condition: EvaluatedCondition?,
+    val env: Map<String, String>,
+    val description: String,
+    val optional: Boolean,
+)
+
+/**
  * Turns the fields of a command, as written, into values. It is the only code that reads an [Expr]. It knows
  * nothing of the device, of control flow or of files.
  *
@@ -50,9 +76,35 @@ internal class Evaluator(private val scripts: Scripts) {
             is LaunchAppCommand -> LaunchAppStep(command.appId?.let { app -> values.app(app) { return it } } ?: scope.appId)
             is TakeScreenshotCommand -> TakeScreenshotStep(values.of(command.fileName, "name") { return it })
         }
-        val optional = values.of(command.common.optional, "optional") { return it }
-        command.common.description?.let { description -> values.of(description, "description") { return it } }
+        val optional = values.common(command) { return it }
         return Evaluated.Ok(EvaluatedStep(step, describe(command, values), optional), values.printed)
+    }
+
+    /** The values of one occurrence of [command] in [scope]: its condition, its `env` and the keys every command takes. */
+    fun runFlow(command: RunFlowCommand, scope: Scope): Evaluated<EvaluatedRunFlow> {
+        val values = Values(scope)
+        val condition = command.whenCondition?.let { written -> values.condition(written) { return it } }
+        val env = values.variables(command.env) { return it }
+        val optional = values.common(command) { return it }
+        return Evaluated.Ok(EvaluatedRunFlow(condition, env, describe(command, values), optional), values.printed)
+    }
+
+    /**
+     * The values of an `env` map, evaluated in the order written. Each value reads the variables of [scope] and
+     * the values written before it, which win there over a variable of the same name in [scope].
+     */
+    fun variables(written: Map<String, Expr<String>>, scope: ScriptScope): Evaluated<Map<String, String>> {
+        val values = LinkedHashMap<String, String>()
+        val printed = mutableListOf<String>()
+        written.forEach { (name, expr) ->
+            val value = headerValue(expr, name, scope.copy(env = scope.env + values))
+            printed += value.console
+            when (value) {
+                is Evaluated.Ok -> values[name] = value.value
+                is Evaluated.Bad -> return value.copy(console = printed.toList())
+            }
+        }
+        return Evaluated.Ok(values, printed)
     }
 
     /** The value of one field of a command. */
@@ -137,13 +189,42 @@ internal class Evaluator(private val scripts: Scripts) {
         override val flowApp: String get() = scope.appId.value
 
         /** The value of [expr], or [bad] with why it has none and with what the step's scripts printed up to there. */
-        inline fun <T> of(expr: Expr<T>, key: String, bad: (Evaluated.Bad) -> Nothing): T {
-            val result = value(expr, key, scope)
+        inline fun <T> of(expr: Expr<T>, key: String, bad: (Evaluated.Bad) -> Nothing): T =
+            kept(value(expr, key, scope), bad).also { evaluated[expr] = it }
+
+        /** The values of the `env` map [written], or [bad] with why one of them has none. */
+        inline fun variables(written: Map<String, Expr<String>>, bad: (Evaluated.Bad) -> Nothing): Map<String, String> =
+            kept(variables(written, scope.script), bad)
+
+        /** What [result] gives, with what its scripts printed added to what the step has printed. */
+        private inline fun <T> kept(result: Evaluated<T>, bad: (Evaluated.Bad) -> Nothing): T {
             console += result.console
             return when (result) {
-                is Evaluated.Ok -> result.value.also { evaluated[expr] = it }
+                is Evaluated.Ok -> result.value
                 is Evaluated.Bad -> bad(result.copy(console = printed))
             }
+        }
+
+        /** The keys every command takes. It gives whether [command] is optional. */
+        inline fun common(command: FlowCommand, bad: (Evaluated.Bad) -> Nothing): Boolean {
+            val optional = of(command.common.optional, "optional", bad)
+            command.common.description?.let { of(it, "description", bad) }
+            return optional
+        }
+
+        /** [condition] with its values evaluated, every key of its elements included. */
+        inline fun condition(condition: Condition, bad: (Evaluated.Bad) -> Nothing): EvaluatedCondition {
+            val looks = listOfNotNull(
+                condition.visible?.let { AssertVisibleStep(waitedFor(it, bad)) },
+                condition.notVisible?.let { AssertNotVisibleStep(goneWithin(it, bad)) },
+            )
+            return EvaluatedCondition(condition.isTrue?.let { of(it, "true", bad) } ?: true, looks)
+        }
+
+        /** [element] as one that has to be off screen, waited for as long as it says. Every key of it is evaluated. */
+        inline fun goneWithin(element: Element, bad: (Evaluated.Bad) -> Nothing): SelectorWithState<Absent> {
+            val present = waitedFor(element, bad)
+            return present.selector.absent(present.withinMs)
         }
 
         /** The app [expr] names, or [bad] with why it names none. */
