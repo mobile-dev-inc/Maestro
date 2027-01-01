@@ -83,14 +83,24 @@ internal fun parseYaml(text: String, file: Path): YamlParse =
 /** A node a flow cannot be read from, and why. */
 private class Unreadable(val node: Node, val why: String)
 
-/** The first node in [node] that a flow cannot be read from: an anchor that contains itself, or a key that is not one value. */
+/**
+ * The first node in [node] that a flow cannot be read from: an anchor that contains itself, a key written twice in
+ * one map, or a key that is not one value.
+ */
 private fun unreadable(node: Node): Unreadable? = when {
     node.isRecursive -> Unreadable(node, "an anchor cannot contain itself")
-    node is MappingNode -> node.value.firstNotNullOfOrNull { entry ->
+    node is MappingNode -> writtenTwice(node) ?: node.value.firstNotNullOfOrNull { entry ->
         if (entry.keyNode is ScalarNode) unreadable(entry.valueNode) else Unreadable(entry.keyNode, "a key has to be one value")
     }
     node is SequenceNode -> node.value.firstNotNullOfOrNull(::unreadable)
     else -> null
+}
+
+/** The second of two keys of [map] that are written the same, or null when every key is written once. */
+private fun writtenTwice(map: MappingNode): Unreadable? {
+    val seen = HashSet<String>()
+    val again = map.value.map { it.keyNode }.filterIsInstance<ScalarNode>().firstOrNull { !seen.add(it.value) }
+    return again?.let { Unreadable(it, "the key `${it.value}` is written twice in one map") }
 }
 
 private fun positioned(node: Node, file: Path): Positioned {
