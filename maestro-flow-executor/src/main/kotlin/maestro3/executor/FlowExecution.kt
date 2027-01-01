@@ -1,10 +1,13 @@
 package maestro.flowexecutor.maestro3.executor
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowExecutionResult
 import maestro.flowexecutor.contract.FlowFile
@@ -108,7 +111,8 @@ internal class FlowExecution(
      * sent, with an `InternalError` for what the flow came to. The first `Error` is then thrown on.
      *
      * The caller has cancelled when the job this is called in is cancelled, and that is asked once, when the
-     * script engine has been closed. The execution then ends `Cancelled` whatever else failed, which the one
+     * script engine has been closed and the screenshot at the end was taken or not. The execution then ends
+     * `Cancelled` whatever else failed, which the one
      * function that orders the failures decides, as it does for every other ending. Once
      * `FlowFinished` has been sent the caller's cancellation is thrown on. A cancel that lands later than that
      * changes nothing here: the result is returned, and the caller's coroutine ends as any cancelled one does.
@@ -116,11 +120,15 @@ internal class FlowExecution(
      *
      * The executor's own listeners hear every event before any listener of the caller's does: evidence capture,
      * which asks the device of [ports] and writes to their artifact sink, and then the one that writes the log.
+     * A call to a listener is kept from the caller's cancel, and what evidence capture asks of the device is
+     * not: a cancel stops a capture that is in flight, and no capture starts after one.
+     *
+     * The screenshot of the screen as the flow left it is a stage of its own, once the script engine is closed.
+     * It is the last thing a cancel can land in: one that does ends the device call, and the execution ends
+     * `Cancelled` with no such screenshot. A throw there is that stage's failure, as anywhere no step is open.
      *
      * The last thing the artifact writer does before the manifest is write the log, so the log is complete,
-     * listed and announced whenever there is a manifest, also for a flow that does not load. The screenshot of
-     * the screen as the flow left it comes just before it, unless the caller has cancelled: nothing is captured
-     * after a cancel.
+     * listed and announced whenever there is a manifest, also for a flow that does not load.
      *
      * The script engine is closed once the flow has ended, whether or not it loaded, and before the artifacts are
      * finished. A close blocks its thread, so it is made where a thread may block and an interrupt can end it,
@@ -128,25 +136,47 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         log = ExecutionLog(ports.clock)
-        val evidence =
-            EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, options.screenshotEveryStep, caps.captureMs)
-        events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val job = currentCoroutineContext()[Job]
+        val capture = suspend { askedOfTheDevice(job, caps.captureMs) { ports.device.captureScreen() } }
+        val evidence = EvidenceCaptureListener(capture, ports.artifacts, options.screenshotEveryStep)
+        events = Events(flowFile.id, listOf(evidence, MaestroLogListener(log)) + listeners, ports.clock, log::line)
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
             val closed = capped(caps.closeScriptsMs) { runInterruptible(Dispatchers.IO) { ports.scripts.close() } }
             cutOffUnless(closed, "Closing the script engine", caps.closeScriptsMs)
         }
+        val captured = unlessItThrows("capturing the screen at the end", { it }) {
+            evidence.captureAtTheEnd()
+            null
+        }
         val cancelled = job?.isCancelled == true
-        if (!cancelled) writer.beforeManifest { evidence.captureAtTheEnd() }
         writer.beforeManifest {
             writer.write(stepId = null, ArtifactKind.MAESTRO_LOG, ArtifactFormat.TXT, MAESTRO_LOG_NAME, log.text().toByteArray())
         }
-        val result = ended(cancelled, executed.then(closed), ports.artifacts, caps)
+        val result = ended(cancelled, executed.then(closed).then(captured), ports.artifacts, caps)
         error?.let { throw it }
         if (cancelled) job?.ensureActive()
         return result
     }
+
+    /**
+     * What [ask] gives, or null when the device was still being asked after [capMs] and was cut off there, or
+     * when the caller cancelled before it answered. It is how a shipped listener asks the device: the call is
+     * made in [job], so the caller's cancel ends it wherever it was asked from, a listener call included.
+     * Once the caller has cancelled, nothing is asked at all.
+     *
+     * @param job the job of the execution, or null when it has none, and then only the cap ends the call.
+     */
+    private suspend fun <T : Any> askedOfTheDevice(job: Job?, capMs: Long, ask: suspend () -> T): T? =
+        if (job == null) {
+            withTimeoutOrNull(capMs) { ask() }
+        } else {
+            try {
+                withContext(job) { withTimeoutOrNull(capMs) { ask() } }
+            } catch (ignoredCancel: CancellationException) {
+                null
+            }
+        }
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
     private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =

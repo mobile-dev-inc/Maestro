@@ -1,6 +1,5 @@
 package maestro.flowexecutor.maestro3.executor
 
-import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.DeviceUnavailable
@@ -29,19 +28,17 @@ import maestro.utils.artifacts.ArtifactKind
  * It is the first listener of an execution, so the device has been asked for the screen of a failed step before
  * any listener of the caller's hears that the step finished.
  *
- * @param capture asks the device for what is on screen now.
+ * @param capture asks the device for what is on screen now. It gives null when the device was still being asked
+ * at the cap on a capture, and when the caller cancelled the execution meanwhile: nothing is kept then.
  * @param artifacts where the files go.
  * @param everyStep whether to keep a screenshot of the screen as it is before every step, as the caller asks
  * with `screenshotEveryStep`. It is a screenshot and no hierarchy, and a step that then goes wrong has both its
  * own files and this one.
- * @param capMs how long one capture may take, in milliseconds. One that is still going then is cut off, and
- * nothing is kept of it.
  */
 internal class EvidenceCaptureListener(
-    private val capture: suspend () -> ScreenCapture,
+    private val capture: suspend () -> ScreenCapture?,
     private val artifacts: ArtifactSink,
     private val everyStep: Boolean,
-    private val capMs: Long,
 ) : FlowListener {
 
     /** The steps that are open and never touch the device. */
@@ -82,16 +79,16 @@ internal class EvidenceCaptureListener(
     /**
      * Keeps a screenshot of the screen as the flow left it, when the caller asked for one of every step and the
      * flow started: a flow that did not load, or had no app, asked nothing of the device and is asked nothing
-     * here. Whoever
-     * ends the execution calls it, once, before the manifest is written: no event comes between the last step
-     * and `FlowFinished`, which is too late for a file.
+     * here. Whoever ends the execution calls it, once, before it asks whether the caller cancelled and before
+     * the manifest is written: no event comes between the last step and `FlowFinished`, which is too late for a
+     * file.
      */
     suspend fun captureAtTheEnd() {
         if (everyStep && flowStarted) captured()?.screenshotPng?.let { keepScreenshot(it, stepId = null, AT_THE_END) }
     }
 
-    /** What is on screen now, or null when the device is gone or was still being asked at the cap. */
-    private suspend fun captured(): ScreenCapture? = if (deviceGone) null else withTimeoutOrNull(capMs) { capture() }
+    /** What is on screen now, or null when the device is gone or [capture] gave nothing. */
+    private suspend fun captured(): ScreenCapture? = if (deviceGone) null else capture()
 
     /** Puts what [captured] has in the bundle, as files of the step [stepId] named [name]. */
     private suspend fun keep(captured: ScreenCapture, stepId: Int, name: String) {
