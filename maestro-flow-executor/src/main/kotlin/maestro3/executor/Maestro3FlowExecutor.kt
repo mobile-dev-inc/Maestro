@@ -10,6 +10,8 @@ import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
+import maestro.flowexecutor.maestro3.commands.appIdAsWritten
+import maestro.flowexecutor.maestro3.commands.describeAsWritten
 import maestro.flowexecutor.maestro3.deviceadapter.DeviceCoreAdapter
 import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.loader.LoadResult
@@ -20,8 +22,6 @@ import java.time.Instant
 /**
  * The Maestro 3 flow executor: it executes a flow in the Maestro 3 syntax on a device-core device.
  *
- * Not built yet: every execution ends `Errored` with "not built" and sends no event.
- *
  * @param clock the time every event is stamped with.
  * @param platformOf the platform of a device. A device-core device does not say, so whoever connects it does.
  */
@@ -30,14 +30,11 @@ class Maestro3FlowExecutor(
     private val platformOf: (Device) -> DevicePlatform? = { null },
 ) : FlowExecutor<Device> {
 
-    /**
-     * Not built yet: a command's description is its name alone, `appId` is null whatever the flow writes, and
-     * the scripts in the flow are not checked.
-     */
+    /** Not built yet: the scripts in the flow are not checked. */
     override fun readFlow(flowFile: FlowFile): FlowInfo =
         when (val loaded = Loader(ScriptSyntax { null }).load(flowFile)) {
             is LoadResult.Invalid -> throw InvalidFlowException(loaded.diagnostics)
-            is LoadResult.Loaded -> flowInfo(loaded.flow) { it.name }
+            is LoadResult.Loaded -> flowInfo(loaded.flow, ::describeAsWritten, ::appIdAsWritten)
         }
 
     override suspend fun execute(

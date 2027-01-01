@@ -8,27 +8,34 @@ import maestro.flowexecutor.contract.FlowInfo
 import maestro.flowexecutor.maestro3.commands.DeviceCommand
 import maestro.flowexecutor.maestro3.commands.Flow
 import maestro.flowexecutor.maestro3.commands.FlowCommand
+import maestro.flowexecutor.maestro3.commands.FlowHeader
 import maestro.flowexecutor.maestro3.commands.FlowToRun
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
 import maestro.flowexecutor.maestro3.commands.RepeatCommand
 import maestro.flowexecutor.maestro3.commands.RetryCommand
 import maestro.flowexecutor.maestro3.commands.RunFlowCommand
 import maestro.flowexecutor.maestro3.commands.RunScriptCommand
+import maestro.flowexecutor.maestro3.commands.flowName
 import java.nio.file.Path
 
 /**
  * What `readFlow` says about [loaded]: the flow as written, with nothing evaluated. A command's id is where it
  * is, from the top-level flow down, so it is the same each time the same text is read.
  *
- * Not built yet: `appId` is null whatever the flow writes. The loader may not read the header's `appId`, and
- * nothing it may call gives one as written.
+ * The loader may not read a field that can hold a script, so what gives one as written is passed in.
  *
  * @param describe a command as written, for its description.
+ * @param appIdAsWritten the `appId` of a flow's header as written, or null when the flow names no app.
  */
-internal fun flowInfo(loaded: LoadedFlow, describe: (FlowCommand) -> String): FlowInfo =
-    FlowInfoMapping(loaded.subflows, describe).flow(loaded.flow, loaded.warnings) { list, index -> CommandIds.inFlow(list, index) }
+internal fun flowInfo(loaded: LoadedFlow, describe: (FlowCommand) -> String, appIdAsWritten: (FlowHeader) -> String?): FlowInfo =
+    FlowInfoMapping(loaded.subflows, describe, appIdAsWritten)
+        .flow(loaded.flow, loaded.warnings) { list, index -> CommandIds.inFlow(list, index) }
 
-private class FlowInfoMapping(private val subflows: Map<Path, Flow>, private val describe: (FlowCommand) -> String) {
+private class FlowInfoMapping(
+    private val subflows: Map<Path, Flow>,
+    private val describe: (FlowCommand) -> String,
+    private val appIdAsWritten: (FlowHeader) -> String?,
+) {
 
     /**
      * @param warnings what to mention about the flow though it loads.
@@ -40,9 +47,9 @@ private class FlowInfoMapping(private val subflows: Map<Path, Flow>, private val
             commands.mapIndexed { index, command -> command(command, idOf(list, index)) }
         }
         return FlowInfo(
-            name = header.name ?: withoutExtension(header.file.fileName.toString()),
+            name = flowName(header),
             tags = header.tags,
-            appId = null,
+            appId = appIdAsWritten(header),
             properties = emptyMap(),
             files = flow.files.map { it.path },
             warnings = warnings,
@@ -73,6 +80,4 @@ private class FlowInfoMapping(private val subflows: Map<Path, Flow>, private val
             },
         )
     }
-
-    private fun withoutExtension(fileName: String): String = fileName.substringBeforeLast('.').ifEmpty { fileName }
 }

@@ -33,6 +33,15 @@ internal class FlowHeader(
     val file: Path,
 )
 
+/** What a flow is called: the name its header gives, and else its file's name without the extension. */
+internal fun flowName(header: FlowHeader): String = header.name ?: withoutExtension(header.file)
+
+/** The name of [file] without its extension. A file named by its extension alone, `.yaml`, keeps its whole name. */
+internal fun withoutExtension(file: Path): String {
+    val fileName = file.fileName.toString()
+    return fileName.substringBeforeLast('.').ifEmpty { fileName }
+}
+
 /**
  * A flow and every flow it reaches through `runFlow`.
  *
