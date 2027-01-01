@@ -47,6 +47,7 @@ import maestro.flowexecutor.maestro3.commands.TapOnStep
 import maestro.flowexecutor.maestro3.commands.element
 import maestro.flowexecutor.maestro3.commands.point
 import maestro.flowexecutor.maestro3.commands.selector
+import maestro.flowexecutor.maestro3.interpreter.Caps
 import maestro.flowexecutor.maestro3.interpreter.Bounds
 import maestro.flowexecutor.maestro3.interpreter.ElementEvidence
 import maestro.flowexecutor.maestro3.interpreter.Performed
@@ -250,6 +251,19 @@ class DeviceCoreAdapterTest {
         assertThat(crash?.message).contains("com.example")
         assertThat(crash?.detail).isEqualTo(REPORT)
         assertThat(reportWaitsMs).containsExactly(10_000L)
+    }
+
+    /**
+     * The interpreter cuts the whole check off at its cap. A cap no longer than the wait for the report would cut
+     * off every check that has to wait for one, and a check that is cut off reports no crash at all.
+     */
+    @Test
+    fun `the wait for a crash report is shorter than the cap on the crash check`() {
+        device.crashAnswers = { crashOf(it) }
+
+        runBlocking { adapter.crash(AppId("com.example")) }
+
+        assertThat(reportWaitsMs.single()).isLessThan(Caps().crashCheckMs)
     }
 
     /** On a host that executes the same app all day the platform often saves no report, and that says nothing of the crash. */
