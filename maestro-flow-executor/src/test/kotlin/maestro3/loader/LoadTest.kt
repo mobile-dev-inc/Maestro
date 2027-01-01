@@ -3,6 +3,7 @@ package maestro.flowexecutor.maestro3.loader
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import maestro.flowexecutor.contract.Diagnostic
+import maestro.flowexecutor.contract.FailureCodes.FLOW_INVALID
 import maestro.flowexecutor.contract.FlowFile
 import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.InvalidFlowException
@@ -19,6 +20,7 @@ import maestro.flowexecutor.maestro3.commands.Literal
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_NOT_BUILT
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.COMMAND_UNKNOWN
 import maestro.flowexecutor.maestro3.commands.Maestro3DiagnosticCodes.KEY_NOT_BUILT
+import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.VALUE_INVALID
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.APP_ID_MISSING
 import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 import maestro.flowexecutor.maestro3.commands.TapOnCommand
@@ -1432,6 +1434,193 @@ class LoadTest {
             assertSays(problem.message, "not a list")
             assertWithMessage(written).that(problem.line).isEqualTo(3)
         }
+    }
+
+    @Test
+    fun `a list item that is not one command says what a command is`() {
+        val items = listOf("- [tapOn, Login]", "- {}", "- tapOn: Login\n  optional: true")
+
+        items.forEach { item ->
+            val problem = theOnly(load("appId: com.example\n---\n$item"))
+
+            assertSays(problem.message, "a command is its name")
+            assertWithMessage(item).that(problem.line).isEqualTo(3)
+        }
+    }
+
+    @Test
+    fun `a key a condition does not have is rejected`() {
+        val conditions = listOf(
+            "- runFlow: {when: {colour: red, visible: A}, commands: [{tapOn: A}]}",
+            "- repeat: {while: {colour: red, visible: A}, commands: [{tapOn: A}]}",
+            "- runFlow: {when: {visible: {text: A, colour: red}}, commands: [{tapOn: A}]}",
+        )
+
+        conditions.forEach { written ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertSays(problem.message, "colour")
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
+    @Test
+    fun `platform under a condition says not built yet`() {
+        val problem = theOnly(load("appId: com.example\n---\n- runFlow: {when: {platform: android}, commands: [{tapOn: A}]}"))
+
+        assertThat(problem.code).isEqualTo(KEY_NOT_BUILT)
+        assertSays(problem.message, "platform")
+        assertSays(problem.message, "not built yet")
+    }
+
+    @Test
+    fun `a script in a value that is not text has to be the whole value`() {
+        val values = mapOf(
+            "- tapOn: {text: A, timeout: \"\${A}\${B}\"}" to "timeout",
+            "- tapOn: {text: A, optional: \"not \${X}\"}" to "optional",
+            "- repeat: {times: \"\${N} times\", commands: [{tapOn: A}]}" to "times",
+        )
+
+        assertThat(load("appId: com.example\n---\n- tapOn: {text: \"\${A}\${B}\", timeout: \"\${A}\"}")).isEmpty()
+        values.forEach { (written, key) ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertSays(problem.message, key)
+            assertSays(problem.message, "the whole value")
+            assertWithMessage(written).that(problem.line).isEqualTo(3)
+        }
+    }
+
+    /**
+     * A script is one only where its braces close. The braces are counted as written, so one inside a JavaScript
+     * string counts too: `${"}"}` ends at the brace in the string, and `${"{"}` never ends and is text.
+     */
+    @Test
+    fun `a script ends at the brace that closes it, counting the braces it opens itself`() {
+        val whole = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${ {a: 1}.a }'}"
+        val endsInTheString = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${\"}\"}'}"
+        val neverEnds = "appId: com.example\n---\n- tapOn: {text: A, timeout: '\${\"{\"}'}"
+
+        assertThat(load(whole)).isEmpty()
+        assertSays(theOnly(load(endsInTheString)).message, "the whole value")
+        assertThat(theOnly(load(neverEnds)).code).isEqualTo(VALUE_INVALID)
+    }
+
+    @Test
+    fun `a value of the wrong kind has the code value_invalid, and any other mistake in a flow has flow_invalid`() {
+        val codes = mapOf(
+            "- tapOn: {text: A, timeout: soon}" to VALUE_INVALID,
+            "- tapOn: {text: A, optional: 1}" to VALUE_INVALID,
+            "- launchApp: \"\"" to VALUE_INVALID,
+            "- tapOn: {text: A, colour: red}" to FLOW_INVALID,
+            "- tapOn: {}" to FLOW_INVALID,
+            "- tapOn: {text: A, checked: true}" to FLOW_INVALID,
+            "- [a]" to FLOW_INVALID,
+        )
+
+        codes.forEach { (written, code) ->
+            assertWithMessage(written).that(theOnly(load("appId: com.example\n---\n$written")).code).isEqualTo(code)
+        }
+    }
+
+    /** A number or a boolean written for a text key is the text the flow writes. Nothing written is no text. */
+    @Test
+    fun `a text key written null or left empty has no text`() {
+        val notText = listOf("- inputText: {text: null}", "- inputText: {text: }", "- tapOn: {text: null}")
+        val notWritten = listOf("- inputText: null", "- inputText:", "- inputText: {}")
+
+        assertThat(load("appId: com.example\n---\n- inputText: {text: true}\n- inputText: {text: 1.50}\n- inputText: \"null\"")).isEmpty()
+        notText.forEach { written ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertWithMessage(written).that(problem.code).isEqualTo(VALUE_INVALID)
+            assertSays(problem.message, "text")
+            assertSays(problem.message, "takes text")
+        }
+        notWritten.forEach { written ->
+            val problem = theOnly(load("appId: com.example\n---\n$written"))
+
+            assertWithMessage(written).that(problem.code).isEqualTo(FLOW_INVALID)
+            assertSays(problem.message, "needs text")
+        }
+    }
+
+    @Test
+    fun `a header name, a tag or an env value that is not one value is a problem on its line`() {
+        val headers = mapOf(
+            "name: [a, b]" to "name",
+            "name: {a: b}" to "name",
+            "tags: smoke" to "tags",
+            "tags: [smoke, {a: b}]" to "tags",
+            "tags: [smoke, [a]]" to "tags",
+            "env: {USER: [a, b]}" to "USER",
+            "env: {USER: {a: b}}" to "USER",
+            "env: [a]" to "env",
+        )
+
+        assertThat(load("appId: com.example\nname: Login\ntags: [smoke, 1]\nenv: {USER: a, N: 1}\n---\n- tapOn: A")).isEmpty()
+        headers.forEach { (written, names) ->
+            val problem = theOnly(load("appId: com.example\n$written\n---\n- tapOn: A"))
+
+            assertSays(problem.message, names)
+            assertWithMessage(written).that(problem.line).isEqualTo(2)
+        }
+    }
+
+    /** YAML's own schema has them as numbers. No key takes one, so a flow that writes one means the text. */
+    @Test
+    fun `inf and nan are text, and not a number any key takes`() {
+        assertThat(load("appId: com.example\n---\n- inputText: .inf\n- inputText: -.inf\n- inputText: .nan")).isEmpty()
+
+        val problem = theOnly(load("appId: com.example\n---\n- tapOn: {text: A, timeout: .inf}"))
+
+        assertThat(problem.code).isEqualTo(VALUE_INVALID)
+        assertSays(problem.message, "timeout")
+    }
+
+    @Test
+    fun `a YAML error the library gives no place for is a problem on line 1`() {
+        val bell = "\u0007"
+
+        val problem = theOnly(load("appId: com.example\n---\n- tapOn: Log${bell}in"))
+
+        assertSays(problem.message, "YAML does not parse")
+        assertThat(problem.line).isEqualTo(1)
+        assertThat(problem.column).isNull()
+    }
+
+    @Test
+    fun `a saved flow file that is not there is one problem`() {
+        val notThere = { given: FlowFile -> FlowFile(given.workspaceRoot.resolve("absent.yaml"), given.workspaceRoot) }
+
+        val problem = theOnly(load("- tapOn: Not the flow", flowFile = notThere))
+
+        assertSays(problem.message, "no flow file")
+        assertThat(problem.file.fileName.toString()).isEqualTo("absent.yaml")
+        assertThat(problem.line).isEqualTo(1)
+    }
+
+    @Test
+    fun `a file named in a hook, an inline runFlow, a repeat or a retry is found like any other`() {
+        val flow = listOf(
+            "appId: com.example",
+            "onFlowStart:",
+            "  - runFlow: start.yaml",
+            "onFlowComplete:",
+            "  - runScript: end.js",
+            "---",
+            "- runFlow: {commands: [{runFlow: inline.yaml}]}",
+            "- repeat: {times: 1, commands: [{runScript: repeat.js}]}",
+            "- retry: {maxRetries: 1, commands: [{runFlow: retry.yaml}]}",
+        ).joinToString("\n")
+        val names = listOf("start.yaml", "end.js", "inline.yaml", "repeat.js", "retry.yaml")
+        val files = names.associateWith { if (it.endsWith(".js")) "// nothing" else "- tapOn: A" }
+
+        assertThat(load(flow, files)).isEmpty()
+        val problems = load(flow)
+
+        assertThat(problems.map { it.line }).containsExactly(3, 5, 7, 8, 9)
+        names.forEach { name -> assertThat(problems.count { name in it.message }).isEqualTo(1) }
     }
 
     /**

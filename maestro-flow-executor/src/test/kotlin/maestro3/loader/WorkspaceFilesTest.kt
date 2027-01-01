@@ -3,7 +3,9 @@ package maestro.flowexecutor.maestro3.loader
 import com.google.common.truth.Truth.assertThat
 import maestro.flowexecutor.maestro3.behavior.inWorkspace
 import maestro.flowexecutor.maestro3.commands.MentioningFile
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -157,6 +159,45 @@ class WorkspaceFilesTest {
             assertThat(workspace.readBytes(workspace.mentioningFile(root.resolve("upload.js")), "avatar.txt")?.decodeToString()).isEqualTo("inside")
             assertThat(workspace.readBytes(from = notMarked, reference = "avatar.txt")).isNull()
             assertThat(workspace.readBytes(from = notMarked, reference = root.resolve("avatar.txt").toString())).isNull()
+        }
+    }
+
+    @Test
+    fun `a link to nothing is missing`() {
+        val links = mapOf("dangling.yaml" to Path.of("gone.yaml"), "login.yaml" to Path.of("real.yaml"))
+
+        inWorkspace(mapOf("flow.yaml" to "- runFlow: dangling.yaml", "real.yaml" to "- tapOn: A"), links) { root ->
+            val workspace = WorkspaceFiles(root)
+            val flow = root.resolve("flow.yaml")
+
+            assertThat(realPathOf(workspace.resolve(flow, "login.yaml"))).isEqualTo(root.toRealPath().resolve("real.yaml"))
+            assertThat(workspace.resolve(flow, "dangling.yaml")).isEqualTo(Resolved.Missing)
+        }
+    }
+
+    /** Unsaved text has a path too, and so may its workspace. Nothing of either has to be on disk. */
+    @Test
+    fun `a workspace that is not on disk still tells missing from outside`() {
+        val root = Path.of("no-such-workspace-${System.nanoTime()}")
+        val workspace = WorkspaceFiles(root)
+        val flow = root.resolve("flows/flow.yaml")
+
+        assertThat(workspace.resolve(flow, "login.yaml")).isEqualTo(Resolved.Missing)
+        assertThat(workspace.resolve(flow, "../login.yaml")).isEqualTo(Resolved.Missing)
+        assertThat(workspace.resolve(flow, "../../login.yaml")).isEqualTo(Resolved.Outside)
+    }
+
+    @Test
+    fun `a read of a file that cannot be opened gives nothing`() {
+        inWorkspace(mapOf("upload.js" to "// uploads a file", "avatar.txt" to "inside", "locked.txt" to "inside")) { root ->
+            val workspace = WorkspaceFiles(root)
+            val script = workspace.mentioningFile(root.resolve("upload.js"))
+            val locked = root.resolve("locked.txt")
+            Files.setPosixFilePermissions(locked, emptySet())
+            assumeFalse(Files.isReadable(locked), "whoever executes the tests can open any file")
+
+            assertThat(workspace.readBytes(from = script, reference = "avatar.txt")?.decodeToString()).isEqualTo("inside")
+            assertThat(workspace.readBytes(from = script, reference = "locked.txt")).isNull()
         }
     }
 

@@ -144,6 +144,16 @@ class ReadFlowTest {
         assertThat(read(flow).tags).containsExactly("smoke", "login").inOrder()
     }
 
+    /** The library ends a block of text at the start of the line after it. The command ends on the block's last line. */
+    @Test
+    fun `a command that ends in a block of text ends on the last line of the text`() {
+        val flow = "appId: com.example\n---\n- inputText: |\n    first line\n    second line\n- tapOn:\n    text: Login\n"
+
+        val info = read(flow)
+
+        assertThat(info.commands.map { it.startLine to it.endLine }).containsExactly(3 to 5, 6 to 7).inOrder()
+    }
+
     @Test
     fun `a command reports its file and its first and last line`() {
         val flow = """
