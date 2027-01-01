@@ -70,8 +70,9 @@ class OptionalTest {
         assertThat(finished.single().failure).isEqualTo(notFound)
     }
 
+    /** The step fails while its values are evaluated, which is before `optional` is applied to anything. */
     @Test
-    fun `optional does not absorb a script failure`() {
+    fun `an optional step whose value cannot be evaluated fails`() {
         val flow = """
             appId: com.example
             ---

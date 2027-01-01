@@ -313,37 +313,6 @@ class CrashAndCancelTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
     }
 
-    /**
-     * The same for a script written in a value, and the script catches what its cancelled request throws before
-     * it goes round its loop, so the request failing is not what ends it.
-     */
-    @Test
-    fun `a cancel stops a script in a value that never returns`() {
-        val flow = """
-            appId: com.example
-            ---
-            - inputText: ${'$'}{(() => { try { http.get(URL) } catch (e) {} while (true) {} })()}
-        """
-        val cancel = Cancel()
-        val device = FakeDevice()
-
-        val execution = MockWebServer().use { server ->
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    cancel.now()
-                    return MockResponse().setResponseCode(200)
-                }
-            }
-
-            execute(flow, device, env = mapOf("URL" to server.url("/").toString()), cancel = cancel)
-                .also { assertThat(server.requestCount).isEqualTo(1) }
-        }
-
-        assertThat(execution.rethrewCancellation).isTrue()
-        assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
-        assertThat(device.steps).isEmpty()
-    }
-
     /** `optional` absorbs an expectation that failed. A cancel is not one: the step is `Failed`, not `Warned`. */
     @Test
     fun `an optional step in flight at a cancel is cancelled, not warned`() {
@@ -675,15 +644,20 @@ class CrashAndCancelTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
-    /** The step's values are still being evaluated when the cancel lands, so the step has not started, and it does not. */
+    /**
+     * The step's values are still being evaluated when the cancel lands, so the step has not started, and it
+     * does not. The script in the value would never return: it catches what its cancelled request throws before
+     * it goes round its loop, so the request failing is not what ends it, and the cancel has to.
+     */
     @Test
-    fun `a cancel while a step's values are evaluated starts no step`() {
+    fun `a cancel while a step's values are evaluated stops the script and starts no step`() {
         val flow = """
             appId: com.example
             ---
             - inputText: ${'$'}{(() => { try { http.get(URL) } catch (e) {} while (true) {} })()}
         """
         val cancel = Cancel()
+        val device = FakeDevice()
 
         val execution = MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
@@ -693,11 +667,14 @@ class CrashAndCancelTest {
                 }
             }
 
-            execute(flow, env = mapOf("URL" to server.url("/").toString()), cancel = cancel)
+            execute(flow, device, env = mapOf("URL" to server.url("/").toString()), cancel = cancel)
+                .also { assertThat(server.requestCount).isEqualTo(1) }
         }
 
         assertThat(execution.events.filterIsInstance<StepStarted>()).isEmpty()
         assertThat(execution.steps).isEmpty()
+        assertThat(device.steps).isEmpty()
+        assertThat(execution.rethrewCancellation).isTrue()
         assertThat(execution.verdict).isEqualTo(Verdict.Cancelled)
     }
 

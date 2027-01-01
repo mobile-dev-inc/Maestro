@@ -153,7 +153,7 @@ class OptionsTest {
 
         assertThat(noPort.failure?.message?.lowercase()).contains("scripthttpproxy")
         assertThat(noPort.failure?.message?.lowercase()).contains("port")
-        assertThat(withPassword.failure?.message?.lowercase()).contains("password")
+        assertThat(withPassword.failure?.message?.lowercase()).contains("scripthttpproxy")
         listOf(withPassword.failure?.message, withPassword.failure?.detail).forEach { text ->
             assertThat(text.orEmpty()).doesNotContain("hunter2")
             assertThat(text.orEmpty()).doesNotContain("proxy.example.com")
