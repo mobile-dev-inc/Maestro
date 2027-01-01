@@ -374,6 +374,19 @@ class DeviceCoreAdapterTest {
         assertThat(launched.evidence).isNull()
     }
 
+    /** device-core says where a tap at a point landed and how long it took. The step names no element, so none of it is evidence. */
+    @Test
+    fun `a tap at a point gives no evidence`() {
+        device.pointTapAnswers = { at ->
+            RecordingDevice.acted(at.toString()).copy(injectPoint = DevicePoint(x = 540, y = 600), waitedMs = 15)
+        }
+
+        val performed = perform(TapAtPointStep(point(xPercent = 50.0, yPercent = 25.0)))
+
+        assertThat(performed.outcome).isEqualTo(StepOutcome.Passed)
+        assertThat(performed.evidence).isNull()
+    }
+
     @Test
     fun `a cancel is rethrown, never turned into a failure`() {
         device.waitAnswers = { throw CancellationException("cancelled while waiting") }
