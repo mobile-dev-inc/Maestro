@@ -154,6 +154,16 @@ class ReadFlowTest {
         assertThat(info.commands.map { it.startLine to it.endLine }).containsExactly(3 to 5, 6 to 7).inOrder()
     }
 
+    /** An alias is its anchor over again, and the library gives it no place of its own. */
+    @Test
+    fun `a command written as an alias reports the lines of its anchor`() {
+        val flow = "appId: com.example\n---\n- &tap\n  tapOn: Login\n- inputText: hello\n- *tap\n"
+
+        val info = read(flow)
+
+        assertThat(info.commands.map { it.startLine to it.endLine }).containsExactly(3 to 4, 5 to 5, 3 to 4).inOrder()
+    }
+
     @Test
     fun `a command reports its file and its first and last line`() {
         val flow = """
