@@ -129,7 +129,7 @@ internal class FlowExecution(
      */
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         log = ExecutionLog(ports.clock)
-        events = Events(flowFile.id, shippedListeners(ports) + listeners, ports.clock, log::line)
+        events = Events(flowFile.id, shippedListeners(ports, caps) + listeners, ports.clock, log::line)
         val job = currentCoroutineContext()[Job]
         val executed = unlessItThrows("executing the flow", { Failures(ofFlow = it) }) { executed(ports, caps, job) }
         val closed = unlessItThrows("closing the script engine", { it }) {
@@ -148,9 +148,10 @@ internal class FlowExecution(
      *
      * @param ports the ports the execution goes through: evidence capture asks their device and writes to their
      * artifact sink.
+     * @param caps how long one capture of the screen may take.
      */
-    private fun shippedListeners(ports: ExecutionPorts): List<FlowListener> =
-        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts))
+    private fun shippedListeners(ports: ExecutionPorts, caps: Caps): List<FlowListener> =
+        listOf(EvidenceCaptureListener({ ports.device.captureScreen() }, ports.artifacts, caps.captureMs))
 
     /** What failed before the script engine was closed: an option that cannot be used, and else what failed in the flow. */
     private suspend fun executed(ports: ExecutionPorts, caps: Caps, job: Job?): Failures =

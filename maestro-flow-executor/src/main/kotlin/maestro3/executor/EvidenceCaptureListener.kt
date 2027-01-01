@@ -1,5 +1,6 @@
 package maestro.flowexecutor.maestro3.executor
 
+import kotlinx.coroutines.withTimeoutOrNull
 import maestro.flowexecutor.contract.AppCrashed
 import maestro.flowexecutor.contract.Cancelled
 import maestro.flowexecutor.contract.DeviceUnavailable
@@ -28,10 +29,13 @@ import maestro.utils.artifacts.ArtifactKind
  *
  * @param capture asks the device for what is on screen now.
  * @param artifacts where the files go.
+ * @param capMs how long one capture may take, in milliseconds. One that is still going then is cut off, and
+ * nothing is kept of it.
  */
 internal class EvidenceCaptureListener(
     private val capture: suspend () -> ScreenCapture,
     private val artifacts: ArtifactSink,
+    private val capMs: Long,
 ) : FlowListener {
 
     override suspend fun onStepFinished(event: StepFinished) {
@@ -39,7 +43,7 @@ internal class EvidenceCaptureListener(
             is StepOutcome.Failed -> onScreen(outcome.failure)
             is StepOutcome.Passed, is StepOutcome.Skipped, is StepOutcome.Warned -> false
         }
-        if (wentWrong) keep(capture(), event.stepId, "step-${threeDigits(event.stepId)}")
+        if (wentWrong) withTimeoutOrNull(capMs) { capture() }?.let { keep(it, event.stepId, "step-${threeDigits(event.stepId)}") }
     }
 
     /** Whether the screen says anything about [failure], and can be asked for. */
