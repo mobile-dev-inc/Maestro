@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /** `retry`: which failures get another attempt, how many, and what the `retry` step and the attempts report. */
 class RetryTest {
 
+    /** The body is two commands and the second fails once, so "the body again" is A and B, not B alone. */
     @Test
     fun `retry executes the body again after an expectation failure`() {
         val flow = """
@@ -34,10 +35,11 @@ class RetryTest {
                 maxRetries: 2
                 commands:
                   - tapOn: A
+                  - tapOn: B
         """
-        val taps = AtomicInteger()
-        val device = FakeDevice {
-            if (taps.incrementAndGet() == 1) {
+        val tapsOnB = AtomicInteger()
+        val device = FakeDevice { step ->
+            if (step == TapOnStep(element(text = "B")) && tapsOnB.incrementAndGet() == 1) {
                 StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
             } else {
                 StepOutcome.Passed
@@ -48,10 +50,17 @@ class RetryTest {
 
         assertThat(execution.steps).containsExactly(
             StepSummary("retry up to 2 times", Passed),
-            StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
             StepSummary("""tapOn "A"""", Passed),
+            StepSummary("""tapOn "B"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "A"""", Passed),
+            StepSummary("""tapOn "B"""", Passed),
         ).inOrder()
-        assertThat(device.steps).containsExactly(TapOnStep(element(text = "A")), TapOnStep(element(text = "A")))
+        assertThat(device.steps).containsExactly(
+            TapOnStep(element(text = "A")),
+            TapOnStep(element(text = "B")),
+            TapOnStep(element(text = "A")),
+            TapOnStep(element(text = "B")),
+        ).inOrder()
         assertThat(execution.verdict).isEqualTo(Verdict.Passed)
         assertThat(execution.failure).isNull()
     }

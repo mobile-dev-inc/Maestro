@@ -8,6 +8,7 @@ import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.contract.commandAt
 import maestro.flowexecutor.maestro3.behavior.Ended.Failed
 import maestro.flowexecutor.maestro3.behavior.Ended.Passed
+import maestro.flowexecutor.maestro3.behavior.Ended.Skipped
 import maestro.flowexecutor.maestro3.behavior.Ended.Warned
 import maestro.flowexecutor.maestro3.commands.Maestro3FailureCodes.ELEMENT_NOT_FOUND
 import maestro.flowexecutor.maestro3.commands.TapOnStep
@@ -65,6 +66,7 @@ class HooksTest {
             StepSummary("""tapOn "S"""", Failed, ELEMENT_NOT_FOUND),
             StepSummary("""tapOn "C"""", Passed),
         ).inOrder()
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "no element matched"))
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
@@ -119,6 +121,10 @@ class HooksTest {
         assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
+    /**
+     * Both hooks fail and no command does, so "a failure of the commands wins" cannot pass this. The body's
+     * failure before a hook's is `the first of two failures decides the verdict`, in `CrashAndCancelTest`.
+     */
     @Test
     fun `the first failure in lifecycle order decides`() {
         val flow = """
@@ -131,18 +137,19 @@ class HooksTest {
             - tapOn: A
         """
         val device = FakeDevice(
-            TapOnStep(element(text = "A")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "A is not there")),
+            TapOnStep(element(text = "S")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "S is not there")),
             TapOnStep(element(text = "C")) to StepOutcome.Failed(ExpectationFailed(ELEMENT_NOT_FOUND, "C is not there")),
         )
 
         val execution = execute(flow, device)
 
         assertThat(execution.steps).containsExactly(
-            StepSummary("""tapOn "S"""", Passed),
-            StepSummary("""tapOn "A"""", Failed, ELEMENT_NOT_FOUND),
+            StepSummary("""tapOn "S"""", Failed, ELEMENT_NOT_FOUND),
             StepSummary("""tapOn "C"""", Failed, ELEMENT_NOT_FOUND),
         ).inOrder()
-        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "A is not there"))
+        assertThat(device.steps).containsExactly(TapOnStep(element(text = "S")), TapOnStep(element(text = "C"))).inOrder()
+        assertThat(execution.failure).isEqualTo(ExpectationFailed(ELEMENT_NOT_FOUND, "S is not there"))
+        assertThat(execution.verdict).isEqualTo(Verdict.Failed)
     }
 
     @Test
@@ -153,6 +160,11 @@ class HooksTest {
               - tapOn:
                   text: S
                   optional: true
+              - runFlow:
+                  when:
+                    true: ${'$'}{false}
+                  commands:
+                    - tapOn: Never
             ---
             - tapOn: A
         """
@@ -164,6 +176,7 @@ class HooksTest {
 
         assertThat(execution.steps).containsExactly(
             StepSummary("""tapOn "S"""", Warned, ELEMENT_NOT_FOUND),
+            StepSummary("runFlow (inline)", Skipped),
             StepSummary("""tapOn "A"""", Passed),
         ).inOrder()
         assertThat(device.steps).containsExactly(TapOnStep(element(text = "S")), TapOnStep(element(text = "A"))).inOrder()
