@@ -42,6 +42,23 @@ class ScriptValuesTest {
         assertThat(next).isEqualTo(returned(ScriptValue.Undefined))
     }
 
+    /**
+     * The last evaluation has no env: a built-in that was taken away with the env that had its name would be
+     * missing there. `JSON` stands for the globals JavaScript itself has.
+     */
+    @Test
+    fun `an env name that matches a built-in does not replace it`() = inAnEngine { scripts ->
+        val builtIns = listOf("output", "json", "http", "maestro", "console", "JSON")
+        val kinds = builtIns.joinToString(prefix = "[", postfix = "]") { "typeof $it" }
+
+        val withEnv = scripts.evaluate(kinds, scope(env = builtIns.associateWith { "from env" }))
+        val after = scripts.evaluate(kinds, scope())
+
+        val expected = listOf("object", "function", "object", "object", "object", "object").map { ScriptValue.Text(it) }
+        assertThat(withEnv).isEqualTo(returned(ScriptValue.ListOf(expected)))
+        assertThat(after).isEqualTo(returned(ScriptValue.ListOf(expected)))
+    }
+
     @Test
     fun `output survives from one call to the next`() = inAnEngine { scripts ->
         val set = scripts.run("""output.name = "Ann"""", scope())
