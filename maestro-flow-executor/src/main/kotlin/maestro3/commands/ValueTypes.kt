@@ -1,6 +1,9 @@
 package maestro.flowexecutor.maestro3.commands
 
 import dev.mobile.devicecore.prototype.api.ScreenPoint
+import java.math.BigDecimal
+import java.math.MathContext
+import kotlin.math.abs
 
 /** What a script, or a YAML scalar or array, can give. */
 internal sealed interface ScriptValue {
@@ -187,7 +190,50 @@ private fun wholeNumber(value: ScriptValue): Parsed<Long> {
     }
 }
 
-/** [number] as text, the short way: `5`, not `5.0`. */
-private fun written(number: Double): String = number.toString().removeSuffix(".0")
+/**
+ * [number] as text, the way JavaScript's `String(number)` writes it: `5` and not `5.0`, `5551234567` and not
+ * `5.551234567E9`, and a fraction as the shortest text that reads back as the same number. Like JavaScript it
+ * changes to an exponent from 1e21 up and below 1e-6.
+ */
+private fun written(number: Double): String = when {
+    number.isNaN() -> "NaN"
+    number.isInfinite() -> if (number > 0) "Infinity" else "-Infinity"
+    number == 0.0 -> "0"
+    number < 0 -> "-" + writtenPositive(-number)
+    else -> writtenPositive(number)
+}
+
+private fun writtenPositive(number: Double): String {
+    val shortest = shortestDecimal(number)
+    val digits = shortest.unscaledValue().toString()
+    // The number is 0.<digits> times ten to the power of this.
+    val power = digits.length - shortest.scale()
+    return when {
+        power in digits.length..MOST_PLAIN_DIGITS -> digits + "0".repeat(power - digits.length)
+        power in 1..MOST_PLAIN_DIGITS -> digits.substring(0, power) + "." + digits.substring(power)
+        power in (1 - MOST_LEADING_ZEROS)..0 -> "0." + "0".repeat(-power) + digits
+        else -> {
+            val fraction = if (digits.length == 1) "" else "." + digits.substring(1)
+            val sign = if (power > 0) "+" else "-"
+            "${digits.first()}$fraction" + "e" + sign + abs(power - 1)
+        }
+    }
+}
+
+/** The decimal number with the fewest digits that is closer to [number] than to any other double. */
+private fun shortestDecimal(number: Double): BigDecimal {
+    val exact = BigDecimal(number)
+    val rounded = (1..MOST_DIGITS_OF_A_DOUBLE).asSequence().map { exact.round(MathContext(it)) }
+    return (rounded.firstOrNull { it.toDouble() == number } ?: exact).stripTrailingZeros()
+}
+
+/** JavaScript writes a number in full up to this many digits before the decimal point. */
+private const val MOST_PLAIN_DIGITS = 21
+
+/** JavaScript writes a fraction in full up to this many places before its first digit that is not zero. */
+private const val MOST_LEADING_ZEROS = 6
+
+/** No double needs more digits than this to be told from its neighbours. */
+private const val MOST_DIGITS_OF_A_DOUBLE = 17
 
 private val PLAIN_NUMBER = Regex("""-?\d+(\.\d+)?""")
