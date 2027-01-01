@@ -4,7 +4,9 @@ package maestro.flowexecutor.maestro3.interpreter
 
 import dev.mobile.devicecore.prototype.api.AppId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runInterruptible
 import maestro.flowexecutor.contract.CommandIds.FlowList
 import maestro.flowexecutor.contract.FailureCodes
 import maestro.flowexecutor.contract.FlowInvalid
@@ -66,32 +68,36 @@ internal class StepExecutor(
     suspend fun executeStep(command: FlowCommand, commandId: String, scope: Scope, parentStepId: Int?): StepOutcome =
         when (command) {
             is DeviceCommand ->
-                reported(command, commandId, parentStepId, evaluator.step(command, scope), { it.description }) { evaluated ->
+                reported(command, commandId, parentStepId, { evaluator.step(command, scope) }, { it.description }) { evaluated ->
                     val performed = device.perform(evaluated.step)
                     Ended(performed.outcome, performed.evidence)
                 }
             is RunFlowCommand, is RepeatCommand, is RetryCommand, is RunScriptCommand ->
-                reported(command, commandId, parentStepId, Evaluated.Ok(describeAsWritten(command)), { it }) {
+                reported(command, commandId, parentStepId, { Evaluated.Ok(describeAsWritten(command)) }, { it }) {
                     Ended(StepOutcome.Failed(InternalError(FailureCodes.INTERNAL_ERROR, "`${command.name}` is not built")))
                 }
         }
 
     /**
-     * Takes the next step id, sends `StepStarted`, does [body] and sends `StepFinished`. When the command could
-     * not be evaluated, the step starts with its description as written and fails at once.
+     * Evaluates the command, takes the next step id, sends `StepStarted`, does [body] and sends `StepFinished`.
+     * So a step starts after its values are known, with them in its description. When the command could not be
+     * evaluated, the step starts with its description as written and fails at once.
      *
-     * This is where a throw nobody expected becomes the step's `InternalError`.
+     * This is where a throw nobody expected becomes the step's `InternalError`, from evaluating as from [body].
      *
+     * @param evaluate the command's values. It is where the step's scripts are evaluated, so it is called
+     * through [scriptCall].
      * @param description what to call the step, from what was evaluated.
      */
     private suspend fun <T> reported(
         command: FlowCommand,
         commandId: String,
         parentStepId: Int?,
-        evaluated: Evaluated<T>,
+        evaluate: () -> Evaluated<T>,
         description: (T) -> String,
         body: suspend (T) -> Ended,
     ): StepOutcome {
+        val evaluated = unlessItThrows(command, { Evaluated.Bad(it) }) { scriptCall(evaluate) }
         val stepId = nextStepId++
         val ended = when (evaluated) {
             is Evaluated.Bad -> {
@@ -100,18 +106,25 @@ internal class StepExecutor(
             }
             is Evaluated.Ok -> {
                 events.stepStarted(stepId, parentStepId, commandId, command, description(evaluated.value))
-                @Suppress("TooGenericExceptionCaught") // Anything a step throws is the step's failure.
-                try {
-                    body(evaluated.value)
-                } catch (thrown: Exception) {
-                    if (thrown is CancellationException && executionJob.isCancelled) throw thrown
-                    Ended(StepOutcome.Failed(unexpected(command, thrown)))
-                }
+                unlessItThrows(command, { Ended(StepOutcome.Failed(it)) }) { body(evaluated.value) }
             }
         }
         events.stepFinished(stepId, ended.outcome, ended.evidence, evaluated.console)
         return ended.outcome
     }
+
+    /**
+     * What [work] gives, or what [failed] makes of the `InternalError` that anything it throws is. The caller's
+     * cancel is not a failure of the step and is thrown on.
+     */
+    private suspend fun <T> unlessItThrows(command: FlowCommand, failed: (InternalError) -> T, work: suspend () -> T): T =
+        @Suppress("TooGenericExceptionCaught") // Anything a step throws is the step's failure.
+        try {
+            work()
+        } catch (thrown: Exception) {
+            if (thrown is CancellationException && executionJob.isCancelled) throw thrown
+            failed(unexpected(command, thrown))
+        }
 
     private fun unexpected(command: FlowCommand, thrown: Exception): InternalError =
         InternalError(
@@ -125,32 +138,46 @@ internal class StepExecutor(
 }
 
 /**
+ * The one way into the script port while a flow executes: every call that can evaluate a script is made
+ * through it.
+ *
+ * A script blocks the thread it is evaluated on, so [call] is made on a thread that may block. A cancel
+ * interrupts that thread, which ends the script that is executing on it, a script that never returns included.
+ */
+internal suspend fun <T> scriptCall(call: () -> T): T = runInterruptible(Dispatchers.IO) { call() }
+
+/**
  * The one function that builds the starting scope: the variables the flow starts with, and the app it tests.
  * The header is evaluated against a [ScriptScope], since there is no [Scope] before there is an app.
+ *
+ * The header's `env` is evaluated in the order written. Each value reads the variables the flow would start with
+ * if the header ended just before it: what the executor sets, the header's values before it, and what the caller
+ * passes in, which wins there as it does for the flow's scripts. The `appId` is evaluated last, once.
  *
  * The app is the one the flow's header names, and else the one in [options]. A flow with neither has no scope.
  *
  * @param baseEnv the variables the executor sets.
  */
 internal fun startingScope(flow: Flow, options: FlowOptions, baseEnv: Map<String, String>, evaluator: Evaluator): Evaluated<Scope> {
-    val outside = ScriptScope(baseEnv + options.env, flow.mentioningFile)
-    val flowEnv = flow.header.env.mapValues { (name, written) ->
-        when (val value = evaluator.headerValue(written, name, outside)) {
-            is Evaluated.Ok -> value.value
+    val flowEnv = LinkedHashMap<String, String>()
+    val soFar = { ScriptScope(startingEnv(baseEnv, flowEnv, options.env), flow.mentioningFile) }
+    flow.header.env.forEach { (name, written) ->
+        when (val value = evaluator.headerValue(written, name, soFar())) {
+            is Evaluated.Ok -> flowEnv[name] = value.value
             is Evaluated.Bad -> return value
         }
     }
-    val script = ScriptScope(startingEnv(baseEnv, flowEnv, options.env), flow.mentioningFile)
+    val script = soFar()
     val written = flow.header.appId
     val appId = if (written == null) {
-        options.appId ?: return Evaluated.Bad(
+        options.appId?.let(::AppId) ?: return Evaluated.Bad(
             FlowInvalid(Maestro3FailureCodes.APP_ID_MISSING, "The flow names no app: give it an `appId`, or pass one with the execution's options"),
         )
     } else {
-        when (val value = evaluator.headerValue(written, "appId", script)) {
-            is Evaluated.Ok -> value.value
-            is Evaluated.Bad -> return value
+        when (val app = evaluator.appId(written, script)) {
+            is Evaluated.Ok -> app.value
+            is Evaluated.Bad -> return app
         }
     }
-    return Evaluated.Ok(Scope(script, AppId(appId)))
+    return Evaluated.Ok(Scope(script, appId))
 }

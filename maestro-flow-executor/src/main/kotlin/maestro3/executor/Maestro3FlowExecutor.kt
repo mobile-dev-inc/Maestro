@@ -9,7 +9,6 @@ import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.InvalidFlowException
 import maestro.flowexecutor.maestro3.commands.DevicePlatform
-import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 import maestro.flowexecutor.maestro3.commands.appIdAsWritten
 import maestro.flowexecutor.maestro3.commands.describeAsWritten
 import maestro.flowexecutor.maestro3.deviceadapter.DeviceCoreAdapter
@@ -17,6 +16,7 @@ import maestro.flowexecutor.maestro3.interpreter.Clock
 import maestro.flowexecutor.maestro3.loader.LoadResult
 import maestro.flowexecutor.maestro3.loader.Loader
 import maestro.flowexecutor.maestro3.loader.flowInfo
+import maestro.flowexecutor.maestro3.scriptengine.GraalScripts
 import java.time.Instant
 
 /**
@@ -30,11 +30,16 @@ class Maestro3FlowExecutor(
     private val platformOf: (Device) -> DevicePlatform? = { null },
 ) : FlowExecutor<Device> {
 
-    /** Not built yet: the scripts in the flow are not checked. */
+    /**
+     * Every script in the flow is checked to be JavaScript and none is evaluated. The script engine that checks
+     * them is made for this call and closed with it: it is given no proxy, no platform and no file to read.
+     */
     override fun readFlow(flowFile: FlowFile): FlowInfo =
-        when (val loaded = Loader(ScriptSyntax { null }).load(flowFile)) {
-            is LoadResult.Invalid -> throw InvalidFlowException(loaded.diagnostics)
-            is LoadResult.Loaded -> flowInfo(loaded.flow, ::describeAsWritten, ::appIdAsWritten)
+        GraalScripts(proxy = null, platform = null) { _, _ -> null }.use { syntax ->
+            when (val loaded = Loader(syntax).load(flowFile)) {
+                is LoadResult.Invalid -> throw InvalidFlowException(loaded.diagnostics)
+                is LoadResult.Loaded -> flowInfo(loaded.flow, ::describeAsWritten, ::appIdAsWritten)
+            }
         }
 
     override suspend fun execute(

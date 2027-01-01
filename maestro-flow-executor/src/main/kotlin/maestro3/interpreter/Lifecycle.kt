@@ -20,6 +20,7 @@ import maestro.flowexecutor.contract.Verdict
 import maestro.flowexecutor.maestro3.commands.Evaluated
 import maestro.flowexecutor.maestro3.commands.Evaluator
 import maestro.flowexecutor.maestro3.commands.LoadedFlow
+import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.flowName
 
 /**
@@ -28,8 +29,8 @@ import maestro.flowexecutor.maestro3.commands.flowName
  *
  * Not built yet: the hooks, what is stopped and checked after the commands, and a cancel.
  */
-internal class Interpreter(private val device: StepDevice, private val artifacts: ArtifactSink, private val events: Events) {
-    private val evaluator = Evaluator()
+internal class Interpreter(private val device: StepDevice, scripts: Scripts, private val artifacts: ArtifactSink, private val events: Events) {
+    private val evaluator = Evaluator(scripts)
 
     /**
      * @param baseEnv the variables the executor sets.
@@ -37,7 +38,7 @@ internal class Interpreter(private val device: StepDevice, private val artifacts
      */
     suspend fun execute(loaded: LoadedFlow, options: FlowOptions, baseEnv: Map<String, String>): FlowExecutionResult {
         val flow = loaded.flow
-        val failure = when (val scope = startingScope(flow, options, baseEnv, evaluator)) {
+        val failure = when (val scope = scriptCall { startingScope(flow, options, baseEnv, evaluator) }) {
             is Evaluated.Bad -> scope.failure
             is Evaluated.Ok -> {
                 events.flowStarted(flowName(flow.header), flow.header.tags, scope.value.appId.value)

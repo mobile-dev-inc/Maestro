@@ -7,7 +7,6 @@ import maestro.flowexecutor.contract.FlowInvalid
 import maestro.flowexecutor.contract.FlowListener
 import maestro.flowexecutor.contract.FlowOptions
 import maestro.flowexecutor.contract.id
-import maestro.flowexecutor.maestro3.commands.ScriptSyntax
 import maestro.flowexecutor.maestro3.commands.Scripts
 import maestro.flowexecutor.maestro3.commands.withoutExtension
 import maestro.flowexecutor.maestro3.interpreter.ArtifactSink
@@ -33,8 +32,8 @@ internal data class ExecutionPorts(val device: StepDevice, val scripts: Scripts,
  * starts no script engine and cannot throw: whatever can fail happens inside [execute]. There is one clock, the
  * one in the ports [execute] is given: it stamps every event and every line of the log.
  *
- * Not built yet: the scripts in the flow are not checked when it loads, a throw where no step is open comes out
- * of [execute], and a cancel is not reported.
+ * Not built yet: a throw where no step is open comes out of [execute], a cancel is not reported, and the script
+ * engine is not closed.
  *
  * @param listeners the caller's listeners, in the order given.
  * @param clock the clock [ports] holds.
@@ -75,14 +74,14 @@ internal class FlowExecution(
 
     /**
      * Executes the flow through [ports]. A flow that does not load sends no `FlowStarted`, and ends `Failed`
-     * with every problem found.
+     * with every problem found. The script engine of [ports] is what checks each script in the flow as it loads.
      */
     @Suppress("UnusedParameter") // Not built yet: nothing is capped until teardown is built.
     suspend fun execute(ports: ExecutionPorts = this.ports, caps: Caps = Caps()): FlowExecutionResult {
         clock = ports.clock
-        return when (val loaded = Loader(ScriptSyntax { null }).load(flowFile)) {
+        return when (val loaded = Loader(ports.scripts).load(flowFile)) {
             is LoadResult.Loaded ->
-                Interpreter(ports.device, ports.artifacts, events).execute(loaded.flow, options, baseEnv())
+                Interpreter(ports.device, ports.scripts, ports.artifacts, events).execute(loaded.flow, options, baseEnv())
             is LoadResult.Invalid -> {
                 val failure = FlowInvalid(
                     code = FailureCodes.FLOW_INVALID,
