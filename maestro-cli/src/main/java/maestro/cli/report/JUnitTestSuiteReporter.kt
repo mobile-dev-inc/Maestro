@@ -47,6 +47,8 @@ class JUnitTestSuiteReporter(
                     allProperties.add(Property(key, value))
                 }
 
+                flow.failure?.screenshotPath?.let { allProperties.add(Property("attachment", it)) }
+
                 // Add tags as a comma-separated property
                 flow.tags?.takeIf { it.isNotEmpty() }?.let { tags ->
                     allProperties.add(Property("tags", tags.joinToString(", ")))

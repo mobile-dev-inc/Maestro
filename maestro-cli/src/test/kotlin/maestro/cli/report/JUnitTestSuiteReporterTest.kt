@@ -1,10 +1,32 @@
 package maestro.cli.report
 
 import com.google.common.truth.Truth.assertThat
+import maestro.cli.model.TestExecutionSummary
 import okio.Buffer
 import org.junit.jupiter.api.Test
 
 class JUnitTestSuiteReporterTest : TestSuiteReporterTest() {
+
+    @Test
+    fun `only the failed testcase gets its screenshot alongside user properties`() {
+        val suite = testSuccessWithError.suites.single()
+        val (passed, failed) = suite.flows
+        val flow = failed.copy(
+            name = passed.name,
+            properties = mapOf("attachment" to "my-log.txt"),
+            failure = TestExecutionSummary.Failure("Error message", "artifacts/A & B/screenshots/step-002.png"),
+        )
+        val summary = testSuccessWithError.copy(suites = listOf(suite.copy(flows = listOf(passed, flow))))
+        val sink = Buffer()
+
+        JUnitTestSuiteReporter.xml().report(summary, sink)
+
+        val xml = sink.readUtf8()
+        assertThat(xml.substringBefore("status=\"ERROR\"")).doesNotContain("attachment")
+        assertThat(xml).contains("""<property name="attachment" value="my-log.txt"/>""")
+        assertThat(xml).contains("""<property name="attachment" value="artifacts/A &amp; B/screenshots/step-002.png"/>""")
+        assertThat(xml).contains("<failure>Error message</failure>")
+    }
 
     @Test
     fun `XML - Test passed`() {

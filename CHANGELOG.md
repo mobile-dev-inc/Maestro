@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CLI: use `maestro test --format junit --junit-attach-screenshots` to link a failed step's saved screenshot in an `attachment` property relative to the XML report. Failures without step data (such as an app crash) have no link. With `--analyze`, the saved frame can be the pre-step image if recapture failed.
 - CLI: add `critical` to `--priority`, above `high`
 - CLI: `maestro mcp` takes an optional `<source>`, recorded with anonymous analytics, which also record when an MCP session first calls a tool
 
