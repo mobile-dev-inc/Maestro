@@ -47,5 +47,6 @@ data class TestExecutionSummary(
 
     data class Failure(
         val message: String,
+        val screenshotPath: String? = null,
     )
 }

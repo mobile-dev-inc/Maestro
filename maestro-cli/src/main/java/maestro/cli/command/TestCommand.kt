@@ -145,6 +145,20 @@ class TestCommand : Callable<Int> {
     private var output: File? = null
 
     @Option(
+        names = ["--junit-attach-screenshots"],
+        description = [
+            "With --format junit, link each failed Flow's screenshot in an attachment property relative to the XML report.",
+            "Keep the report and artifacts together in CI.",
+        ],
+    )
+    private var junitAttachScreenshots: Boolean = false
+
+    internal val junitAttachmentBase: Path?
+        get() = if (junitAttachScreenshots) {
+            output?.toPath()?.toAbsolutePath()?.parent ?: Path.of("").toAbsolutePath()
+        } else null
+
+    @Option(
         names = ["--debug-output"],
         description = ["Configures the debug output in this path, instead of default"],
     )
@@ -248,6 +262,10 @@ class TestCommand : Callable<Int> {
     }
   
     override fun call(): Int {
+        if (junitAttachScreenshots && format != ReportFormat.JUNIT) {
+            throw CliError("--junit-attach-screenshots requires --format junit.")
+        }
+
         TestDebugReporter.install(
             debugOutputPathAsString = debugOutput,
             flattenDebugOutput = flattenDebugOutput,
@@ -621,6 +639,7 @@ class TestCommand : Callable<Int> {
             reporter = ReporterFactory.buildReporter(format, testSuiteName),
             captureSteps = format == ReportFormat.HTML_DETAILED,
             captureFullArtifacts = analyze,
+            failureScreenshotBase = junitAttachmentBase,
         ).runTestSuite(
             executionPlan = chunkPlans[shardIndex],
             env = env,

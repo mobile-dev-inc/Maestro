@@ -1,10 +1,13 @@
 package maestro.cli.command
 
 import com.google.common.truth.Truth.assertThat
+import maestro.cli.CliError
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
 import maestro.orchestra.WorkspaceConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.assertThrows
+import picocli.CommandLine
 import java.nio.file.Path
 
 class TestCommandTest {
@@ -14,6 +17,33 @@ class TestCommandTest {
     @BeforeEach
     fun setUp() {
         testCommand = TestCommand()
+    }
+
+    @Test
+    fun `JUnit attachments are off by default`() {
+        CommandLine(testCommand).parseArgs("--format", "junit", "flow.yaml")
+        assertThat(testCommand.junitAttachmentBase).isNull()
+    }
+
+    @Test
+    fun `the default report links screenshots relative to the working directory`() {
+        CommandLine(testCommand).parseArgs("--format", "junit", "--junit-attach-screenshots", "flow.yaml")
+        assertThat(testCommand.junitAttachmentBase).isEqualTo(Path.of("").toAbsolutePath())
+    }
+
+    @Test
+    fun `JUnit attachment paths use the directory of the XML report`() {
+        CommandLine(testCommand).parseArgs(
+            "--format", "junit", "--output", "reports/tests.xml", "--junit-attach-screenshots", "flow.yaml",
+        )
+        assertThat(testCommand.junitAttachmentBase).isEqualTo(Path.of("reports").toAbsolutePath())
+    }
+
+    @Test
+    fun `screenshot attachments require JUnit output`() {
+        CommandLine(testCommand).parseArgs("--format", "html", "--junit-attach-screenshots", "flow.yaml")
+        val error = assertThrows<CliError> { testCommand.call() }
+        assertThat(error).hasMessageThat().contains("--format junit")
     }
 
     /*****************************************

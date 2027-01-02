@@ -14,7 +14,10 @@ import maestro.cli.util.PrintUtils
 import maestro.cli.view.ErrorViewUtils
 import maestro.cli.view.TestSuiteStatusView
 import maestro.cli.view.TestSuiteStatusView.TestSuiteViewModel
+import maestro.orchestra.ArtifactKind
 import maestro.orchestra.Orchestra
+import maestro.orchestra.debug.CommandDebugMetadata
+import maestro.orchestra.debug.CommandStatus
 import maestro.orchestra.debug.FlowDebugOutput
 import maestro.orchestra.util.Env.withEnv
 import maestro.orchestra.workspace.WorkspaceExecutionPlanner
@@ -23,6 +26,9 @@ import okio.Sink
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.relativeToOrNull
 import kotlin.system.measureTimeMillis
 import kotlin.time.Duration.Companion.milliseconds
 import maestro.cli.util.ScreenshotUtils
@@ -43,6 +49,7 @@ class TestSuiteInteractor(
     private val shardIndex: Int? = null,
     private val captureSteps: Boolean = false,
     private val captureFullArtifacts: Boolean = false,
+    private val failureScreenshotBase: Path? = null,
 ) {
 
     private val logger = LoggerFactory.getLogger(TestSuiteInteractor::class.java)
@@ -262,6 +269,7 @@ class TestSuiteInteractor(
                 failure = if (flowStatus == FlowStatus.ERROR) {
                     TestExecutionSummary.Failure(
                         message = shardPrefix + (errorMessage ?: debugOutput.exception?.message ?: "Unknown error"),
+                        screenshotPath = failureScreenshotBase?.let { debugOutput.failureScreenshot(flowDir, it) },
                     )
                 } else null,
                 duration = flowDuration,
@@ -274,4 +282,26 @@ class TestSuiteInteractor(
         )
     }
 
+}
+
+internal fun FlowDebugOutput.failureScreenshot(flowDir: Path, reportDir: Path): String? {
+    // runSubFlow defines env variables at the parent's depth and ignores their result.
+    fun CommandDebugMetadata.isTopLevel() = depth == 0 && command?.defineVariablesCommand == null
+
+    // A later onFlowComplete retry can fail once and then succeed. Only a failed top-level
+    // command can fail the Flow. Prefer the leaf that propagated its error to that command.
+    val index = executedSteps.indexOfLast { it.isTopLevel() && it.status == CommandStatus.FAILED }
+    if (index < 0) return null
+    val root = executedSteps[index]
+    val failure = executedSteps.asSequence()
+        .drop(index + 1)
+        .takeWhile { !it.isTopLevel() }
+        .lastOrNull { it.status == CommandStatus.FAILED && it.error != null && it.error === root.error }
+        ?: root
+
+    // Never use an earlier attempt's screenshot if this capture failed.
+    val screenshot = failure.artifacts.firstOrNull { it.type == ArtifactKind.SCREENSHOT } ?: return null
+    val file = flowDir.resolve(screenshot.path).toAbsolutePath()
+    if (!file.isRegularFile()) return null
+    return file.relativeToOrNull(reportDir)?.invariantSeparatorsPathString
 }
