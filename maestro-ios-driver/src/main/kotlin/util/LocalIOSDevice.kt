@@ -1,22 +1,31 @@
 package util
 
 import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.module.kotlin.KotlinFeature
-import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import java.io.File
 
-class DeviceCtlProcess {
+class DeviceCtlProcess internal constructor(private val command: List<String>) {
+
+    constructor() : this(listOf("xcrun", "devicectl"))
 
     fun devicectlDevicesOutput(): File {
         val tempOutput = File.createTempFile("devicectl_response", ".json")
-        ProcessBuilder(listOf("xcrun", "devicectl", "--json-output", tempOutput.path, "list", "devices"))
-            .redirectError(ProcessBuilder.Redirect.PIPE).start().apply {
-                waitFor()
+        try {
+            val process = ProcessBuilder(command + listOf("--json-output", tempOutput.path, "list", "devices"))
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+            try {
+                process.waitFor()
+            } finally {
+                if (process.isAlive) process.destroyForcibly()
             }
-
-        return tempOutput
+            return tempOutput
+        } catch (e: Exception) {
+            tempOutput.delete()
+            throw e
+        }
     }
 }
 
@@ -38,12 +47,8 @@ class LocalIOSDevice(private val deviceCtlProcess: DeviceCtlProcess = DeviceCtlP
     }
 
     fun listDeviceViaDeviceCtl(deviceId: String): DeviceCtlResponse.Device {
-        val tempOutput = File.createTempFile("devicectl_response", ".json")
+        val tempOutput = deviceCtlProcess.devicectlDevicesOutput()
         try {
-            ProcessBuilder(listOf("xcrun" , "devicectl", "--json-output", tempOutput.path, "list", "devices"))
-                .redirectError(ProcessBuilder.Redirect.PIPE).start().apply {
-                    waitFor()
-                }
             val bytes = tempOutput.readBytes()
             val response = String(bytes)
 
